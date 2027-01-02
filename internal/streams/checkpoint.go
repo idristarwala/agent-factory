@@ -29,6 +29,8 @@ type CheckpointEntry struct {
 	ID           string         `json:"id,omitempty"`
 	Key          string         `json:"key,omitempty"`
 	Kind         string         `json:"kind"`
+	ThreadID     string         `json:"thread_id,omitempty"`
+	Correlation  string         `json:"correlation_id,omitempty"`
 	Status       string         `json:"status,omitempty"`
 	CaseID       string         `json:"case_id,omitempty"`
 	AuthorID     string         `json:"author_id,omitempty"`
@@ -63,6 +65,10 @@ type StreamCheckpoint struct {
 	Instructions   []CheckpointEntry `json:"instructions,omitempty"`
 	Decisions      []CheckpointEntry `json:"decisions,omitempty"`
 	Verdicts       []CheckpointEntry `json:"verdicts,omitempty"`
+	// Stopped are the conversations that a limit ended, each with the reason.
+	Stopped []CheckpointEntry `json:"stopped,omitempty"`
+	// Threads is the state of every open conversation and of the newest settled ones.
+	Threads []Thread `json:"threads,omitempty"`
 
 	// ArchivePages counts the pages that hold older entries, numbered from 1.
 	ArchivePages int `json:"archive_pages,omitempty"`
@@ -85,7 +91,7 @@ type checkpointSection struct {
 func (cp *StreamCheckpoint) sections() []checkpointSection {
 	return []checkpointSection{
 		{"decisions", &cp.Decisions}, {"verdicts", &cp.Verdicts}, {"instructions", &cp.Instructions},
-		{"open_questions", &cp.OpenQuestions}, {"open_challenges", &cp.OpenChallenges},
+		{"open_questions", &cp.OpenQuestions}, {"open_challenges", &cp.OpenChallenges}, {"stopped", &cp.Stopped},
 		{"patterns", &cp.Patterns}, {"open_findings", &cp.OpenFindings},
 		{"hypotheses", &cp.Hypotheses}, {"lessons", &cp.Lessons},
 	}
@@ -129,6 +135,7 @@ func (cp *StreamCheckpoint) clone() *StreamCheckpoint {
 	for _, section := range out.sections() {
 		*section.entries = append([]CheckpointEntry(nil), *section.entries...)
 	}
+	out.Threads = cloneThreads(cp.Threads)
 	return &out
 }
 
@@ -139,6 +146,10 @@ func (cp *StreamCheckpoint) Fit(budget int) *StreamCheckpoint {
 		return cp
 	}
 	out := cp.clone()
+	// The bus keeps track of threads by itself. A reader needs the entries.
+	if out.Threads = nil; out.size() <= budget {
+		return out
+	}
 	out.LeftOut = map[string]int{}
 	from, to := cp.sections(), out.sections()
 	for _, section := range to {
@@ -294,9 +305,18 @@ func (cp *StreamCheckpoint) add(msg AgentMessage) {
 	entry := CheckpointEntry{
 		ID: msg.ID, Key: msg.Key, Kind: msg.Kind, Status: msg.Status, CaseID: msg.CaseID, AuthorID: msg.AuthorID, AuthorRole: msg.AuthorRole,
 		Mentions: msg.Mentions, EvidenceRefs: msg.EvidenceRefs, Body: msg.Body, Payload: msg.Payload, Offset: msg.Offset, Seq: msg.Seq,
-		Provenance: msg.Provenance,
+		Provenance: msg.Provenance, ThreadID: msg.ThreadID, Correlation: msg.CorrelationID,
 	}
 	closed := isClosed(msg.Status)
+	if msg.ThreadID != "" {
+		if !cp.addToThread(msg) {
+			// It broke the rules of its thread, so it changes nothing there.
+			return
+		}
+		if msg.Kind != KindTermination {
+			cp.Stopped = outsideThread(cp.Stopped, msg.ThreadID)
+		}
+	}
 	switch msg.Kind {
 	case KindFinding:
 		replaceKeyed(&cp.OpenFindings, entry, closed)
@@ -311,6 +331,9 @@ func (cp *StreamCheckpoint) add(msg AgentMessage) {
 		replaceKeyed(&cp.OpenQuestions, entry, closed)
 	case KindReply:
 		cp.OpenQuestions = without(cp.OpenQuestions, func(q CheckpointEntry) bool {
+			if q.ThreadID != "" {
+				return msg.answers(q.ThreadID, q.Correlation)
+			}
 			return q.Key != "" && q.Key == msg.Key || addresses(q.Mentions, msg.AuthorID, msg.AuthorRole) && addresses(msg.Mentions, q.AuthorID, q.AuthorRole)
 		})
 		// A reply gives the agent's whole report again, so it replaces the last one.
@@ -321,17 +344,63 @@ func (cp *StreamCheckpoint) add(msg AgentMessage) {
 	case KindChallenge:
 		replaceKeyed(&cp.OpenChallenges, entry, closed)
 	case KindRevision:
-		cp.OpenChallenges = nil
-		cp.OpenFindings = append(cp.OpenFindings, entry)
+		cp.closeChallenges(msg)
+		if msg.ThreadID != "" {
+			entry.Key = msg.ThreadID
+		}
+		replaceKeyed(&cp.OpenFindings, entry, closed)
+	case KindPropose:
+		entry.Key = msg.ThreadID
+		replaceKeyed(&cp.OpenFindings, entry, closed)
+	case KindDecline, KindTimeout:
+		cp.OpenQuestions = without(cp.OpenQuestions, func(q CheckpointEntry) bool { return msg.answers(q.ThreadID, q.Correlation) })
+		if msg.Kind == KindTimeout {
+			cp.Instructions = outsideThread(cp.Instructions, msg.ThreadID)
+		}
+	case KindHandoffReject, KindHandoffComplete:
+		if t := findThread(cp.Threads, msg.ThreadID); t != nil && t.Settled() {
+			cp.Instructions = outsideThread(cp.Instructions, msg.ThreadID)
+		}
+	case KindReplicated, KindRefuted:
+		for i := range cp.OpenFindings {
+			if cp.OpenFindings[i].ThreadID == msg.ThreadID {
+				cp.OpenFindings[i].Status = map[string]string{KindReplicated: "replicated", KindRefuted: "refuted"}[msg.Kind]
+			}
+		}
+	case KindTermination:
+		cp.Stopped = append(outsideThread(cp.Stopped, msg.ThreadID), entry)
 	case KindSteer, KindHandoff:
 		cp.Instructions = append(cp.Instructions, entry)
 	case KindDecision:
+		// The decision of a case settles what its agents still argue about.
+		for i := range cp.Threads {
+			if t := &cp.Threads[i]; t.Protocol == ProtocolDebate && !t.Settled() {
+				t.State, t.Challenges, t.LastSeq = StateSettled, nil, msg.Seq
+				cp.OpenChallenges = outsideThread(cp.OpenChallenges, t.ID)
+			}
+		}
 		cp.Decisions = append(cp.Decisions, entry)
 	case KindVerdict:
 		cp.Verdicts = append(cp.Verdicts, entry)
 		// The verdict of a round answers the challenges of the rounds before it.
-		cp.OpenChallenges = nil
+		cp.closeChallenges(msg)
 	}
+}
+
+// closeChallenges drops the challenges that a revision or a verdict answers.
+func (cp *StreamCheckpoint) closeChallenges(msg AgentMessage) {
+	cp.OpenChallenges = without(cp.OpenChallenges, func(c CheckpointEntry) bool {
+		if c.ThreadID != msg.ThreadID {
+			return false
+		}
+		t := findThread(cp.Threads, msg.ThreadID)
+		return t == nil || !t.challenged(c.Correlation)
+	})
+}
+
+// outsideThread drops the entries of a thread.
+func outsideThread(list []CheckpointEntry, threadID string) []CheckpointEntry {
+	return without(list, func(entry CheckpointEntry) bool { return entry.ThreadID == threadID })
 }
 
 func isClosed(status string) bool {

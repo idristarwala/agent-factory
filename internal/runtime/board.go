@@ -155,6 +155,12 @@ type newPost struct {
 	mentions, refs                 []string
 	usage                          model.TokenUsage
 	by                             *model.Provenance
+	// opens starts a conversation, or asks something new in the one named by thread.
+	opens bool
+	// thread and correlation are the conversation that the post belongs to.
+	thread, correlation, deadline, status string
+	also                                  []streams.ThreadRef
+	cost                                  float64
 	// wake queues work for the case when the post names an agent of its team.
 	wake bool
 }
@@ -202,7 +208,10 @@ func (r *Runner) appendBoard(c model.Case, d model.Domain, in newPost, dryRun bo
 		ID: first(in.id, ids.New("brd")), CaseID: c.ID, AuthorID: in.authorID, AuthorRole: in.role,
 		Mentions: ParseMentions(in.body, in.mentions), EvidenceRefs: append([]string{}, in.refs...),
 		Kind: in.kind, Body: redact.Text(in.body), TokenUsage: in.usage, CreatedAt: r.host.Clock().NowISO(),
-		Provenance: in.by,
+		Provenance: in.by, ThreadID: in.thread, CorrelationID: in.correlation, DeadlineAt: in.deadline,
+	}
+	if in.opens {
+		msg.ThreadID, msg.CorrelationID = first(in.thread, msg.ID), msg.ID
 	}
 	if dryRun {
 		msg.Seq = state.Rounds + 1
@@ -214,7 +223,9 @@ func (r *Runner) appendBoard(c model.Case, d model.Domain, in newPost, dryRun bo
 		// between cannot lose the wake and a repeated post cannot add one.
 		queue = func(tx *sql.Tx) error { return r.queueAdvance(tx, c.ID) }
 	}
-	saved, duplicate, err := r.bus().Post(r.live(c.ID), msg, c.DomainID, r.reportKey(msg), queue)
+	saved, duplicate, err := r.bus().Post(r.live(c.ID), msg, c.DomainID, r.reportKey(msg), queue, func(out *streams.AgentMessage) {
+		out.Status, out.Also, out.CostUSD, out.Limits = in.status, in.also, in.cost, d.SwarmPolicy.Conversation
+	})
 	if err != nil || duplicate {
 		return saved, err
 	}

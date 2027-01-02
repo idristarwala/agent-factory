@@ -122,13 +122,13 @@ func writtenByCoordinator(modelID string, runs []model.SpecialistRun) *model.Pro
 
 // reportPost is the board post of a report. Its usage counts toward the case.
 func reportPost(spec model.SpecialistTemplate, run model.SpecialistRun, kind, body string) newPost {
-	return newPost{authorID: first(spec.ID, spec.Role), role: first(spec.Role, spec.ID), kind: kind, body: body, usage: run.Usage, by: writtenBy(run)}
+	return newPost{authorID: first(spec.ID, spec.Role), role: first(spec.Role, spec.ID), kind: kind, body: body, usage: run.Usage, cost: run.Cost, by: writtenBy(run)}
 }
 
 // diagnosis is the post about a report that broke the rules of its agent.
 func diagnosis(spec model.SpecialistTemplate, run model.SpecialistRun, text string) newPost {
 	post := reportPost(spec, run, model.BoardKindChallenge, text)
-	post.usage = model.TokenUsage{}
+	post.usage, post.cost = model.TokenUsage{}, 0
 	return post
 }
 

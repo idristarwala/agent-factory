@@ -21,6 +21,7 @@ const (
 	streamConsumerKind   = "stream_consumer"
 	streamCheckpointKind = "stream_checkpoint"
 	streamArchiveKind    = "stream_archive"
+	streamDeadlineKind   = "stream_deadline"
 
 	// TopicPrefix starts the id of every stream that the domains of a tenant share.
 	// The tenant comes next, then the topic.
@@ -31,6 +32,33 @@ const (
 
 // ErrCheckpointMoved means another writer added a checkpoint first.
 var ErrCheckpointMoved = errors.New("another checkpoint was written first")
+
+// ErrStreamMoved means another writer appended to the stream first.
+var ErrStreamMoved = errors.New("another message was written first")
+
+// StreamDeadlinesDue lists the deadlines up to now, the earliest first.
+func (s *Store) StreamDeadlinesDue(now string, limit int) ([]model.StreamDeadline, error) {
+	// The ids start with the time, so they sort by it.
+	raw, err := s.ListAfter(streamDeadlineKind, "", limit)
+	if err != nil {
+		return nil, err
+	}
+	var due []model.StreamDeadline
+	for _, item := range raw {
+		at, err := Decode[model.StreamDeadline](item)
+		if err != nil {
+			return nil, err
+		}
+		if at.DeadlineAt > now {
+			break
+		}
+		due = append(due, at)
+	}
+	return due, nil
+}
+
+// DropStreamDeadline forgets a deadline that was dealt with.
+func (s *Store) DropStreamDeadline(id string) error { return s.DeleteRecord(streamDeadlineKind, id) }
 
 // TopicStreamID names the stream of a topic. Tenants cannot share one.
 func TopicStreamID(tenant, topic string) string {

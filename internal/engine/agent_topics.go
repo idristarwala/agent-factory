@@ -138,7 +138,8 @@ func (f *Factory) deliver(ctx context.Context, bus *streams.Bus, d model.Domain,
 	return nil
 }
 
-// maintainStreams delivers what a subscription missed and compacts long streams,
+// maintainStreams delivers what a subscription missed, ends questions that nobody
+// answered in time, and compacts long streams,
 // so a new reader starts from a recent checkpoint.
 func (f *Factory) maintainStreams() error {
 	ctx := f.baseContext()
@@ -146,7 +147,7 @@ func (f *Factory) maintainStreams() error {
 	if bus == nil {
 		return nil
 	}
-	failed := []error{f.deliverSubscriptions(ctx)}
+	failed := []error{f.deliverSubscriptions(ctx), bus.ExpireDue(ctx, f.Clock.NowISO())}
 	due, err := f.Store.StreamsToCompact(compactBacklog, streamCasePrefix, streamDomainPrefix, streams.TopicPrefix)
 	failed = append(failed, err)
 	for _, id := range due {

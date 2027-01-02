@@ -2,10 +2,14 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
@@ -34,6 +38,8 @@ type TeamTalk struct {
 	Call    SpecialistCall
 	// left is how many more rounds of replies this case may have.
 	Left int
+	// Unanswered collects the questions that got no answer, for the coordinator.
+	Unanswered []model.TeamQuestion
 }
 
 // settle posts the questions, wakes the agents they are for, and goes on while
@@ -44,12 +50,13 @@ func (t *TeamTalk) Settle(team []model.SpecialistTemplate, outputs, runs []model
 	for t.Left > 0 && len(asks) > 0 {
 		asked := map[string][]model.TeamQuestion{}
 		for _, ask := range asks {
+			known := false
 			for _, spec := range team {
 				id := first(spec.ID, spec.Role)
 				if id == ask.From || !(strings.EqualFold(ask.To, id) || strings.EqualFold(ask.To, spec.Role)) {
 					continue
 				}
-				ask.To = id
+				known, ask.To = true, id
 				if t.Call.DryRun {
 					msg := streams.AgentMessage{AuthorID: ask.From, AuthorRole: ask.From, Body: ask.Question, Provenance: ask.Provenance}
 					if err := streams.Stamp(t.R.host.Store().CurrentTenant(), &msg); err != nil {
@@ -57,14 +64,27 @@ func (t *TeamTalk) Settle(team []model.SpecialistTemplate, outputs, runs []model
 					}
 					ask.Provenance = msg.Provenance
 				} else {
-					post, err := t.R.postBoard(t.C, t.D, newPost{authorID: ask.From, role: ask.From, kind: model.BoardKindQuestion, body: "@" + id + " " + ask.Question, mentions: []string{id}, by: ask.Provenance}, false)
+					post, err := t.R.postBoard(t.C, t.D, newPost{
+						authorID: ask.From, role: ask.From, kind: model.BoardKindQuestion, body: "@" + id + " " + ask.Question, mentions: []string{id}, by: ask.Provenance,
+						opens: true, thread: ask.ThreadID, deadline: t.deadline(),
+					}, false)
+					var stopped *streams.StoppedError
+					if errors.As(err, &stopped) {
+						t.unanswered(ask, "stopped", stopped.Reason+": "+stopped.Limit)
+						break
+					}
 					if err != nil {
+						t.unanswered(ask, "stopped", err.Error())
 						return outputs, runs
 					}
 					ask.PostID, ask.Provenance = post.ID, post.Provenance
+					ask.ThreadID, ask.CorrelationID, ask.DeadlineAt = post.ThreadID, post.CorrelationID, post.DeadlineAt
 				}
 				asked[id] = append(asked[id], ask)
 				break
+			}
+			if !known {
+				t.unanswered(ask, "declined", "the team has no such agent")
 			}
 		}
 		if len(asked) == 0 {
@@ -77,7 +97,107 @@ func (t *TeamTalk) Settle(team []model.SpecialistTemplate, outputs, runs []model
 		keepLatest(outputs, replies)
 		asks = asksOf(replies)
 	}
+	if t.D.SwarmPolicy.MaxReplies > 0 {
+		for _, ask := range asks {
+			t.unanswered(ask, "stopped", "max_replies reached")
+			if ask.ThreadID != "" && !t.Call.DryRun {
+				by := streams.AgentMessage{CaseID: t.C.ID, DomainID: t.D.ID, CreatedAt: t.R.host.Clock().NowISO()}
+				if err := t.R.bus().Stop(t.Call.context(), streams.CaseStreamID(t.C.ID), ask.ThreadID, "max_replies", by); err != nil {
+					slog.Warn("conversation not stopped", "case_id", t.C.ID, "thread", ask.ThreadID, "err", err)
+				}
+			}
+		}
+	}
 	return outputs, runs
+}
+
+func (t *TeamTalk) unanswered(ask model.TeamQuestion, status, detail string) {
+	ask.Status, ask.Detail = status, detail
+	t.Unanswered = append(t.Unanswered, ask)
+}
+
+// answerTime is how long an agent has to answer. 0 means no limit.
+func (t *TeamTalk) answerTime() time.Duration {
+	return time.Duration(max(0, streams.NormalizeLimits(t.D.SwarmPolicy.Conversation).AnswerDeadlineSeconds)) * time.Second
+}
+
+func (t *TeamTalk) deadline() string {
+	if t.answerTime() == 0 {
+		return ""
+	}
+	return clock.Format(t.R.host.Clock().Now().Add(t.answerTime()))
+}
+
+// answer posts a reply and ties it to the questions that are still open. One that
+// comes too late is a report like any other.
+func (t *TeamTalk) answer(reply newPost, questions []model.TeamQuestion) model.CaseBoardMessage {
+	threads, err := t.R.bus().Threads(streams.CaseStreamID(t.C.ID))
+	if err != nil {
+		slog.Warn("conversations not read", "case_id", t.C.ID, "err", err)
+	}
+	var open []streams.ThreadRef
+	for _, ask := range questions {
+		for _, thread := range threads {
+			if thread.ID == ask.ThreadID && thread.Waiting(ask.CorrelationID) {
+				open = append(open, streams.ThreadRef{ThreadID: ask.ThreadID, CorrelationID: ask.CorrelationID})
+			}
+		}
+	}
+	plain := reply
+	if len(open) > 0 {
+		reply.thread, reply.correlation, reply.also = open[0].ThreadID, open[0].CorrelationID, open[1:]
+	}
+	post, err := t.R.postBoard(t.C, t.D, reply, false)
+	if errors.Is(err, streams.ErrThreadRule) {
+		post, _ = t.R.postBoard(t.C, t.D, plain, false)
+	}
+	return post
+}
+
+// noAnswer says on the stream why an agent did not answer, so that nobody waits.
+func (t *TeamTalk) noAnswer(ctx context.Context, spec model.SpecialistTemplate, run model.SpecialistRun, questions []model.TeamQuestion, late bool) {
+	id, bus := streams.CaseStreamID(t.C.ID), t.R.bus()
+	for _, ask := range questions {
+		if ask.ThreadID == "" {
+			continue
+		}
+		var err error
+		if late && ask.DeadlineAt != "" {
+			err = bus.Expire(ctx, id, ask.DeadlineAt)
+		} else {
+			_, err = bus.Publish(ctx, id, streams.AgentMessage{
+				ID: "decline:" + ask.CorrelationID, Kind: streams.KindDecline, ThreadID: ask.ThreadID, CorrelationID: ask.CorrelationID, CaseID: t.C.ID, DomainID: t.D.ID,
+				AuthorID: first(spec.ID, spec.Role), AuthorRole: first(spec.Role, spec.ID), Mentions: []string{ask.From},
+				Body: redact.Text(first(run.Detail, run.Status)), CreatedAt: t.R.host.Clock().NowISO(), Provenance: writtenBy(run), Limits: t.D.SwarmPolicy.Conversation,
+			})
+		}
+		if err != nil && !errors.Is(err, streams.ErrThreadRule) {
+			slog.Warn("missing answer not recorded", "case_id", t.C.ID, "agent", spec.ID, "err", err)
+		}
+	}
+}
+
+// openQuestions tells the coordinator what nobody answered.
+func openQuestions(asks []model.TeamQuestion) string {
+	if len(asks) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, ask := range asks {
+		b.WriteString("- " + ask.From + " asked " + ask.To + ": " + redact.Text(ask.Question) + " (" + ask.Status + ": " + redact.Text(ask.Detail) + ")\n")
+	}
+	return "\nThese questions of the team got no answer. Say so in the reasons, and raise doubt, when the answer depends on one.\n" + untrusted.FencePeers(b.String())
+}
+
+// carryOn puts the follow-up questions of a reply in the conversation they continue.
+func carryOn(asks, answered []model.TeamQuestion) {
+	for i := range asks {
+		for _, before := range answered {
+			if before.ThreadID != "" && (asks[i].ThreadID == "" || before.From == asks[i].To) {
+				asks[i].ThreadID = before.ThreadID
+			}
+		}
+	}
 }
 
 // keepLatest puts each new report in the place of the agent's last one.
@@ -143,6 +263,7 @@ func (t *TeamTalk) replies(team []model.SpecialistTemplate, outputs []model.Spec
 	replies := make([]model.SpecialistRun, len(awake))
 	slots := make(chan struct{}, max(1, t.Policy.MaxConcurrency))
 	var wg sync.WaitGroup
+	var missing sync.Mutex
 	for i, spec := range awake {
 		wg.Add(1)
 		go func() {
@@ -158,21 +279,40 @@ func (t *TeamTalk) replies(team []model.SpecialistTemplate, outputs []model.Spec
 				told.ask(ask, keepsTools)
 			}
 			own := call
+			if within := t.answerTime(); within > 0 {
+				limited, cancel := context.WithTimeout(ctx, within)
+				defer cancel()
+				own.Ctx = limited
+			}
 			own.briefs = map[string]brief{first(spec.ID, spec.Role): told}
 			run := t.R.RunSpecialist(t.C, t.D, t.Req, t.Facts, t.Lessons, briefed, t.Policy, t.Budget, own)
 			run.Prompt, run.Answers = spec.Prompt, questions
 			if err := t.R.ValidateSpecialistContribution(t.C, t.D, spec, run, t.Call.DryRun); err != nil {
 				run.Status, run.Detail = "failed", err.Error()
 			}
-			if !t.Call.DryRun && run.Status == "completed" {
+			carryOn(run.Asks, questions)
+			if run.Status != "completed" {
+				late := own.Ctx.Err() != nil && ctx.Err() == nil
+				if !t.Call.DryRun {
+					t.noAnswer(ctx, spec, run, questions, late)
+				}
+				status, detail := "declined", first(run.Detail, run.Status)
+				if late {
+					status, detail = "timed_out", "no answer in time"
+				}
+				missing.Lock()
+				for _, ask := range questions {
+					t.unanswered(ask, status, detail)
+				}
+				missing.Unlock()
+			} else if !t.Call.DryRun {
 				var to []string
 				for _, ask := range questions {
 					to = append(to, ask.From)
 				}
 				reply := reportPost(spec, run, model.BoardKindReply, fmt.Sprint(RunContribution(run)))
 				reply.mentions = to
-				post, _ := t.R.postBoard(t.C, t.D, reply, false)
-				run.PostID = post.ID
+				run.PostID = t.answer(reply, questions).ID
 				t.R.commitBoard(ctx, t.C, spec, run)
 				t.R.RecordRosterUsage(t.C, spec, run.Usage, "idle", "parked", false)
 			}

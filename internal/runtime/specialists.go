@@ -22,6 +22,8 @@ type SpecialistCall struct {
 	Ctx    context.Context
 	// briefs holds what the team passes to an agent besides the case, by agent id.
 	briefs map[string]brief
+	// unanswered are the questions of the team that got no answer.
+	unanswered []model.TeamQuestion
 }
 
 func (c SpecialistCall) context() context.Context {
@@ -394,6 +396,7 @@ func (r *Runner) proposeWithSpecialistsCall(c model.Case, d model.Domain, req pr
 	}
 	before := len(runs)
 	outputs, runs = talk.Mentioned(planned, outputs, runs)
+	trace.Unanswered, call.unanswered = talk.Unanswered, talk.Unanswered
 	trace.Runs = append(trace.Runs, runs[before:]...)
 	budget.mu.Lock()
 	if budget.capped {
@@ -1003,7 +1006,7 @@ func (r *Runner) synthesizeSpecialists(c model.Case, d model.Domain, req provide
 		}
 		docs = append(docs, doc)
 	}
-	synthReq.Instructions = redact.Text(req.Instructions+"\nSynthesize the specialist outputs into one final proposal. Specialist outputs:\n") + untrusted.FencePeers(redact.Text(fmt.Sprint(docs)))
+	synthReq.Instructions = redact.Text(req.Instructions+"\nSynthesize the specialist outputs into one final proposal. Specialist outputs:\n") + untrusted.FencePeers(redact.Text(fmt.Sprint(docs))) + openQuestions(call.unanswered)
 	worker := r.host.ProviderFor("worker")
 	resp, err := worker.Complete(call.context(), synthReq)
 	r.host.RecordModelCall(d.ID, "synthesizer", worker, resp)

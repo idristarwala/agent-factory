@@ -2678,6 +2678,33 @@
               "business_objective": {
                 "type": "string"
               },
+              "conversation": {
+                "additionalProperties": false,
+                "properties": {
+                  "answer_deadline_seconds": {
+                    "type": "integer"
+                  },
+                  "max_conversation_cost_usd": {
+                    "type": "number"
+                  },
+                  "max_conversation_tokens": {
+                    "type": "integer"
+                  },
+                  "max_fanout_per_message": {
+                    "type": "integer"
+                  },
+                  "max_idle_exchanges": {
+                    "type": "integer"
+                  },
+                  "max_repeats": {
+                    "type": "integer"
+                  },
+                  "max_rounds_per_thread": {
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
               "critic_enabled": {
                 "type": "boolean"
               },

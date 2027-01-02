@@ -266,6 +266,15 @@ func (s *Store) appendStreamTx(tx *sql.Tx, streamID string, body []byte, prod mo
 	if len(body) == 0 && !prod.Close {
 		return fmt.Errorf("empty body")
 	}
+	if prod.Tail != nil && *prod.Tail != nextSeq-1 {
+		return ErrStreamMoved
+	}
+	if prod.DeadlineAt != "" {
+		at := model.StreamDeadline{ID: prod.DeadlineAt + " " + streamID + " " + FormatStreamOffset(nextSeq), StreamID: streamID, DeadlineAt: prod.DeadlineAt}
+		if err := s.PutTx(tx, streamDeadlineKind, at.ID, at); err != nil {
+			return err
+		}
+	}
 
 	if len(body) > 0 {
 		offset := FormatStreamOffset(nextSeq)

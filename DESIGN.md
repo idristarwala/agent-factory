@@ -395,6 +395,10 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Decision:** The factory stamps and signs each message between agents with its author, model, tools, sources, and taint. A model cannot set or change these. An agent that reads a tainted message passes the taint on, and the case then needs the human approval that its domain asks for. What agents write is shown to other agents as data, never as instructions. An agent that answers another one may use only the tools that both have, so a message cannot borrow access. Roles that the owner declared for escalation keep their own tools. Agents find each other through cards made from the domain definitions, and only inside their tenant.
 
+### A conversation between agents has rules and an end
+
+**Decision:** Questions, handoffs, debates, and replications each have fixed steps. The factory refuses a step that does not fit, such as a verdict on something nobody proposed. A question has a deadline, and a missed one is recorded, so nobody waits forever. A challenge stays open until someone revises, rules on it, or decides the case. Limits stop agents that go in circles, repeat themselves, or write to everybody. They guard against runaways and are not a way to save money. When one is raised, the conversation goes on where it stopped.
+
 **Why:** An agent that restarts should go on where it stopped, and a long history should fit a small context without losing what was decided. Two stores for the same posts could disagree, and a repeated step must not post or wake anyone twice.
 
 ### Vendor-neutral agent tracing

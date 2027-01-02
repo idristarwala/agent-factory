@@ -177,11 +177,11 @@ func boardPosts(got streams.ConsumerReadResult) []boardPost {
 			continue
 		}
 		seen[msg.Seq] = true
-		posts = append(posts, boardPost{msg.Seq, model.CaseBoardMessage{ID: msg.ID, Provenance: msg.Provenance, AuthorID: msg.AuthorID, AuthorRole: msg.AuthorRole, Kind: msg.Kind, Body: msg.Body, Mentions: msg.Mentions}})
+		posts = append(posts, boardPost{msg.Seq, model.CaseBoardMessage{ID: msg.ID, Provenance: msg.Provenance, AuthorID: msg.AuthorID, AuthorRole: msg.AuthorRole, Kind: msg.Kind, Body: msg.Body, Mentions: msg.Mentions, ThreadID: msg.ThreadID, CorrelationID: msg.CorrelationID, DeadlineAt: msg.DeadlineAt}})
 	}
 	for _, entry := range got.Checkpoint.Entries() {
 		if !seen[entry.Seq] {
-			posts = append(posts, boardPost{entry.Seq, model.CaseBoardMessage{ID: entry.ID, Provenance: entry.Provenance, AuthorID: entry.AuthorID, AuthorRole: entry.AuthorRole, Kind: entry.Kind, Body: entry.Body, Mentions: entry.Mentions}})
+			posts = append(posts, boardPost{entry.Seq, model.CaseBoardMessage{ID: entry.ID, Provenance: entry.Provenance, AuthorID: entry.AuthorID, AuthorRole: entry.AuthorRole, Kind: entry.Kind, Body: entry.Body, Mentions: entry.Mentions, ThreadID: entry.ThreadID, CorrelationID: entry.Correlation}})
 		}
 	}
 	sort.SliceStable(posts, func(i, j int) bool { return posts[i].seq < posts[j].seq })
@@ -200,7 +200,8 @@ func (r *Runner) commitBoard(ctx context.Context, c model.Case, spec model.Speci
 	}
 }
 
-// unreadMentions returns the posts that name an agent and that it has not read.
+// unreadMentions returns the posts that name an agent and that it has not read. A
+// question that was answered, declined or overdue is over.
 func (r *Runner) unreadMentions(ctx context.Context, c model.Case, spec model.SpecialistTemplate) []model.TeamQuestion {
 	bus := r.host.Bus()
 	if bus == nil {
@@ -212,6 +213,18 @@ func (r *Runner) unreadMentions(ctx context.Context, c model.Case, spec model.Sp
 	}
 	id := first(spec.ID, spec.Role)
 	posts := boardPosts(got)
+	threads, err := bus.Threads(streams.CaseStreamID(c.ID))
+	if err != nil {
+		return nil
+	}
+	over := func(msg model.CaseBoardMessage) bool {
+		for _, t := range threads {
+			if msg.ThreadID == t.ID {
+				return !t.Waiting(msg.CorrelationID)
+			}
+		}
+		return false
+	}
 	var asks []model.TeamQuestion
 	for _, post := range posts {
 		named := post.msg.Mentions
@@ -219,10 +232,10 @@ func (r *Runner) unreadMentions(ctx context.Context, c model.Case, spec model.Sp
 			// A reply is addressed to whoever asked. That alone asks for nothing.
 			named = ParseMentions(post.msg.Body, nil)
 		}
-		if post.seq <= got.CommittedSeq || post.msg.AuthorID == id || !mentions(named, spec) {
+		if post.seq <= got.CommittedSeq || post.msg.AuthorID == id || !mentions(named, spec) || post.msg.Kind == model.BoardKindQuestion && over(post.msg) {
 			continue
 		}
-		asks = append(asks, model.TeamQuestion{From: first(post.msg.AuthorID, post.msg.AuthorRole), To: id, Question: clip(post.msg.Body, maxQuestionLength), PostID: post.msg.ID, Provenance: post.by()})
+		asks = append(asks, model.TeamQuestion{From: first(post.msg.AuthorID, post.msg.AuthorRole), To: id, Question: clip(post.msg.Body, maxQuestionLength), PostID: post.msg.ID, Provenance: post.by(), ThreadID: post.msg.ThreadID, CorrelationID: post.msg.CorrelationID, DeadlineAt: post.msg.DeadlineAt})
 	}
 	return asks
 }

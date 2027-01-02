@@ -121,6 +121,27 @@ func TestConfirmedPatternsReachTheDomainsThatSubscribe(t *testing.T) {
 	}
 }
 
+func TestTheSchedulerEndsQuestionsThatNobodyAnswered(t *testing.T) {
+	f := topicFactory(t)
+	ctx, bus := context.Background(), f.StreamBus()
+	ask := func(id, deadline string) streams.AgentMessage {
+		return streams.AgentMessage{Kind: streams.KindQuestion, AuthorID: "one", Mentions: []string{"two"}, ThreadID: id, CorrelationID: id, DeadlineAt: deadline, Body: "sure?", CreatedAt: "2020-01-01T00:00:00Z"}
+	}
+	for _, msg := range []streams.AgentMessage{ask("late", "2020-01-01T00:01:00Z"), ask("early", "2099-01-01T00:00:00Z")} {
+		if _, err := bus.Publish(ctx, "cases/q", msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.maintainStreams(); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"late": streams.StateTimedOut, "early": streams.StateOpen} {
+		if got, err := bus.Thread("cases/q", id); err != nil || got == nil || got.State != want {
+			t.Errorf("%s: %+v %v", id, got, err)
+		}
+	}
+}
+
 func TestTheSchedulerCompactsLongStreams(t *testing.T) {
 	f := topicFactory(t)
 	id := streams.DomainStreamID("busy")

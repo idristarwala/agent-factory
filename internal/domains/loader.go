@@ -600,6 +600,10 @@ func validateWave2(d *Domain) error {
 	if d.SwarmPolicy.MaxBoardRounds < 0 || d.SwarmPolicy.MaxReplies < 0 || d.SwarmPolicy.MaxCaseTokens < 0 {
 		return fmt.Errorf("swarm_policy caps must be zero or positive")
 	}
+	if l := d.SwarmPolicy.Conversation; min(l.MaxRoundsPerThread, l.MaxFanoutPerMessage, l.MaxConversationTokens, l.MaxIdleExchanges, l.MaxRepeats, l.AnswerDeadlineSeconds) < -1 ||
+		l.MaxConversationCostUSD < 0 && l.MaxConversationCostUSD != -1 {
+		return fmt.Errorf("swarm_policy.conversation limits must be positive, 0 for the default, or -1 for no limit")
+	}
 	for field, topics := range map[string][]string{"subscriptions": d.SwarmPolicy.Subscriptions, "publish_topics": d.SwarmPolicy.PublishTopics} {
 		for _, topic := range topics {
 			if !topicRE.MatchString(topic) {

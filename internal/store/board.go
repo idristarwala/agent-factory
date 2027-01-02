@@ -22,6 +22,9 @@ type BoardPost struct {
 	Body func(boardSeq int) ([]byte, error)
 	// With runs in the same transaction, only when the post is new.
 	With func(tx *sql.Tx) error
+	// Tail and DeadlineAt are those of model.StreamAppend.
+	Tail       *int64
+	DeadlineAt string
 }
 
 // AppendBoardPost appends a post to the stream. When a post with the same id is
@@ -59,7 +62,7 @@ func (s *Store) AppendBoardPost(streamID string, post BoardPost) (model.StreamMe
 			return err
 		}
 		var result model.StreamAppendResult
-		if err := s.appendStreamTx(tx, streamID, body, model.StreamAppend{At: post.At, MessageID: post.MessageID, BoardSeq: last + 1}, &result); err != nil {
+		if err := s.appendStreamTx(tx, streamID, body, model.StreamAppend{At: post.At, MessageID: post.MessageID, BoardSeq: last + 1, Tail: post.Tail, DeadlineAt: post.DeadlineAt}, &result); err != nil {
 			return err
 		}
 		if post.With != nil {

@@ -17,9 +17,9 @@ import (
 const boardRecheck = 2 * time.Second
 
 // Post appends one post to the board of a case, which is the posts on the case
-// stream. with runs in the same transaction. A post with a known ID changes
+// stream. queue runs in the same transaction. with may add what a board post does not show. A post with a known ID changes
 // nothing, and the one on the board comes back with duplicate set.
-func (b *Bus) Post(ctx context.Context, post model.CaseBoardMessage, domainID, key string, with func(tx *sql.Tx) error) (saved model.CaseBoardMessage, duplicate bool, err error) {
+func (b *Bus) Post(ctx context.Context, post model.CaseBoardMessage, domainID, key string, queue func(tx *sql.Tx) error, with func(*AgentMessage)) (saved model.CaseBoardMessage, duplicate bool, err error) {
 	if !b.ready() {
 		return saved, false, errNoBus
 	}
@@ -28,15 +28,22 @@ func (b *Bus) Post(ctx context.Context, post model.CaseBoardMessage, domainID, k
 		ID: post.ID, Kind: post.Kind, Key: key, CaseID: post.CaseID, DomainID: domainID,
 		AuthorID: post.AuthorID, AuthorRole: post.AuthorRole, Mentions: post.Mentions, EvidenceRefs: post.EvidenceRefs,
 		Body: post.Body, TokenUsage: &post.TokenUsage, CreatedAt: post.CreatedAt, Trace: obs.Traceparent(ctx),
-		Provenance: post.Provenance,
+		Provenance: post.Provenance, ThreadID: post.ThreadID, CorrelationID: post.CorrelationID, DeadlineAt: post.DeadlineAt,
+	}
+	if with != nil {
+		with(&msg)
 	}
 	// The append below holds the database, so the key has to be at hand before it.
 	if _, err := b.Local.Store.StreamSigningKey(); err != nil {
 		return saved, false, err
 	}
-	stored, duplicate, err := b.Local.Store.AppendBoardPost(streamID, store.BoardPost{
-		MessageID: post.ID, At: post.CreatedAt, With: with,
-		Body: func(boardSeq int) ([]byte, error) { msg.BoardSeq = boardSeq; return b.seal(streamID, &msg) },
+	var stored model.StreamMessage
+	err = b.inThread(ctx, streamID, &msg, func(tail *int64) (err error) {
+		stored, duplicate, err = b.Local.Store.AppendBoardPost(streamID, store.BoardPost{
+			MessageID: post.ID, At: post.CreatedAt, With: queue, Tail: tail, DeadlineAt: msg.DeadlineAt,
+			Body: func(boardSeq int) ([]byte, error) { msg.BoardSeq = boardSeq; return b.seal(streamID, &msg) },
+		})
+		return err
 	})
 	if err != nil {
 		return saved, false, err
@@ -89,7 +96,7 @@ func (b *Bus) boardMessage(caseID string, item model.StreamMessage) (model.CaseB
 	out := model.CaseBoardMessage{
 		ID: msg.ID, CaseID: caseID, Seq: msg.BoardSeq, AuthorID: msg.AuthorID, AuthorRole: msg.AuthorRole, Kind: msg.Kind, Body: msg.Body,
 		Mentions: append([]string{}, msg.Mentions...), EvidenceRefs: append([]string{}, msg.EvidenceRefs...), CreatedAt: msg.CreatedAt,
-		Provenance: msg.Provenance,
+		Provenance: msg.Provenance, ThreadID: msg.ThreadID, CorrelationID: msg.CorrelationID, DeadlineAt: msg.DeadlineAt,
 	}
 	if msg.TokenUsage != nil {
 		out.TokenUsage = *msg.TokenUsage

@@ -17,11 +17,15 @@ type chainModel struct {
 	mu       sync.Mutex
 	question string
 	requests map[string][]providers.Request
+	// to is whom the first agent asks. onAsked may answer for an agent that was asked.
+	to      string
+	onAsked func(ctx context.Context, who string) error
+	final   []providers.Request
 }
 
 func (*chainModel) Name() string { return "chain" }
 
-func (m *chainModel) Complete(_ context.Context, req providers.Request) (providers.Response, error) {
+func (m *chainModel) Complete(ctx context.Context, req providers.Request) (providers.Response, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	use := func(tool string) (providers.Response, error) {
@@ -35,6 +39,7 @@ func (m *chainModel) Complete(_ context.Context, req providers.Request) (provide
 		return providers.Response{Parsed: map[string]any{"finding": "seen", "reasons": []any{}, "questions": asks}, Usage: providers.Usage{TotalTokens: 5}}, nil
 	}
 	if req.Purpose != providers.PurposeFinding {
+		m.final = append(m.final, req)
 		return providers.Response{Parsed: map[string]any{"answer": "complete", "reasons": []any{"r"}}, Usage: providers.Usage{TotalTokens: 5}}, nil
 	}
 	for _, who := range []string{"one", "two", "three"} {
@@ -44,11 +49,16 @@ func (m *chainModel) Complete(_ context.Context, req providers.Request) (provide
 		m.requests[who] = append(m.requests[who], req)
 		asked := strings.Contains(req.Instructions, "You have already reported")
 		usedTool := len(req.Messages) > 0
+		if asked && m.onAsked != nil {
+			if err := m.onAsked(ctx, who); err != nil {
+				return providers.Response{}, err
+			}
+		}
 		switch {
 		case who == "one" && !asked && !usedTool:
 			return use("read_rows")
 		case who == "one" && !asked:
-			return report("two", m.question)
+			return report(first(m.to, "two"), m.question)
 		case asked && !usedTool:
 			return use("private_rows")
 		case who == "two" && asked:
@@ -60,7 +70,12 @@ func (m *chainModel) Complete(_ context.Context, req providers.Request) (provide
 
 func chainTeam(t *testing.T, question string, change func(*model.Domain)) (*chainModel, *specialistHost, model.SpecialistTrace, model.Case) {
 	t.Helper()
-	m := &chainModel{question: question, requests: map[string][]providers.Request{}}
+	return runChain(t, &chainModel{question: question}, change)
+}
+
+func runChain(t *testing.T, m *chainModel, change func(*model.Domain)) (*chainModel, *specialistHost, model.SpecialistTrace, model.Case) {
+	t.Helper()
+	m.requests = map[string][]providers.Request{}
 	host := &specialistHost{loopHost: newLoopHost(t, m)}
 	host.roles.Steward = providers.NewOffline()
 	for _, name := range []string{"read_rows", "private_rows"} {

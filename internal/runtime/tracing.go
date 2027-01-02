@@ -268,13 +268,18 @@ func (r *Runner) ResolveDeferred(id, actorID string, result model.DeferredToolRe
 
 // AppendBoard posts one message to the case board.
 func (r *Runner) AppendBoard(c model.Case, d model.Domain, authorID, role, kind, body string, mentions, refs []string, usage model.TokenUsage, dryRun bool) (model.CaseBoardMessage, error) {
-	// What the factory writes about a case is as tainted as the case.
+	return r.postBoard(c, d, newPost{authorID: authorID, role: role, kind: kind, body: body, mentions: mentions, refs: refs, usage: usage, by: factoryPost(c, authorID)}, dryRun)
+}
+
+// factoryPost is the provenance of what the factory writes about a case, which is as
+// tainted as the case.
+func factoryPost(c model.Case, authorID string) *model.Provenance {
 	read := readCase(c, nil)
 	by := &model.Provenance{AuthorKind: model.AuthorAgent, TaintLevel: read.taint, TaintSources: read.sources}
 	if authorID == coordinatorID {
 		by.AuthorKind = model.AuthorCoordinator
 	}
-	return r.postBoard(c, d, newPost{authorID: authorID, role: role, kind: kind, body: body, mentions: mentions, refs: refs, usage: usage, by: by}, dryRun)
+	return by
 }
 
 func (r *Runner) postBoard(c model.Case, d model.Domain, in newPost, dryRun bool) (model.CaseBoardMessage, error) {

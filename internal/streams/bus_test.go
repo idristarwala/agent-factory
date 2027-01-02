@@ -643,6 +643,8 @@ func TestPostgresBus(t *testing.T) {
 		"retention":  busRetentionKeepsUnreadAndReportsWhatIsGone,
 		"as of":      busAsOfNeverShowsTheFuture,
 		"tenants":    busKeepsTenantsApart,
+		"timeouts":   func(t *testing.T, _ *store.Store, bus *streams.Bus) { unansweredTimesOut(t, bus) },
+		"claims":     func(t *testing.T, _ *store.Store, bus *streams.Bus) { oneAgentGetsTheWork(t, bus) },
 		"board":      func(t *testing.T, _ *store.Store, bus *streams.Bus) { boardPostsAtTheSameTimeKeepTheirNumbers(t, bus) },
 	} {
 		t.Run(name, func(t *testing.T) {

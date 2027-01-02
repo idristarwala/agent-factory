@@ -32,7 +32,7 @@ func boardPostsAtTheSameTimeKeepTheirNumbers(t *testing.T, bus *streams.Bus) {
 			defer wg.Done()
 			for i := range 10 {
 				// Writers 0 and 1 send the same posts.
-				if _, _, err := bus.Post(ctx, boardPost(fmt.Sprintf("p-%d-%d", writer/2*writer, i), "busy"), "d", "", nil); err != nil {
+				if _, _, err := bus.Post(ctx, boardPost(fmt.Sprintf("p-%d-%d", writer/2*writer, i), "busy"), "d", "", nil, nil); err != nil {
 					t.Error(err)
 				}
 			}
@@ -64,7 +64,7 @@ func boardPostsAtTheSameTimeKeepTheirNumbers(t *testing.T, bus *streams.Bus) {
 	if none, err := other.Board("busy", 0); err != nil || len(none) != 0 {
 		t.Fatalf("another tenant reads %d posts (%v)", len(none), err)
 	}
-	if got, duplicate, err := other.Post(ctx, boardPost("p-0-3", "busy"), "d", "", nil); err != nil || duplicate || got.Seq != 1 {
+	if got, duplicate, err := other.Post(ctx, boardPost("p-0-3", "busy"), "d", "", nil, nil); err != nil || duplicate || got.Seq != 1 {
 		t.Fatalf("another tenant's post: %+v duplicate=%v (%v)", got, duplicate, err)
 	}
 	// A published message with a known ID is there once too.
@@ -102,7 +102,7 @@ func TestPostgresPushesPostsToOtherNodes(t *testing.T) {
 	receive := func(id string, within time.Duration) {
 		t.Helper()
 		began := time.Now()
-		if _, _, err := nodes[0].Post(ctx, boardPost(id, "shared"), "d", "", nil); err != nil {
+		if _, _, err := nodes[0].Post(ctx, boardPost(id, "shared"), "d", "", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		select {

@@ -30,6 +30,19 @@ const (
 	KindPatternShared = "pattern_shared"
 	KindCheckpoint    = "checkpoint"
 
+	// Kinds that exist only inside a thread. See threads.go.
+	KindDecline         = "decline"
+	KindTimeout         = "timeout"
+	KindHandoffAccept   = "handoff_accept"
+	KindHandoffReject   = "handoff_reject"
+	KindHandoffComplete = "handoff_complete"
+	KindPropose         = "propose"
+	KindConclude        = "conclude"
+	KindReplicateClaim  = "replicate_claim"
+	KindReplicated      = "replicate_confirm"
+	KindRefuted         = "replicate_refute"
+	KindTermination     = "termination"
+
 	TopicPrefix = store.TopicPrefix
 	// ModelSummaryLabel marks text that a model wrote, unlike the rest of a checkpoint.
 	ModelSummaryLabel = "model_summary"
@@ -77,7 +90,21 @@ type AgentMessage struct {
 	TokenUsage   *model.TokenUsage `json:"token_usage,omitempty"`
 	Payload      map[string]any    `json:"payload,omitempty"`
 	Checkpoint   *StreamCheckpoint `json:"checkpoint,omitempty"`
-	CreatedAt    string            `json:"created_at,omitempty"`
+	// ThreadID puts the message in a conversation with rules, see threads.go. The
+	// CorrelationID names the question or challenge that it asks or answers. Also
+	// lists more questions that the same message answers.
+	ThreadID      string      `json:"thread_id,omitempty"`
+	CorrelationID string      `json:"correlation_id,omitempty"`
+	Also          []ThreadRef `json:"also,omitempty"`
+	// DeadlineAt is when a question or an offer expires, or when a claim lapses.
+	DeadlineAt string `json:"deadline_at,omitempty"`
+	// Fence is the number that the holder of a claim got when it took it.
+	Fence int64 `json:"fence,omitempty"`
+	// CostUSD is what it cost to write the message.
+	CostUSD float64 `json:"cost_usd,omitempty"`
+	// Limits are those of the writer's domain.
+	Limits    model.ConversationLimits `json:"-"`
+	CreatedAt string                   `json:"created_at,omitempty"`
 	// Provenance is stamped by the bus. A publisher sets only the kind of author,
 	// its model and tools, what it read and how tainted that was.
 	Provenance *model.Provenance `json:"provenance,omitempty"`
@@ -163,22 +190,30 @@ func (b *Bus) Publish(ctx context.Context, streamID string, msg AgentMessage) (m
 	if streamID == "" || msg.Kind == "" {
 		return model.StreamAppendResult{}, fmt.Errorf("a stream id and a kind are required")
 	}
-	if msg.Kind == KindCheckpoint {
-		return model.StreamAppendResult{}, fmt.Errorf("only CompactCheckpoint writes checkpoints")
+	if msg.Kind == KindCheckpoint || msg.Kind == KindTimeout || msg.Kind == KindTermination {
+		return model.StreamAppendResult{}, fmt.Errorf("only the bus writes a %s", msg.Kind)
 	}
+	return b.publish(ctx, streamID, msg)
+}
+
+func (b *Bus) publish(ctx context.Context, streamID string, msg AgentMessage) (model.StreamAppendResult, error) {
 	msg.Checkpoint = nil
 	if msg.CreatedAt == "" {
 		msg.CreatedAt = clock.Format(clock.Real{}.Now())
 	}
 	msg.Trace = obs.Traceparent(ctx)
-	raw, err := b.seal(streamID, &msg)
-	if err != nil {
-		return model.StreamAppendResult{}, err
-	}
-	got, err := b.Local.Append(ctx, streamID, raw, model.StreamAppend{At: msg.CreatedAt, MessageID: msg.ID})
-	if err == nil && !got.Duplicate {
-		b.mirror(ctx, streamID, raw, msg.CreatedAt)
-	}
+	var got model.StreamAppendResult
+	err := b.inThread(ctx, streamID, &msg, func(tail *int64) error {
+		raw, err := b.seal(streamID, &msg)
+		if err != nil {
+			return err
+		}
+		got, err = b.Local.Append(ctx, streamID, raw, model.StreamAppend{At: msg.CreatedAt, MessageID: msg.ID, Tail: tail, DeadlineAt: msg.DeadlineAt})
+		if err == nil && !got.Duplicate {
+			b.mirror(ctx, streamID, raw, msg.CreatedAt)
+		}
+		return err
+	})
 	return got, err
 }
 

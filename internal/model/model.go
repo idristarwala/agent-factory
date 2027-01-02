@@ -1350,6 +1350,13 @@ type TeamQuestion struct {
 	// PostID and Provenance are those of the board post that asks it.
 	PostID     string      `json:"post_id,omitempty"`
 	Provenance *Provenance `json:"provenance,omitempty"`
+	// ThreadID is the conversation it belongs to, and CorrelationID names it there.
+	ThreadID      string `json:"thread_id,omitempty"`
+	CorrelationID string `json:"correlation_id,omitempty"`
+	DeadlineAt    string `json:"deadline_at,omitempty"`
+	// Status and Detail say why a question got no answer.
+	Status string `json:"status,omitempty"`
+	Detail string `json:"detail,omitempty"`
 }
 
 // SpecialistTrace is the per-case coordinator record for a specialist team.
@@ -1367,7 +1374,9 @@ type SpecialistTrace struct {
 	ExhaustedReason   string          `json:"exhausted_reason,omitempty"`
 	DegradedToSingle  bool            `json:"degraded_to_single,omitempty"`
 	SynthesizedAnswer any             `json:"synthesized_answer,omitempty"`
-	CreatedAt         string          `json:"created_at"`
+	// Unanswered are the questions that nobody answered, and why.
+	Unanswered []TeamQuestion `json:"unanswered,omitempty"`
+	CreatedAt  string         `json:"created_at"`
 }
 
 type Gap struct {
@@ -1814,6 +1823,11 @@ type CaseBoardMessage struct {
 	// Provenance is what the factory recorded about the author. Posts from before
 	// it was recorded have none.
 	Provenance *Provenance `json:"provenance,omitempty"`
+	// ThreadID is the conversation that the post belongs to. CorrelationID names the
+	// question or challenge that it asks or answers, and DeadlineAt says until when.
+	ThreadID      string `json:"thread_id,omitempty"`
+	CorrelationID string `json:"correlation_id,omitempty"`
+	DeadlineAt    string `json:"deadline_at,omitempty"`
 }
 
 // SwarmPolicy holds case-board round and token caps plus discovery-swarm controls.
@@ -1845,6 +1859,24 @@ type SwarmPolicy struct {
 	// EscalationRoles are the roles, verifier or arbiter, that keep their own tools
 	// when an agent with fewer tools asks them something.
 	EscalationRoles []string `json:"escalation_roles,omitempty" yaml:"escalation_roles"`
+	// Conversation stops agents that talk without end.
+	Conversation ConversationLimits `json:"conversation,omitempty" yaml:"conversation"`
+}
+
+// ConversationLimits protect against agents that talk without end. They are not a
+// budget, so the defaults are high. 0 is the default and -1 means no limit. A
+// conversation that a limit stopped goes on when the limit is raised.
+type ConversationLimits struct {
+	MaxRoundsPerThread     int     `json:"max_rounds_per_thread,omitempty" yaml:"max_rounds_per_thread"`
+	MaxFanoutPerMessage    int     `json:"max_fanout_per_message,omitempty" yaml:"max_fanout_per_message"`
+	MaxConversationTokens  int     `json:"max_conversation_tokens,omitempty" yaml:"max_conversation_tokens"`
+	MaxConversationCostUSD float64 `json:"max_conversation_cost_usd,omitempty" yaml:"max_conversation_cost_usd"`
+	// MaxIdleExchanges is how often two agents may go back and forth without new
+	// evidence. MaxRepeats is how many messages in a row may repeat an earlier one.
+	MaxIdleExchanges int `json:"max_idle_exchanges,omitempty" yaml:"max_idle_exchanges"`
+	MaxRepeats       int `json:"max_repeats,omitempty" yaml:"max_repeats"`
+	// AnswerDeadlineSeconds is how long an agent has to answer a question.
+	AnswerDeadlineSeconds int `json:"answer_deadline_seconds,omitempty" yaml:"answer_deadline_seconds"`
 }
 
 // AdversarialVerifier configures the optional Propose-to-Decide verifier loop.
@@ -2066,6 +2098,18 @@ type StreamAppend struct {
 	MessageID string
 	// BoardSeq numbers a case board post. A closed stream still takes posts.
 	BoardSeq int
+	// Tail, when set, is the number of the last message that the caller has read. The
+	// append fails when there is a newer one.
+	Tail *int64
+	// DeadlineAt asks for a look at the stream at that time.
+	DeadlineAt string
+}
+
+// StreamDeadline says when to look for something in a stream that is overdue.
+type StreamDeadline struct {
+	ID         string `json:"id"`
+	StreamID   string `json:"stream_id"`
+	DeadlineAt string `json:"deadline_at"`
 }
 
 // StreamAppendResult is the durable outcome of an append or close.

@@ -65,6 +65,8 @@ func TestEveryLoadPathRunsTheSameValidation(t *testing.T) {
 		"malformed rules":  {files: map[string]string{"rules.json": "{"}, want: "rules.json"},
 		"topic name":       {extra: "swarm_policy:\n  subscriptions: [\"../events\"]\n", want: "swarm_policy.subscriptions"},
 		"publish topic":    {extra: "swarm_policy:\n  publish_topics: [\"a b\"]\n", want: "swarm_policy.publish_topics"},
+		"conversation":     {extra: "swarm_policy:\n  conversation:\n    max_repeats: -2\n", want: "swarm_policy.conversation"},
+		"conversation usd": {extra: "swarm_policy:\n  conversation:\n    max_conversation_cost_usd: -0.5\n", want: "swarm_policy.conversation"},
 		"escalation role":  {extra: "swarm_policy:\n  escalation_roles: [boss]\n", want: "swarm_policy.escalation_roles"},
 		"text limit":       {files: map[string]string{"policies.yaml": "h_max: low\n"}, want: "h_max must be a number"},
 		"rules then bad policy": {files: map[string]string{
