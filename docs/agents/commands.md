@@ -114,7 +114,7 @@ make check
 
 ## Merge queue checks
 
-Required checks for `main` are `go`, `postgres`, `web`, `binary-quickstart`, and `agent-docs`. `.github/workflows/ci.yml` runs those jobs on `pull_request`, on `push` to `main`, and on `merge_group` (`checks_requested`). Check names stay the same in a merge-queue run. The merge-queue rule itself is not enabled: authors still merge after required CI is green and the other agent has approved the latest commit.
+Required checks for `main` are `go`, `postgres`, `web`, `binary-quickstart`, and `agent-docs`. `.github/workflows/ci.yml` runs those jobs on `pull_request`, on `push` to `main`, and on `merge_group` (`checks_requested`). Check names stay the same in a merge-queue run. GitHub merge queues are not available for this personal-account repository, so the merge-queue rule is not enabled and authors still merge directly after required CI is green and the other agent has approved the latest commit.
 
 ## What the build, test, and release commands do
 
