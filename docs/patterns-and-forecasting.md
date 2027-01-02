@@ -29,7 +29,7 @@ An investigation returns ranked patterns, an explicit "no pattern" result, or an
 
 Confirmed patterns appear under **Advanced**, in **Patterns found**, for review. Approving one drafts a rule but does not activate it. Agent Factory checks confirmed patterns again over time and raises an alert when one stops holding.
 
-Pass `"swarm": true` to `POST /api/investigations` to have several specialists share findings over multiple rounds within a fixed budget.
+Pass `"swarm": true` to `POST /api/investigations` to have several specialists share findings over multiple rounds within a fixed budget. Later rounds search again. Holdout records stay sealed until those rounds finish, then confirmation corrects for every hypothesis in the ledger.
 
 Findings from other tools can be submitted with `POST /api/findings`. They go through the same confirmation.
 

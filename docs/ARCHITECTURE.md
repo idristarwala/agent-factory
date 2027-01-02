@@ -1006,15 +1006,16 @@ flowchart TB
   Board --> Follow["Lead follow-up next round"]
   Follow --> Critic{"Critic stall or near-duplicate?"}
   Critic -->|wake| Widen["Widen unexplored slices"]
-  Critic -->|silent| Objective["Objective check vs holdout"]
+  Critic -->|silent| Objective["Objective check on discovery metric"]
   Widen --> Objective
-  Objective --> Trust["FDR holdout harm tolerance"]
+  Objective --> Stop
+  Follow --> Stop{"converge max rounds budget cancel"}
+  Stop --> Trust["FDR holdout harm tolerance"]
   Trust -->|pass| Confirmed["Report confirmed pattern"]
   Trust -->|fail| NoPattern["no_pattern or unconfirmed"]
-  Follow --> Stop{"converge max rounds budget cancel"}
 ```
 
-Round 1 specialists start independently. Later rounds read peer findings. Execution errors stay off the refuted-hypothesis ledger. The Arbiter resolves Critic versus lead disagreements. Each specialist runs a bounded hypothesis loop over registered scan tools, including labeled forecasting and regime tools when the domain enables them, then targeted Starlark or SQL. Empty, nested, truncated, or summary-only plans continue the loop or fall back to the pack detector and record `discovery_plan_recovered` with a reason. Each finding keeps its source, and reports score model-plan hits separately from pack-detector hits. Swarm confirmation needs Benjamini-Yekutieli, e-BH, and the effect-size floor to agree. Statistics are measured on the records, never taken from the model's answer. A swarm run whose partitions all end in `execution_error` finishes as `failed` with `no_pattern: false`.
+Round 1 specialists start independently. Later rounds read peer findings and search again on reopened partitions. Holdout records stay sealed until search ends. Execution errors stay off the refuted-hypothesis ledger. The Arbiter resolves Critic versus lead disagreements. Each specialist runs a bounded hypothesis loop over registered scan tools, including labeled forecasting and regime tools when the domain enables them, then targeted Starlark or SQL. Empty, nested, truncated, or summary-only plans continue the loop or fall back to the pack detector and record `discovery_plan_recovered` with a reason. Each finding keeps its source, and reports score model-plan hits separately from pack-detector hits. Swarm confirmation needs Benjamini-Yekutieli, e-BH, and the effect-size floor to agree. Statistics are measured on the records, never taken from the model's answer. A swarm run whose partitions all end in `execution_error` finishes as `failed` with `no_pattern: false`.
 
 ## Release evaluation
 

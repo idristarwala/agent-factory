@@ -67,6 +67,7 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 	stall := 0
 	stopReason := "max_rounds"
 	followSlice := map[string]any{}
+	allFindings := []detectedPattern{}
 
 	for round := startRound; round <= maxRounds; round++ {
 		if cancelled, current := f.investigationCancelled(run.ID); cancelled {
@@ -89,11 +90,12 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 		share := round > 1 || policy.ShareFindings
 		_ = f.findingContext(run.ID, "coordinator", round, policy.FindingContextLimit, share)
 
-		ranked := rankPartitions(partitions)
+		partitions = f.preparePartitionsForRound(partitions, round)
+		ranked := rankPartitions(partitions, round)
 		roundFindings := []detectedPattern{}
 		for _, item := range ranked {
 			part := partitionByKey(partitions, item.Key)
-			if part.Status == "completed" && round == startRound && startRound > 1 {
+			if partitionFinishedInRound(part, round) {
 				continue
 			}
 			if !guard.Reserve(item.EstimatedCost) {
@@ -117,6 +119,7 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 			guard.Commit(item.EstimatedCost, actual)
 			claimed.Findings = patternsToMaps(found)
 			claimed.UpdatedAt = f.Clock.NowISO()
+			claimed.Round = round
 			if execErr != nil {
 				claimed.Status = "failed"
 				claimed.Error = execErr.Error()
@@ -137,9 +140,9 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 		}
 
 		merged := mergePatterns(roundFindings, rawDiscovery)
+		allFindings = append(allFindings, roundFindings...)
 		metric := bestEffect(merged)
-		holdoutMetric := holdoutBestEffect(merged, rawHoldout)
-		objectiveOK, flag := objectiveCheck(policy, metric, holdoutMetric, lastMetric)
+		objectiveOK, flag := objectiveCheck(policy, metric, lastMetric)
 		if flag != "" {
 			run.ObjectiveFlags = appendUnique(run.ObjectiveFlags, flag)
 		}
@@ -172,7 +175,7 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 		arbiter := ""
 		if criticWoke && lead.Mechanism != "" {
 			arbiter = "widen_search"
-			if holdoutMetric >= metric && metric > 0 {
+			if metric > 0 && metric+1e-9 >= lastMetric {
 				arbiter = "keep_lead"
 			}
 		}
@@ -195,25 +198,15 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 
 		roundRec := model.InvestigationRound{
 			ID: ids.New("rnd"), InvestigationID: run.ID, Round: round, FollowUps: followUps,
-			Metric: metric, HoldoutMetric: holdoutMetric, ObjectiveOK: objectiveOK,
+			Metric: metric, ObjectiveOK: objectiveOK,
 			CriticWoke: criticWoke, CriticReason: criticReason, ArbiterVerdict: arbiter, CreatedAt: f.Clock.NowISO(),
 		}
 
-		confirmed := f.confirmSwarmPatterns(d, run, snapHash, merged, rawDiscovery, rawHoldout, snap)
-		if len(confirmed) == 0 && len(run.ConfirmedPatterns) > 0 {
-			confirmed = run.ConfirmedPatterns
-		}
-		run.ConfirmedPatterns = confirmed
-		run.Patterns = confirmed
 		run.HypothesisCount, _ = f.Store.CountTriedHypotheses(run.DomainID, run.ID)
 		run.CostUSD = guard.Spent()
-		if n := len(confirmed); n > 0 {
-			run.CostPerFinding = run.CostUSD / float64(n)
-		}
-		run.NoPattern = len(confirmed) == 0
 
 		criticPending := criticEnabled(policy) && stall < policy.CriticStallRounds && round < maxRounds
-		if round > 1 && len(followUps) == 0 && !criticWoke && !criticPending && (len(confirmed) > 0 || stall >= policy.CriticStallRounds) {
+		if round > 1 && len(followUps) == 0 && !criticWoke && !criticPending && stall >= policy.CriticStallRounds {
 			stopReason = "converged"
 			roundRec.StopReason = stopReason
 			_ = f.Store.PutRound(roundRec)
@@ -231,6 +224,17 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 			break
 		}
 	}
+
+	finalCandidates := mergePatterns(append(allFindings, f.restoreSwarmFindings(run.ID)...), rawDiscovery)
+	confirmed := f.confirmSwarmPatterns(d, run, snapHash, finalCandidates, rawDiscovery, rawHoldout, snap, req)
+	run.ConfirmedPatterns = confirmed
+	run.Patterns = confirmed
+	run.HypothesisCount, _ = f.Store.CountTriedHypotheses(run.DomainID, run.ID)
+	run.CostUSD = guard.Spent()
+	if n := len(confirmed); n > 0 {
+		run.CostPerFinding = run.CostUSD / float64(n)
+	}
+	run.NoPattern = len(confirmed) == 0
 
 	run.StopReason = stopReason
 	if run.Status != model.InvestigationBudget && run.Status != model.InvestigationCancelled {
@@ -285,10 +289,7 @@ func swarmDiscoveryFailed(partitions []model.InvestigationPartition, run model.I
 }
 
 func (f *Factory) runPartitionSearch(ctx context.Context, run model.InvestigationRun, d model.Domain, round int, part model.InvestigationPartition, records []map[string]any, snapHash string, req InvestigationRequest) ([]detectedPattern, error) {
-	if cases, err := f.ListDiscoveryCases(run.DomainID); err == nil && len(cases) > 0 && len(req.Records) == 0 {
-		records = casesToDiscoveryRecords(cases)
-		records = filterPartitionRecords(records, part)
-	}
+	records = filterPartitionRecords(records, part)
 	plan, found, err := f.RunDiscoverySpecialist(ctx, d, req, records, part.PartitionKey)
 	if err != nil {
 		return nil, err
@@ -302,28 +303,24 @@ func (f *Factory) runPartitionSearch(ctx context.Context, run model.Investigatio
 	})
 	for _, hit := range found {
 		statement := hit.Mechanism + " " + fmt.Sprint(hit.Slice)
-		rec, inserted, err := f.RegisterHypothesis(run.DomainID, run.ID, snapHash, hit.Slice, hit.Mechanism, first(reqMeasure(req), "value"), statement, part.PartitionKey, round, false)
+		rec, _, err := f.RegisterHypothesis(run.DomainID, run.ID, snapHash, hit.Slice, hit.Mechanism, swarmHypothesisMeasure(req, hit), statement, part.PartitionKey, round, false)
 		if err != nil {
 			return found, err
 		}
-		if !inserted && rec.Status != model.HypothesisDuplicate {
-			continue
+		if rec.Status != model.HypothesisDuplicate {
+			_ = f.markHypothesis(rec, model.HypothesisTesting, hit.PValue, 0, nil)
 		}
-		if rec.Status == model.HypothesisDuplicate {
-			continue
-		}
-		_ = f.markHypothesis(rec, model.HypothesisTesting, hit.PValue, 0, nil)
 		_, _ = f.PostInvestigationFinding(model.InvestigationFinding{
 			InvestigationID: run.ID, DomainID: run.DomainID, Round: round, AuthorID: part.PartitionKey, AuthorRole: "specialist",
 			Kind: model.FindingKindFinding, Hypothesis: statement, Slice: hit.Slice, Mechanism: hit.Mechanism,
-			Statistics: map[string]any{"p_value": hit.PValue, "effect_size": hit.Effect, "support": hit.Support, "query_kind": hit.QueryKind, "query": hit.Query, "path": hit.Path, "source": discoveryFindingSource(hit.Path)},
+			Statistics: map[string]any{"p_value": hit.PValue, "effect_size": hit.Effect, "support": hit.Support, "query_kind": hit.QueryKind, "query": hit.Query, "path": hit.Path, "source": discoveryFindingSource(hit.Path), "measure": swarmHypothesisMeasure(req, hit), "event_over": hit.EventOver},
 			Confidence: 1 - hit.PValue, ExecutionStatus: model.ExecutionOK, Body: statement,
 		}, false)
 	}
 	return found, nil
 }
 
-func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRun, snapHash string, candidates []detectedPattern, discovery, holdout []map[string]any, snap model.DatasetSnapshot) []map[string]any {
+func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRun, snapHash string, candidates []detectedPattern, discovery, holdout []map[string]any, snap model.DatasetSnapshot, req InvestigationRequest) []map[string]any {
 	if snap.Truncated {
 		return nil
 	}
@@ -339,8 +336,11 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 	if method == "" || method == learning.DefaultCorrection {
 		method = "benjamini_yekutieli"
 	}
-	adjusted := learning.AdjustPValues(raws, method)
-	ebh := learning.EBHFromP(raws, f.discoveryPolicy(d).Alpha)
+	familyRaw := familyPValues(raws, family)
+	adjustedAll := learning.AdjustPValues(familyRaw, method)
+	ebhAll := learning.EBHFromP(familyRaw, f.discoveryPolicy(d).Alpha)
+	adjusted := adjustedAll[:len(raws)]
+	ebh := ebhAll[:len(raws)]
 	alpha := f.discoveryPolicy(d).Alpha
 	var confirmed []map[string]any
 	holdoutCache := map[string][]detectedPattern{}
@@ -415,7 +415,7 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 				reason = eventOverReason
 			}
 		}
-		fp := HypothesisFingerprint(cand.Slice, cand.Mechanism, "value", snapHash)
+		fp := HypothesisFingerprint(cand.Slice, cand.Mechanism, swarmHypothesisMeasure(req, cand), snapHash)
 		if row, err := f.Store.GetHypothesisByFingerprint(run.DomainID, snapHash, fp); err == nil && row != nil {
 			_ = f.markHypothesis(*row, status, cand.PValue, adjusted[i], nil)
 		}
@@ -537,15 +537,88 @@ func partitionRecords(records []map[string]any, by []string, kind string, seed i
 	return out
 }
 
-func rankPartitions(parts []model.InvestigationPartition) []scheduledWork {
+func rankPartitions(parts []model.InvestigationPartition, round int) []scheduledWork {
 	items := make([]scheduledWork, 0, len(parts))
 	for _, p := range parts {
-		if p.Status == "completed" {
+		if partitionFinishedInRound(p, round) {
 			continue
 		}
 		items = append(items, scheduledWork{Key: p.PartitionKey, ExpectedValue: p.ExpectedValue, EstimatedCost: p.EstimatedCost})
 	}
 	return rankByValuePerCost(items)
+}
+
+func partitionFinishedInRound(part model.InvestigationPartition, round int) bool {
+	if part.Status != "completed" {
+		return false
+	}
+	if part.Round == 0 {
+		return round == 1
+	}
+	return part.Round == round
+}
+
+func (f *Factory) preparePartitionsForRound(parts []model.InvestigationPartition, round int) []model.InvestigationPartition {
+	for i, part := range parts {
+		if partitionFinishedInRound(part, round) {
+			continue
+		}
+		if part.Status != "completed" && part.Status != "failed" {
+			continue
+		}
+		part.Status = "pending"
+		part.Holder = ""
+		part.FencingToken = ""
+		part.LeaseUntil = ""
+		part.Error = ""
+		part.UpdatedAt = f.Clock.NowISO()
+		_ = f.Store.PutPartition(part)
+		parts[i] = part
+	}
+	return parts
+}
+
+func familyPValues(raws []float64, family int) []float64 {
+	m := family
+	if m < len(raws) {
+		m = len(raws)
+	}
+	out := make([]float64, m)
+	copy(out, raws)
+	for i := len(raws); i < m; i++ {
+		out[i] = 1
+	}
+	return out
+}
+
+func swarmHypothesisMeasure(req InvestigationRequest, hit detectedPattern) string {
+	return first(hit.Measure, first(reqMeasure(req), "value"))
+}
+
+func (f *Factory) restoreSwarmFindings(investigationID string) []detectedPattern {
+	rows, err := f.ListInvestigationFindings(investigationID)
+	if err != nil {
+		return nil
+	}
+	var out []detectedPattern
+	for _, row := range rows {
+		if row.Kind != model.FindingKindFinding || row.ExecutionStatus != model.ExecutionOK {
+			continue
+		}
+		hit := detectedPattern{
+			Mechanism: row.Mechanism, Slice: row.Slice, Path: asString(row.Statistics["path"]),
+			Query: asString(row.Statistics["query"]), QueryKind: asString(row.Statistics["query_kind"]),
+			Measure: asString(row.Statistics["measure"]),
+		}
+		hit.PValue = asFloat(row.Statistics["p_value"])
+		hit.Effect = asFloat(row.Statistics["effect_size"])
+		hit.Support = int(asFloat(row.Statistics["support"]))
+		if hit.Measure == "" || hit.Measure == "<nil>" {
+			hit.Measure = ""
+		}
+		out = append(out, hit)
+	}
+	return out
 }
 
 func recordsToMaps(recs []discovery.Record) []map[string]any {
@@ -564,7 +637,7 @@ func recordsToMaps(recs []discovery.Record) []map[string]any {
 }
 
 func filterPartitionRecords(records []map[string]any, part model.InvestigationPartition) []map[string]any {
-	if part.PartitionKey == "all" || len(part.RecordIDs) == 0 {
+	if len(part.RecordIDs) == 0 {
 		return records
 	}
 	want := map[string]bool{}
@@ -686,16 +759,6 @@ func bestEffect(found []detectedPattern) float64 {
 	return best
 }
 
-func holdoutBestEffect(found []detectedPattern, holdout []map[string]any) float64 {
-	best := 0.0
-	for _, hit := range found {
-		if holdoutEffectAgrees(hit, holdout) && abs(hit.Effect) > best {
-			best = abs(hit.Effect)
-		}
-	}
-	return best
-}
-
 func bestPattern(found []detectedPattern) detectedPattern {
 	best := detectedPattern{}
 	for _, hit := range found {
@@ -706,11 +769,8 @@ func bestPattern(found []detectedPattern) detectedPattern {
 	return best
 }
 
-func objectiveCheck(policy model.SwarmPolicy, metric, holdout, last float64) (bool, string) {
-	if metric > last && holdout+1e-9 < last && last > 0 {
-		return false, "proxy metric improved while holdout performance did not"
-	}
-	if policy.BusinessObjective != "" && metric > 0 && holdout == 0 && last > 0 {
+func objectiveCheck(policy model.SwarmPolicy, metric, last float64) (bool, string) {
+	if policy.BusinessObjective != "" && metric == 0 && last > 0 {
 		return false, "optimized metric diverged from the declared business objective"
 	}
 	return true, ""

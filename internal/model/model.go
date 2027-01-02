@@ -2483,6 +2483,7 @@ type InvestigationPartition struct {
 	Score           float64          `json:"score,omitempty"`
 	Findings        []map[string]any `json:"findings,omitempty"`
 	Error           string           `json:"error,omitempty"`
+	Round           int              `json:"round,omitempty"`
 	CreatedAt       string           `json:"created_at"`
 	UpdatedAt       string           `json:"updated_at"`
 }

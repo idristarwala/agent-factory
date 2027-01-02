@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Discovery
+
+- Swarm discovery reopens partitions for later rounds, keeps crash-resume inside the current round, searches only the discovery split, seals holdout until search ends, and corrects FDR and e-BH for the hypothesis-ledger family. Hypothesis lookup uses the same measure as registration. See #943.
+
 ### Evaluation
 
 - The Heizen exception adapter downloads the public zip, checks the recorded sha256, and writes a date-split sample. Agent files hide the scoring labels. Planted repeats use shuffled ids and a paraphrase that also appears on original rows. The offline check reports the two planted supplier patterns against a frequency baseline, planted duplicate reports, and severity and resolution-kind majority baselines. CI uses the committed sample and makes no network or paid calls. See #832.
