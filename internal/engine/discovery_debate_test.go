@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -433,4 +434,28 @@ func (p *hangingModel) Complete(ctx context.Context, req providers.Request) (pro
 		return providers.Response{}, ctx.Err()
 	}
 	return p.swarmModel.Complete(ctx, req)
+}
+
+func TestSwarmKeepsTheRulingsWhenItStopsRightAfterTheDebate(t *testing.T) {
+	s := newDebateSwarm(t)
+	s.req.MaxRounds = 1
+	saves := 0
+	s.f.SaveHook = func(kind, _ string) error {
+		if kind == "investigation_run" && len(s.judge.seen) > 0 {
+			if saves++; saves > 1 {
+				return errors.New("the process stopped")
+			}
+		}
+		return nil
+	}
+	_, _ = s.f.StartInvestigation(s.req)
+	s.f.SaveHook = nil
+	runs, err := s.f.ListInvestigations(s.d.ID)
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("runs %d %v", len(runs), err)
+	}
+	run := runs[0]
+	if run.FinishedAt != "" || len(run.HypothesisTree) != 2 || run.HypothesisTree[0].Ruling != model.RulingPromote || run.TokensUsed == 0 {
+		t.Fatalf("finished %q tokens %d tree %#v", run.FinishedAt, run.TokensUsed, run.HypothesisTree)
+	}
 }
