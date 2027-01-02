@@ -56,6 +56,7 @@ type InvestigationRequest struct {
 	MemoryScope     string                      `json:"memory_scope,omitempty"`
 	CleanMemory     bool                        `json:"clean_memory,omitempty"`
 	Budget          *discovery.Budget           `json:"-"`
+	Team            *discovery.TeamContext      `json:"-"`
 	Temperature     *float64                    `json:"temperature,omitempty"`
 	ModelSeed       int64                       `json:"model_seed,omitempty"`
 	Tables          map[string][]map[string]any `json:"tables,omitempty"`

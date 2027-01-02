@@ -48,6 +48,8 @@ Each pattern also carries what the agent said about it and the query behind its 
 
 Pass `"swarm": true` to `POST /api/investigations` to have several specialists share findings over multiple rounds within a fixed budget. Later rounds search again. Holdout records stay sealed until those rounds finish, then confirmation corrects for every comparison the run made.
 
+When the worker, steward, judge, and arbiter use four different models, the findings of each round are debated. The steward looks for weak points and for findings that share a cause. The judge writes queries that could prove a finding wrong. The arbiter promotes, rejects, or holds what is left, and only promoted findings reach the last test on later data. `hypothesis_tree` in the run shows every idea, where it came from, and what was found for and against it. See [Models per role](configuration.md#models-per-role).
+
 Findings from other tools can be submitted with `POST /api/findings`. They go through the same confirmation.
 
 ### Analysis tools

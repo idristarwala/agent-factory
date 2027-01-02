@@ -35,6 +35,10 @@ type DiscoveryQueryPlan struct {
 	CostUSD          float64           `json:"cost_usd,omitempty"`
 	TokensUsed       int               `json:"tokens_used,omitempty"`
 	Traces           []HypothesisTrace `json:"traces,omitempty"`
+	// Rejected are the ideas the engine's checks dropped, and Repeated the ones the
+	// team had already settled.
+	Rejected []RejectedFinding `json:"-"`
+	Repeated []RepeatedIdea    `json:"-"`
 }
 
 const discoveryStarlarkTemplate = `

@@ -89,6 +89,8 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 	lastMetric, stall, followSlice := resumeSwarmState(completedRounds)
 	stopReason := "max_rounds"
 	allFindings := []detectedPattern{}
+	team := f.newSwarmTeam(d, &run, req, rawDiscovery, snapHash)
+	searchUntil := team.searchDeadline(ctx)
 
 	rounds := &swarmRounds{}
 	defer rounds.end()
@@ -119,11 +121,16 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 		}
 
 		ctx := rounds.start(ctx, round, len(partitions))
+		searchCtx, endSearch := context.WithDeadline(ctx, searchUntil)
+		defer endSearch()
 		run.CurrentRound = round
 		_ = f.save("investigation_run", run.ID, run)
 
 		share := round > 1 || policy.ShareFindings
-		_ = f.findingContext(run.ID, "coordinator", round, policy.FindingContextLimit, share)
+		board := f.findingContext(run.ID, "coordinator", round, policy.FindingContextLimit, share)
+		if team.reviewing {
+			req.Budget.HoldBack(team.reviewers.HoldBackShare(req.Budget, req.MaxPromptTokens))
+		}
 
 		partitions = f.preparePartitionsForRound(partitions, round)
 		ranked := rankPartitions(partitions, round)
@@ -137,6 +144,12 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 						roundFindings = append(roundFindings, hit)
 					}
 				}
+				continue
+			}
+			if searchCtx.Err() != nil && ctx.Err() == nil {
+				// Only the time kept for the debate is left.
+				rounds.skipped++
+				run.SkippedPartitions = appendUnique(run.SkippedPartitions, part.PartitionKey)
 				continue
 			}
 			if !guard.Reserve(item.EstimatedCost) {
@@ -161,7 +174,11 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 			if req.Budget != nil {
 				before = req.Budget.SpentCost()
 			}
-			found, tested, execErr := f.runPartitionSearch(ctx, run, d, round, claimed, subset, snapHash, req)
+			scope := searchScope(part.PartitionKey, followSlice)
+			req.Team = team.share(board, scope, round)
+			plan, found, execErr := f.runPartitionSearch(searchCtx, run, d, round, claimed, subset, snapHash, req)
+			standing := team.observe(part.PartitionKey, scope, round, plan, found, subset)
+			team.store(&run)
 			actual := 0.0
 			if req.Budget != nil {
 				actual = req.Budget.SpentCost() - before
@@ -170,7 +187,7 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 				}
 			}
 			guard.Commit(item.EstimatedCost, actual)
-			run.HypothesesTested += tested
+			run.HypothesesTested += plan.HypothesesTested
 			if req.Budget != nil {
 				run.CostUSD = req.Budget.SpentCost()
 				run.TokensUsed = req.Budget.SpentTokens()
@@ -199,6 +216,10 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 				claimed.Status = "completed"
 				claimed.EverCompleted = true
 				roundFindings = append(roundFindings, found...)
+				allFindings = append(allFindings, found...)
+				// A settled finding that an agent came back to still counts for how the
+				// round went. It is not tested again.
+				roundFindings = append(roundFindings, standing...)
 			}
 			if err := f.Store.CompletePartition(claimed, claimed.FencingToken); err != nil {
 				run.FailedPartitions = appendUnique(run.FailedPartitions, claimed.PartitionKey)
@@ -207,14 +228,12 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 		}
 
 		if interrupted(ctx) {
-			if cancelled, current := f.investigationCancelled(run.ID); cancelled {
-				return current, nil
-			}
 			// The round is not recorded, so it continues from its open partitions.
-			return run, ctx.Err()
+			return f.leaveInterrupted(ctx, run)
 		}
+		// The search may have used up its share. What was held back is for the debate.
+		searchOver := req.Budget.ReleaseHoldBack()
 		merged := mergePatterns(roundFindings, rawDiscovery)
-		allFindings = append(allFindings, roundFindings...)
 		metric := bestEffect(merged)
 		objectiveOK, flag := objectiveCheck(policy, metric, lastMetric)
 		if flag != "" {
@@ -230,32 +249,40 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 		}
 		criticWoke, criticReason := false, ""
 		if criticEnabled(policy) {
-			if stall >= policy.CriticStallRounds || nearDuplicateStall(f, run, policy) {
-				criticWoke = true
-				criticReason = "stall"
-				if nearDuplicateStall(f, run, policy) {
-					criticReason = "near_duplicate_hypotheses"
-				}
-				run.CriticWakes++
-				followSlice = map[string]any{}
-				_, _ = f.PostInvestigationFinding(model.InvestigationFinding{
-					InvestigationID: run.ID, DomainID: run.DomainID, Round: round, AuthorID: "critic", AuthorRole: "critic",
-					Kind: model.FindingKindChallenge, ExecutionStatus: model.ExecutionOK,
-					Body: "search stalled; widen to unexplored dimensions", Hypothesis: criticReason,
-				}, false)
+			switch {
+			case nearDuplicateStall(f, run, policy):
+				criticWoke, criticReason = true, "near_duplicate_hypotheses"
+			case stall >= policy.CriticStallRounds:
+				criticWoke, criticReason = true, "stall"
 			}
 		}
-		lead := bestPattern(merged)
-		arbiter := ""
-		if criticWoke && lead.Mechanism != "" {
-			arbiter = "widen_search"
-			if metric > 0 && metric+1e-9 >= lastMetric {
-				arbiter = "keep_lead"
-			}
+		if criticWoke {
+			run.CriticWakes++
 		}
+		spent := req.Budget.SpentCost()
+		team.debate(ctx, &run, round, criticReason)
+		guard.Commit(0, req.Budget.SpentCost()-spent)
+		if interrupted(ctx) {
+			// What the debate settled is saved. The round goes on from there.
+			return f.leaveInterrupted(ctx, run)
+		}
+		// Without a ruling a stalled search widens. That is the coordinator's rule and
+		// not a verdict, so the round records none.
+		widen := team.direction == discovery.DirectionWiden || criticWoke && team.direction == ""
+		if widen {
+			followSlice = map[string]any{}
+		}
+		if criticWoke && !team.reviewing {
+			_, _ = f.PostInvestigationFinding(model.InvestigationFinding{
+				InvestigationID: run.ID, DomainID: run.DomainID, Round: round, AuthorID: "coordinator", AuthorRole: "coordinator",
+				Kind: model.FindingKindChallenge, ExecutionStatus: model.ExecutionOK,
+				Body: "the search stopped improving (" + criticReason + "), so the next round searches all of the data", Hypothesis: criticReason,
+			}, false)
+		}
+		lead := bestPattern(team.leads(merged))
 
 		followUps := []map[string]any{}
-		if lead.Mechanism != "" && round < maxRounds && !criticWoke {
+		if lead.Mechanism != "" && round < maxRounds && !widen {
 			narrowed := narrowSlice(lead, rawDiscovery)
 			if len(narrowed) > len(lead.Slice) {
 				followUps = append(followUps, map[string]any{
@@ -273,7 +300,7 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 		roundRec := model.InvestigationRound{
 			ID: ids.New("rnd"), InvestigationID: run.ID, Round: round, FollowUps: followUps,
 			Metric: metric, ObjectiveOK: objectiveOK,
-			CriticWoke: criticWoke, CriticReason: criticReason, ArbiterVerdict: arbiter, CreatedAt: f.Clock.NowISO(),
+			CriticWoke: criticWoke, CriticReason: criticReason, ArbiterVerdict: team.direction, CreatedAt: f.Clock.NowISO(),
 		}
 
 		run.HypothesisCount, _ = f.Store.CountTriedHypotheses(run.DomainID, run.ID)
@@ -299,6 +326,18 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 		_ = f.Store.PutRound(roundRec)
 		rounds.note(roundRec, len(merged))
 		lastMetric = metric
+		if searchCtx.Err() != nil {
+			stopReason = "max_wall_time"
+			run.Status, run.State = model.InvestigationBudget, model.InvestigationBudget
+			run.Error = "investigation exceeded time budget"
+			break
+		}
+		if searchOver != "" {
+			stopReason = searchOver
+			run.Status, run.State = model.InvestigationBudget, model.InvestigationBudget
+			run.Error = "investigation exceeded discovery budget"
+			break
+		}
 		if stopped, reason := guard.Stopped(); stopped {
 			stopReason = reason
 			run.Status, run.State = model.InvestigationBudget, model.InvestigationBudget
@@ -315,7 +354,7 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 	}
 
 	rounds.end()
-	if ctx.Err() != nil {
+	if ctx.Err() != nil && !interrupted(ctx) {
 		stopReason = "max_wall_time"
 		run.Status, run.State = model.InvestigationBudget, model.InvestigationBudget
 		if strings.TrimSpace(run.Error) == "" {
@@ -323,8 +362,17 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 		}
 	}
 
-	finalCandidates := mergePatterns(append(allFindings, f.restoreSwarmFindings(run.ID)...), rawDiscovery)
-	verdicts := f.confirmOnHoldout(ctx, d, run, snapHash, finalCandidates, rawDiscovery, rawHoldout, snap, req)
+	// A restart or an error can leave findings without a ruling.
+	if ctx.Err() == nil {
+		team.debate(ctx, &run, run.CurrentRound, "")
+	}
+	if interrupted(ctx) {
+		return f.leaveInterrupted(ctx, run)
+	}
+	candidates, held := team.promoted(mergePatterns(append(allFindings, f.restoreSwarmFindings(run.ID)...), rawDiscovery))
+	verdicts := f.confirmOnHoldout(ctx, d, run, snapHash, candidates, rawDiscovery, rawHoldout, snap, req)
+	team.settle(&run, verdicts, candidates)
+	verdicts = append(verdicts, held...)
 	confirmed := confirmedSwarmPatterns(verdicts)
 	run.ConfirmedPatterns = confirmed
 	run.Patterns = confirmed
@@ -376,6 +424,14 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 	return run, nil
 }
 
+// leaveInterrupted ends a run that was cancelled, or parks it for the next start.
+func (f *Factory) leaveInterrupted(ctx context.Context, run model.InvestigationRun) (model.InvestigationRun, error) {
+	if cancelled, current := f.investigationCancelled(run.ID); cancelled {
+		return current, nil
+	}
+	return run, ctx.Err()
+}
+
 func swarmDiscoveryFailed(partitions []model.InvestigationPartition, run model.InvestigationRun) bool {
 	if len(run.ConfirmedPatterns) > 0 {
 		return false
@@ -396,7 +452,7 @@ func swarmDiscoveryFailed(partitions []model.InvestigationPartition, run model.I
 	return failed > 0 && completed == 0
 }
 
-func (f *Factory) runPartitionSearch(ctx context.Context, run model.InvestigationRun, d model.Domain, round int, part model.InvestigationPartition, records []map[string]any, snapHash string, req InvestigationRequest) (found []detectedPattern, tried int, err error) {
+func (f *Factory) runPartitionSearch(ctx context.Context, run model.InvestigationRun, d model.Domain, round int, part model.InvestigationPartition, records []map[string]any, snapHash string, req InvestigationRequest) (plan DiscoveryQueryPlan, found []detectedPattern, err error) {
 	ctx, span := obs.Start(ctx, "discovery.partition", obs.WithAttrs("agent_factory.partition", part.PartitionKey, "agent_factory.partition.records", len(records)))
 	defer func() {
 		span.Set("agent_factory.findings.count", len(found))
@@ -405,11 +461,11 @@ func (f *Factory) runPartitionSearch(ctx context.Context, run model.Investigatio
 	return f.searchPartition(ctx, run, d, round, part, records, snapHash, req)
 }
 
-func (f *Factory) searchPartition(ctx context.Context, run model.InvestigationRun, d model.Domain, round int, part model.InvestigationPartition, records []map[string]any, snapHash string, req InvestigationRequest) ([]detectedPattern, int, error) {
+func (f *Factory) searchPartition(ctx context.Context, run model.InvestigationRun, d model.Domain, round int, part model.InvestigationPartition, records []map[string]any, snapHash string, req InvestigationRequest) (DiscoveryQueryPlan, []detectedPattern, error) {
 	records = filterPartitionRecords(records, part)
 	plan, found, err := f.RunDiscoverySpecialist(ctx, d, req, records, part.PartitionKey)
 	if err != nil {
-		return nil, plan.HypothesesTested, err
+		return plan, nil, err
 	}
 	sort.Slice(found, func(i, j int) bool {
 		if found[i].Effect == found[j].Effect {
@@ -421,7 +477,7 @@ func (f *Factory) searchPartition(ctx context.Context, run model.InvestigationRu
 		statement := hit.Mechanism + " " + fmt.Sprint(hit.Slice)
 		rec, _, err := f.RegisterHypothesis(run.DomainID, run.ID, snapHash, hit.Slice, hit.Mechanism, swarmHypothesisMeasure(req, hit), statement, part.PartitionKey, round, false)
 		if err != nil {
-			return found, plan.HypothesesTested, err
+			return plan, found, err
 		}
 		if rec.Status != model.HypothesisDuplicate {
 			_ = f.markHypothesis(rec, model.HypothesisTesting, hit.PValue, 0, nil)
@@ -433,7 +489,7 @@ func (f *Factory) searchPartition(ctx context.Context, run model.InvestigationRu
 			Confidence: 1 - hit.PValue, ExecutionStatus: model.ExecutionOK, Body: statement,
 		}, false)
 	}
-	return found, plan.HypothesesTested, nil
+	return plan, found, nil
 }
 
 func (f *Factory) confirmSwarmPatterns(ctx context.Context, d model.Domain, run model.InvestigationRun, snapHash string, candidates []detectedPattern, discovery, holdout []map[string]any, snap model.DatasetSnapshot, req InvestigationRequest) []map[string]any {
@@ -838,9 +894,7 @@ func resumeSwarmState(rounds []model.InvestigationRound) (float64, int, map[stri
 		return 0, 0, followSlice
 	}
 	last := rounds[len(rounds)-1]
-	if last.CriticWoke {
-		followSlice = map[string]any{}
-	} else if len(last.FollowUps) > 0 {
+	if len(last.FollowUps) > 0 {
 		if next, ok := last.FollowUps[0]["to"].(map[string]any); ok {
 			followSlice = copyMap(next)
 		}

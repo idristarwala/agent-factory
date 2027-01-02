@@ -18,7 +18,7 @@ A domain is a folder of files that describes one kind of work. The worker model 
 
 - [Domain authoring](docs/DOMAIN_AUTHORING.md): every file and field in a domain
 - [Customizing](docs/CUSTOMIZING.md): action targets, custom sources, and the web UI. Hashed UI bundles are built, not committed.
-- [Patterns and forecasting](docs/patterns-and-forecasting.md): investigations and forecasting tools. Swarm discovery keeps holdout sealed until search ends. Profiling, the exploration loop, and the separate detector baseline live in `internal/discovery`. Discovery runs enforce cost and token caps and keep cross-run memory of verified findings. Investigations load typed named tables through `internal/source` and can join those tables in SQL. Open-ended investigation tools live in `internal/investigate`. A pack with `mode: investigation` gives its `SKILL.md` and read-only MCP tools to discovery agents.
+- [Patterns and forecasting](docs/patterns-and-forecasting.md): investigations and forecasting tools. Swarm discovery keeps holdout sealed until search ends, and different models debate its findings first. Profiling, the exploration loop, and the separate detector baseline live in `internal/discovery`. Discovery runs enforce cost and token caps and keep cross-run memory of verified findings. Investigations load typed named tables through `internal/source` and can join those tables in SQL. Open-ended investigation tools live in `internal/investigate`. A pack with `mode: investigation` gives its `SKILL.md` and read-only MCP tools to discovery agents.
 - [Examples](examples/README.md): starter domains, including exception sensing
 - [Exception-sensing evaluation](docs/benchmarks/exception-sensing.md): offline eval, datasets, licenses, and derived labels
 

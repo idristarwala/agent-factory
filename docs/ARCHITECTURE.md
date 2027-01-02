@@ -1022,20 +1022,22 @@ flowchart TB
   Guard -->|reserve ok| Preflight["Code Fixer pre-flight"]
   Preflight -->|execution_error| BoardErr["Blackboard execution_status error"]
   Preflight -->|ok| Search["Specialists search partition"]
-  Search --> Board["Shared findings corroborate or challenge"]
-  Board --> Follow["Lead follow-up next round"]
-  Follow --> Critic{"Critic stall or near-duplicate?"}
-  Critic -->|wake| Widen["Widen unexplored slices"]
-  Critic -->|silent| Objective["Objective check on discovery metric"]
-  Widen --> Objective
-  Objective --> Stop
-  Follow --> Stop{"converge max rounds budget cancel"}
-  Stop --> Trust["FDR holdout harm tolerance"]
+  Search --> Tree["Shared hypothesis tree and board"]
+  Tree --> Critic["Critic objects, joins, and adds ideas"]
+  Critic --> Falsifier["Falsifier runs queries against each finding"]
+  Falsifier -->|disproved| Gone["Falsified with its evidence"]
+  Falsifier -->|survives| Arbiter{"Arbiter"}
+  Arbiter -->|reject| Gone
+  Arbiter -->|hold| Open["Reported as inconclusive"]
+  Arbiter -->|promote| Stop{"converge max rounds budget cancel"}
+  Gone --> Tree
+  Stop -->|next round, closer or wider| Tree
+  Stop -->|search ended| Trust["FDR holdout harm tolerance"]
   Trust -->|pass| Confirmed["Report confirmed pattern"]
   Trust -->|fail| NoPattern["no_pattern or unconfirmed"]
 ```
 
-Round 1 specialists start independently. Later rounds read peer findings and search again on reopened partitions. Holdout records stay sealed until search ends. Execution errors stay off the refuted-hypothesis ledger. The Arbiter resolves Critic versus lead disagreements. Each specialist explores its partition with registered scan tools, including labeled forecasting and regime tools when the domain enables them, and with its own SQL or Starlark. Empty, nested, truncated, or summary-only answers go back to the specialist with the reason and record `discovery_plan_recovered`. Each finding keeps its source, its query, and the checks it passed. The false-discovery correction counts every comparison over all partitions and rounds. Swarm confirmation needs Benjamini-Yekutieli, e-BH, and the effect-size floor to agree. Statistics are measured on the records, never taken from the model's answer. A swarm run whose partitions all end in `execution_error` finishes as `failed` with `no_pattern: false`.
+Round 1 specialists start independently. Later rounds read peer findings and search again on reopened partitions. Holdout records stay sealed until search ends. Execution errors stay off the refuted-hypothesis ledger. After each round the steward model criticizes the findings, the judge model tries to disprove them with queries of its own, and the arbiter model decides which ones go on to the last test and whether the next round looks closer or wider. That needs four different models. Without them the findings go through the statistical checks alone. Each specialist explores its partition with registered scan tools, including labeled forecasting and regime tools when the domain enables them, and with its own SQL or Starlark. Empty, nested, truncated, or summary-only answers go back to the specialist with the reason and record `discovery_plan_recovered`. Each finding keeps its source, its query, and the checks it passed. The false-discovery correction counts every comparison over all partitions and rounds. Swarm confirmation needs Benjamini-Yekutieli, e-BH, and the effect-size floor to agree. Statistics are measured on the records, never taken from the model's answer. A swarm run whose partitions all end in `execution_error` finishes as `failed` with `no_pattern: false`.
 
 ## Release evaluation
 

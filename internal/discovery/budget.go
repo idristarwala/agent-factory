@@ -40,6 +40,7 @@ type Budget struct {
 	reservedTokens int
 	stopped        bool
 	reason         string
+	heldBack       float64
 	unitCosts      map[string]float64
 	domainReserve  func(float64) (string, error)
 	domainSettle   func(id string, reserved, actual float64, uncertain bool)
@@ -215,13 +216,13 @@ func (b *Budget) Reserve(modelID string, promptTokens, maxTokens int) (Hold, err
 		b.mu.Unlock()
 		return Hold{}, fmt.Errorf("%w: %s", ErrBudgetExhausted, reason)
 	}
-	if b.maxCost > 0 && b.spentCost+b.reservedCost+cost > b.maxCost+1e-12 {
+	if b.maxCost > 0 && b.spentCost+b.reservedCost+cost > b.maxCost*(1-b.heldBack)+1e-12 {
 		b.stopped = true
 		b.reason = "max_cost_usd"
 		b.mu.Unlock()
 		return Hold{}, fmt.Errorf("%w: max_cost_usd", ErrBudgetExhausted)
 	}
-	if b.maxTokens > 0 && b.spentTokens+b.reservedTokens+tokens > b.maxTokens {
+	if b.maxTokens > 0 && b.spentTokens+b.reservedTokens+tokens > b.openTokens() {
 		b.stopped = true
 		b.reason = "max_tokens"
 		b.mu.Unlock()
@@ -405,20 +406,59 @@ func (b *Budget) CommittedTokens() int {
 	return b.spentTokens + b.reservedTokens
 }
 
-// MaxCost is the configured cost cap. Zero means no cost cap.
+// HoldBack keeps a share of the caps out of reach, so that the search cannot spend
+// what the review of its findings needs.
+func (b *Budget) HoldBack(share float64) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.heldBack = math.Min(math.Max(share, 0), 0.9)
+}
+
+// ReleaseHoldBack makes the whole caps available again. A stop that came only from
+// the share held back is lifted, and its reason is returned.
+func (b *Budget) ReleaseHoldBack() string {
+	if b == nil {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	held := b.heldBack > 0
+	b.heldBack = 0
+	capped := b.reason == "max_cost_usd" || b.reason == "max_tokens"
+	left := (b.maxCost <= 0 || b.spentCost < b.maxCost) && (b.maxTokens <= 0 || b.spentTokens < b.maxTokens)
+	if !held || !b.stopped || !capped || !left {
+		return ""
+	}
+	reason := b.reason
+	b.stopped, b.reason = false, ""
+	return reason
+}
+
+func (b *Budget) openTokens() int {
+	return int(float64(b.maxTokens) * (1 - b.heldBack))
+}
+
+// MaxCost is the cost cap that applies now. Zero means no cost cap.
 func (b *Budget) MaxCost() float64 {
 	if b == nil {
 		return 0
 	}
-	return b.maxCost
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.maxCost * (1 - b.heldBack)
 }
 
-// MaxTokens is the configured token cap. Zero means no token cap.
+// MaxTokens is the token cap that applies now. Zero means no token cap.
 func (b *Budget) MaxTokens() int {
 	if b == nil {
 		return 0
 	}
-	return b.maxTokens
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.openTokens()
 }
 
 func usageOrEstimate(req providers.Request, resp providers.Response) providers.Usage {

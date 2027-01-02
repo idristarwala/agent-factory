@@ -215,6 +215,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Why:** Searching for long enough always finds something. Numbers reported by a model are not evidence. An interleaved holdout leaks later rows into discovery, and a pack vocabulary must not hide a real unnamed problem. A later round that can see holdout rows would confirm noise. A ready-made check for the expected problem says nothing about whether agents can find an unexpected one, so the two are scored apart.
 
+### Different models question what a swarm finds
+
+**Decision:** The agents of a discovery swarm share one tree of hypotheses. After each round a critic objects, a falsifier runs queries meant to disprove each finding, and an arbiter promotes, rejects, or holds it. Worker, critic, falsifier, and arbiter have to be four different models. Only promoted findings reach the later data, and only a query that ran can falsify one. Without four models the statistical checks stand alone and the run says so.
+
+**Why:** A model that judges its own answer agrees with itself, and a fixed rule that calls itself a critic questions nothing. An objection without evidence would remove true findings as easily as false ones. One shared tree keeps agents from testing the same idea twice and lets findings from different tables become one cause.
+
 ### Discovery spend is reserved before the call
 
 **Decision:** A discovery run reserves the worst-case cost and tokens of each model call before the call, stops when `max_cost_usd` or `max_tokens` would be crossed, and records the actual spend. Cross-run memory keeps code-verified claims apart from LLM synthesis.

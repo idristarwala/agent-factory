@@ -89,6 +89,8 @@ type exploration struct {
 	plan      DiscoveryQueryPlan
 	supported []Pattern
 	judged    []Pattern
+	rejected  []RejectedFinding
+	repeated  []RepeatedIdea
 	traces    []HypothesisTrace
 	asked     map[string]int
 	lastErr   error
@@ -132,6 +134,7 @@ func (l *Loop) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain, r
 	// compared does not count as tried.
 	_, x.scan = l.scanDiscoveryTools(ctx, d, req, records, x.keys, x.measure)
 	x.describe()
+	req.Team.seed(&x.ledger)
 
 	err := x.run(ctx)
 	if err == nil {
@@ -323,9 +326,9 @@ func (x *exploration) turn(ctx context.Context, turn int, resp providers.Respons
 	found = append(found, hits...)
 	out.ran = out.ran || tried && (err == nil || len(hits) > 0)
 
-	from := len(x.traces)
+	from, known := len(x.traces), len(x.repeated)
 	out.tested, out.fresh = x.judge(ctx, turn, found, parsed, spend)
-	out.repeated = tried && out.tested == 0 && out.looked == 0 && len(x.judged) > 0
+	out.repeated = tried && out.tested == 0 && out.looked == 0 && len(x.judged)+len(x.repeated) > 0
 	shareTurnSpend(x.traces[from:], spend.cost, spend.tokens)
 	if src != nil {
 		out.opened = x.ledger.open(src["hypotheses"], turn)
@@ -337,6 +340,13 @@ func (x *exploration) turn(ctx context.Context, turn int, resp providers.Respons
 		out.closed, out.err = out.closed+closed, errors.Join(out.err, err)
 	}
 	x.ran = x.ran || out.ran
+	if again := x.repeated[known:]; len(again) > 0 {
+		names := []string{}
+		for _, idea := range again {
+			names = appendNew(names, idea.ID)
+		}
+		out.err = errors.Join(out.err, repeatedError(names))
+	}
 	x.lastErr = out.err
 	switch {
 	case !tried && len(calls) == 0 && out.looked+out.opened+out.closed == 0 && out.err == nil && !emptyAnswerIsValid(src):
@@ -350,7 +360,7 @@ func (x *exploration) turn(ctx context.Context, turn int, resp providers.Respons
 	case !tried && src != nil && emptyAnswerIsValid(src):
 		// Nothing to report is an answer.
 		x.ran = true
-	case tried && out.fresh == 0 && !x.worked:
+	case tried && out.fresh == 0 && !x.worked && len(x.repeated) == known:
 		if x.lastErr == nil && out.tested == 0 && len(found) == 0 {
 			x.lastErr = fmt.Errorf("plan confirmed nothing")
 		}
@@ -484,6 +494,10 @@ func (x *exploration) judge(ctx context.Context, turn int, found []Pattern, pars
 		if x.known(hit) {
 			continue
 		}
+		if id := x.req.Team.settled(hit); id != "" {
+			x.repeated = append(x.repeated, RepeatedIdea{ID: id, Pattern: hit})
+			continue
+		}
 		tested++
 		x.coverage.tested(hit)
 		hit.Path, hit.Measure = path, first(hit.Measure, parsed.Measure)
@@ -519,6 +533,7 @@ func (x *exploration) judge(ctx context.Context, turn int, found []Pattern, pars
 		x.ledger.settle(hit, status, turn, reasons)
 		x.traces = append(x.traces, hypothesisTrace(x.domain.ID, x.req, x.partition, hit, parsed, turn, spend.cost, spend.tokens, spend.latency, status))
 		if status != ledgerSupported {
+			x.rejected = append(x.rejected, RejectedFinding{Hit: hit, Reasons: reasons})
 			continue
 		}
 		fresh++
@@ -589,9 +604,12 @@ func (x *exploration) finish(ctx context.Context, runErr error) (DiscoveryQueryP
 	x.plan.HypothesesTested = x.family.total()
 	combined := append([]Pattern{}, x.supported...)
 	combined = filterDiscoveryFindings(combined, x.records, x.plan)
-	combined = x.loop.criticDiscoveryFindings(ctx, x.domain, x.req, combined, x.scan, x.signals, x.mechanisms)
+	if x.req.Team == nil || !x.req.Team.Reviewed {
+		combined = x.loop.criticDiscoveryFindings(ctx, x.domain, x.req, combined, x.scan, x.signals, x.mechanisms)
+	}
 	combined, rejected := verifyDiscoveryFindings(onePerProblem(combined), x.records, x.plan)
 	x.loop.recordRejectedFindings(rejected)
+	x.plan.Rejected, x.plan.Repeated = append(x.rejected, rejected...), x.repeated
 	combined = x.mergeSameProblem(ctx, combined)
 	if !x.worked {
 		x.plan.Path = discoveryPathLoop
@@ -673,12 +691,17 @@ func (x *exploration) prompt(ctx context.Context, turn int) (providers.Response,
 		if len(rules) > 0 {
 			snapshot["rules"] = rules
 		}
+		instructions := x.instructions(turn)
+		if team := x.req.Team.view(x.req.MaxPromptTokens); team != nil {
+			snapshot["team"] = team
+			instructions += teamPrompt
+		}
 		if x.lastErr != nil {
 			snapshot["previous_error"] = clipDiscoveryText(redactDiscoveryError(x.lastErr), 2000)
 		}
 		return providers.Request{
 			Purpose:             discoveryLoopPurpose,
-			Instructions:        WithGuidance(x.instructions(turn), x.domain.Skill),
+			Instructions:        WithGuidance(instructions, x.domain.Skill),
 			Snapshot:            snapshot,
 			Tools:               tools,
 			JSONSchema:          discoveryPlanSchema(x.testing, x.explaining),
@@ -1876,7 +1899,7 @@ func (l *Loop) criticDiscoveryFindings(ctx context.Context, d model.Domain, req 
 	}
 	resp, err := budgetedComplete(ctx, provider, safeDiscoveryRequest(providers.Request{
 		Purpose:             discoveryCriticPurpose,
-		Instructions:        `Check the mechanism named for each finding. The engine already measured the slice, effect, and p-value, so do not judge those. A mechanism that is missing from the pack list is not a reason to drop it. Block a finding only when the signals contradict its mechanism, such as a rise named as a drop, and give the evidence. When unsure, keep it. Return JSON {"blocked": [{"id": "F1", "reason": "..."}]}, with an empty list when every name fits.`,
+		Instructions:        `Check the mechanism named for each finding. The engine already measured the slice, effect, and p-value, so do not judge those. A mechanism that is missing from the pack list is not a reason to drop it. Block a finding only when the signals contradict its mechanism, such as a rise named as a drop, and give the evidence. When the signals leave the name open, list it under unsure with what is missing. Return JSON {"blocked": [{"id": "F1", "reason": "..."}], "unsure": [{"id": "F2", "reason": "..."}]}, with empty lists when every name fits.`,
 		Snapshot:            map[string]any{"question": req.Question, "findings": patternsToCritic(kept), "scan": scanNotes, "signals": signalMaps(signals), "mechanisms": mechanisms},
 		MaxTokens:           2048,
 		SkipTruncationRetry: true,
@@ -1886,6 +1909,14 @@ func (l *Loop) criticDiscoveryFindings(ctx context.Context, d model.Domain, req 
 	}), req.Budget)
 	if err != nil || resp.Parsed == nil {
 		return kept
+	}
+	// A doubt is no proof. It stays with the finding, where people can read it.
+	for id, reason := range criticBlockedReasons(resp.Parsed["unsure"]) {
+		for i := range kept {
+			if id == criticID(i) {
+				kept[i].Checks = append(append([]FindingCheck{}, kept[i].Checks...), FindingCheck{Name: "critic_doubt", Passed: true, Reason: reason})
+			}
+		}
 	}
 	blocked := criticBlockedReasons(resp.Parsed["blocked"])
 	if len(blocked) == 0 {

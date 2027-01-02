@@ -90,6 +90,11 @@ func (s *Service) destructiveArbiterProvider(d model.Domain) (providers.Provider
 	return s.ProviderFor("arbiter"), ""
 }
 
+// ArbiterFor returns the arbiter model of a domain, or what is wrong with it.
+func (s *Service) ArbiterFor(d model.Domain) (providers.Provider, string) {
+	return s.destructiveArbiterProvider(d)
+}
+
 func arbiterConfigured(s *Service, d model.Domain, provider providers.Provider) bool {
 	if provider == nil {
 		return false

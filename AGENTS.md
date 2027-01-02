@@ -136,6 +136,7 @@ Hashed UI bundles are not committed. Git keeps `internal/webui/dist/placeholder.
 | Decision memory, virtual memory, wiki | `docs/agents/memory.md` |
 | Anything an invariant covers, or the linter itself | `docs/agents/invariants.md` |
 | Pattern discovery and findings | `docs/agents/discovery.md` |
+| Hypothesis tree and debate of a discovery swarm | `docs/agents/discovery-debate.md` |
 | Scoring, Prove It, forecasting, benchmarks | `docs/agents/evaluation.md` |
 | Workers, storage, streams, metrics | `docs/agents/operations.md` |
 | Traces, spans, scores on traces | `docs/agents/tracing.md` |
