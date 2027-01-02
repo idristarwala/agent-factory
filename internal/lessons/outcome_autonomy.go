@@ -1063,6 +1063,7 @@ func outcomeInputFromLive(out model.LiveOutcome) OutcomeInput {
 		ActionID: out.ActionID, PreMetric: out.PreMetric, PostMetric: out.PostMetric, HigherIsBetter: out.HigherIsBetter,
 		ControlPre: out.ControlPre, ControlPost: out.ControlPost, Counterfactual: out.Counterfactual, Guardrails: out.Guardrails,
 		ModelName: out.ModelName, VerificationIDs: append([]string{}, out.VerificationIDs...),
+		Source: out.Source, Method: out.Method, WindowStart: out.WindowStart, WindowEnd: out.WindowEnd, Reserved: out.Reserved,
 	}
 }
 
@@ -1120,6 +1121,7 @@ func (s *Service) CollectActionOutcomes(d model.Domain) (int, error) {
 			ControlPre: action.PreControl, ControlPost: controlPost, Guardrails: guardrails,
 			FindingID: action.FindingID, FindingType: action.FindingType,
 			IdempotencyKey: "action-outcome:" + action.ID,
+			Source:         action.Target, Method: model.OutcomeObserved, WindowStart: first(action.SentAt, action.CreatedAt),
 		})
 		if recErr != nil {
 			return n, recErr

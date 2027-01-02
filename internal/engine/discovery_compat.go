@@ -4,14 +4,23 @@ import (
 	"context"
 
 	"github.com/idristarwala/agent-factory/internal/discovery"
+	"github.com/idristarwala/agent-factory/internal/economics"
 	"github.com/idristarwala/agent-factory/internal/forecast"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
+// findingImpact is here because several callers name their rows "discovery".
+func findingImpact(hit detectedPattern, records []map[string]any, valuer *economics.Valuer, timeFields []string) *economics.Impact {
+	return discovery.FindingImpact(hit, records, valuer, hit.Measure, timeFields)
+}
+
 type detectedPattern = discovery.Pattern
 type DiscoveryQueryPlan = discovery.DiscoveryQueryPlan
+
+// findingCheck is one gate a finding passed or failed.
+type findingCheck = discovery.FindingCheck
 type discoverySQLSchema = discovery.SQLSchema
 
 const (
@@ -19,7 +28,7 @@ const (
 	discoveryPathLoop      = "hypothesis_loop"
 	discoveryPathToolScan  = "tool_scan"
 	discoveryPathRepair    = "repair_retry"
-	discoveryPathFallback  = "pack_detector"
+	discoveryPathDetector  = "pack_detector"
 	discoveryPathModelPlan = "model_plan"
 	eventOverReason        = discovery.EventOverReason
 )
@@ -144,6 +153,8 @@ func discoveryRequest(req InvestigationRequest) discovery.Request {
 		Temperature:     req.Temperature,
 		TemperatureSet:  req.Temperature != nil,
 		Seed:            req.ModelSeed,
+		MaxPromptTokens: req.MaxPromptTokens,
+		Economics:       investigationEconomics(req),
 	}
 }
 
@@ -179,13 +190,26 @@ type discoveryToolError struct{ name string }
 
 func (e *discoveryToolError) Error() string { return "unknown discovery tool " + e.name }
 
-// RunDiscoverySpecialist runs a bounded tool-using hypothesis loop, verifies
-// slice-level findings, and falls back to the pack detector only as a recorded
-// safety net. Invalid, empty, truncated, or nested plans stay inside the loop.
+// discoveryTrackRecord is how this domain's earlier findings turned out. A run
+// with clean memory starts without it, and so does a domain that is not saved.
+func (f *Factory) discoveryTrackRecord(domainID string, req InvestigationRequest) []model.OutcomeTrack {
+	if f == nil || f.Store == nil || req.CleanMemory {
+		return nil
+	}
+	tracks, err := f.lessons().OutcomeTrackRecord(domainID)
+	if err != nil {
+		return nil
+	}
+	return tracks
+}
+
+// RunDiscoverySpecialist lets an agent explore the records and returns the findings
+// that pass verification. The checks a pack ships with are not part of it.
 func (f *Factory) RunDiscoverySpecialist(ctx context.Context, d model.Domain, req InvestigationRequest, records []map[string]any, partition string) (DiscoveryQueryPlan, []detectedPattern, error) {
 	dreq := discoveryRequest(req)
 	dreq.UnitCosts = d.UnitCosts
 	dreq.Memory = f.loadDiscoveryMemory(d.ID, req)
+	dreq.TrackRecord = f.discoveryTrackRecord(d.ID, req)
 	dreq.Budget = f.bindDiscoveryBudget(d, req)
 	loop, done := f.discoveryLoopFrom(ctx)
 	defer done()

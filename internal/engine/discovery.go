@@ -15,6 +15,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/confine"
 	"github.com/idristarwala/agent-factory/internal/discovery"
 	"github.com/idristarwala/agent-factory/internal/done"
+	"github.com/idristarwala/agent-factory/internal/economics"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
@@ -39,6 +40,7 @@ type InvestigationRequest struct {
 	GroupBy         []string                    `json:"group_by,omitempty"`
 	MaxRows         int                         `json:"max_rows,omitempty"`
 	MaxTokens       int                         `json:"max_tokens,omitempty"`
+	MaxPromptTokens int                         `json:"max_prompt_tokens,omitempty"`
 	MaxCostUSD      float64                     `json:"max_cost_usd,omitempty"`
 	MaxWallMS       int                         `json:"max_wall_ms,omitempty"`
 	Wait            bool                        `json:"wait,omitempty"`
@@ -64,6 +66,9 @@ type InvestigationRequest struct {
 	OpenEnded       bool                        `json:"open_ended,omitempty"`
 	HiddenColumns   []string                    `json:"hidden_columns,omitempty"`
 	Canaries        []string                    `json:"canaries,omitempty"`
+	// Economics names price and cost columns or gives rates, so that findings can be
+	// ranked by money. What the columns already say does not need repeating.
+	Economics *economics.Economics `json:"economics,omitempty"`
 	// IdempotencyKey makes a repeated start return the first run.
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
@@ -119,6 +124,9 @@ func (f *Factory) StartInvestigationContext(ctx context.Context, req Investigati
 	if _, err := f.getDomain(req.DomainID); err != nil {
 		return model.InvestigationRun{}, err
 	}
+	if err := investigationEconomics(req).Validate(); err != nil {
+		return model.InvestigationRun{}, f.refuse("Investigate", err.Error())
+	}
 	req.IdempotencyKey = strings.TrimSpace(req.IdempotencyKey)
 	hash, err := investigationRequestHash(req)
 	if err != nil {
@@ -140,9 +148,9 @@ func (f *Factory) StartInvestigationContext(ctx context.Context, req Investigati
 		Sources: append([]string{}, req.Sources...), Filters: req.Filters, TimeRange: req.TimeRange,
 		Measures: append([]string{}, req.Measures...), GroupBy: append([]string{}, req.GroupBy...),
 		Budget: map[string]any{
-			"max_rows": req.MaxRows, "max_tokens": req.MaxTokens, "max_cost_usd": req.MaxCostUSD, "max_wall_ms": req.MaxWallMS,
+			"max_rows": req.MaxRows, "max_tokens": req.MaxTokens, "max_prompt_tokens": req.MaxPromptTokens, "max_cost_usd": req.MaxCostUSD, "max_wall_ms": req.MaxWallMS,
 			"memory_scope": req.MemoryScope, "clean_memory": req.CleanMemory,
-			"temperature": req.Temperature,
+			"temperature": req.Temperature, "economics": req.Economics,
 		},
 		Swarm: req.Swarm || len(req.PartitionBy) > 0 || req.MaxRounds > 1, Seed: req.Seed,
 		PartitionBy: append([]string{}, req.PartitionBy...), PartitionKind: req.PartitionKind, MaxRounds: req.MaxRounds,
@@ -220,6 +228,10 @@ func (f *Factory) investigate(ctx context.Context, id string, req InvestigationR
 	}
 	if req.MaxWallMS <= 0 {
 		req.MaxWallMS = 30000
+		if req.OpenEnded {
+			// Every step of an open investigation waits for a model.
+			req.MaxWallMS = openInvestigationWallMS
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(req.MaxWallMS)*time.Millisecond)
 	defer cancel()
@@ -342,6 +354,7 @@ func (f *Factory) investigate(ctx context.Context, id string, req InvestigationR
 
 	compared, err := discovery.Compare(discoveryRecs, discovery.Options{
 		GroupBy: req.GroupBy, Measure: measure, Outcome: outcome, TimeField: timeField(req), MinSupport: 2,
+		Valuer: economics.NewValuer(recordsToMaps(discoveryRecs), investigationEconomics(req)),
 	})
 	if err != nil {
 		return f.failInvestigation(run, err)
@@ -559,12 +572,16 @@ func requestFromRun(run model.InvestigationRun) InvestigationRequest {
 		req.MaxWallMS = int(asFloat(run.Budget["max_wall_ms"]))
 		req.MaxRows = int(asFloat(run.Budget["max_rows"]))
 		req.MaxTokens = int(asFloat(run.Budget["max_tokens"]))
+		req.MaxPromptTokens = int(asFloat(run.Budget["max_prompt_tokens"]))
 		req.MemoryScope = strings.TrimSpace(fmt.Sprint(run.Budget["memory_scope"]))
 		if req.MemoryScope == "<nil>" {
 			req.MemoryScope = ""
 		}
 		if v, ok := run.Budget["clean_memory"].(bool); ok {
 			req.CleanMemory = v
+		}
+		if econ, err := decode[economics.Economics](asMap(run.Budget["economics"])); err == nil && run.Budget["economics"] != nil {
+			req.Economics = &econ
 		}
 		if raw, ok := run.Budget["temperature"]; ok && raw != nil {
 			temp := asFloat(raw)
@@ -732,7 +749,7 @@ func rankPatterns(question, measure string, compared discovery.Result, discovery
 			"question": question, "support": cand.Support, "effect_size": cand.EffectSize, "p_value": cand.PValue,
 			"supporting_ids": cand.SupportingIDs, "contradicting_ids": cand.ContradictingIDs,
 			"missing": cand.Missing, "type_mismatch": cand.TypeMismatch, "validation_status": status,
-			"measure_mean": cand.MeasureMean, "rest_mean": cand.RestMean,
+			"measure_mean": cand.MeasureMean, "rest_mean": cand.RestMean, "impact": cand.Impact,
 		}
 		if reason != "" {
 			item["reason"] = reason
@@ -847,6 +864,13 @@ func (f *Factory) domainTimeFields(domainID string) []string {
 	return d.PatternVocab.TimeFields
 }
 
+func investigationEconomics(req InvestigationRequest) economics.Economics {
+	if req.Economics == nil {
+		return economics.Economics{}
+	}
+	return *req.Economics
+}
+
 func timeField(req InvestigationRequest) string {
 	if req.TimeRange != nil {
 		if field, _ := req.TimeRange["field"].(string); field != "" {
@@ -895,6 +919,7 @@ type PatternValidation struct {
 	ID              string                 `json:"id"`
 	DomainID        string                 `json:"domain_id"`
 	Statement       string                 `json:"statement"`
+	Mechanism       string                 `json:"mechanism,omitempty"`
 	Slice           string                 `json:"slice,omitempty"`
 	Verdict         string                 `json:"verdict"`
 	Reason          string                 `json:"reason,omitempty"`
@@ -911,6 +936,8 @@ type PatternValidation struct {
 	// EventOver marks an event that ended before the holdout. Reason says how it
 	// was confirmed.
 	EventOver bool `json:"event_over,omitempty"`
+	// Impact is what the pattern is worth, or why nobody can say.
+	Impact *economics.Impact `json:"impact,omitempty"`
 }
 
 func (f *Factory) discoveryPolicy(d model.Domain) model.DiscoveryPolicy {

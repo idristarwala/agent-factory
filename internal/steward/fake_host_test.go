@@ -14,6 +14,7 @@ import (
 
 // fakeHost is a small in-memory host for steward tests that do not need a Factory.
 type fakeHost struct {
+	track       []model.OutcomeTrack
 	mu          sync.Mutex
 	provider    providers.Provider
 	store       map[string]map[string]map[string]any
@@ -308,7 +309,8 @@ func (h *fakeHost) RecordModelCall(string, string, providers.Provider, providers
 func (h *fakeHost) AgentsCreatedDuringRuns(string, []model.SpecialistTemplate) []map[string]any {
 	return nil
 }
-func (h *fakeHost) RequireRuleAuthority(string, model.Domain) error { return nil }
+func (h *fakeHost) OutcomeTrackRecord(string) ([]model.OutcomeTrack, error) { return h.track, nil }
+func (h *fakeHost) RequireRuleAuthority(string, model.Domain) error         { return nil }
 func (h *fakeHost) StartDatasetInvestigation(context.Context, string, string, map[string][]map[string]any) (model.InvestigationRun, error) {
 	if h.investigate.ID != "" {
 		return h.investigate, nil

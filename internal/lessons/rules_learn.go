@@ -144,8 +144,12 @@ func (s *Service) DomainCases(domainID string) (steward.Design, error) {
 			return design, err
 		}
 	}
+	changed, err := s.refreshOutcomes(&design)
+	if err != nil {
+		return design, err
+	}
 	settled, seen, err := s.Host.SettledCases(domainID, design.SeenCases)
-	if err != nil || len(settled) == 0 {
+	if err != nil || len(settled) == 0 && !changed {
 		return design, err
 	}
 	design.AddCases(settled)

@@ -8,6 +8,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/causal"
 	"github.com/idristarwala/agent-factory/internal/discovery"
+	"github.com/idristarwala/agent-factory/internal/economics"
 	"github.com/idristarwala/agent-factory/internal/rca"
 	"github.com/idristarwala/agent-factory/internal/timeseries"
 	"github.com/idristarwala/agent-factory/internal/worklimit"
@@ -22,15 +23,17 @@ const (
 	ToolDiscoverCausal     = "discover_causal_graph"
 	ToolEstimateCausal     = "estimate_causal_effect"
 	ToolLocalizeRCA        = "localize_multidim_rca"
+	ToolEstimateImpact     = "estimate_impact"
 	ToolListTables         = "list_tables"
 )
 
 // ToolNames are the investigation tools a steward may grant.
 func ToolNames() []string {
-	return []string{
+	names := []string{
 		ToolQuerySQL, ToolRunScript, ToolCompareRecords, ToolScoreAnomalies,
-		ToolDetectChangepoints, ToolDiscoverCausal, ToolEstimateCausal, ToolLocalizeRCA,
+		ToolDetectChangepoints, ToolDiscoverCausal, ToolEstimateCausal, ToolLocalizeRCA, ToolEstimateImpact,
 	}
+	return append(append(names, analysisToolNames...), catalogToolNames...)
 }
 
 // IsTool reports whether name is an investigation tool.
@@ -54,7 +57,7 @@ type Tool struct {
 func Tools() []Tool {
 	text := map[string]any{"type": "string"}
 	numberSeries := map[string]any{"type": "array", "items": map[string]any{"type": "number"}}
-	return []Tool{
+	tools := []Tool{
 		{ToolListTables, "List the dataset tables and columns this run may read.", map[string]any{"type": "object", "properties": map[string]any{}}},
 		{ToolQuerySQL, "Run one read-only SQL SELECT or WITH against the named dataset tables. Joins are allowed. Writes, DDL, and ATTACH are refused.", map[string]any{
 			"type": "object", "properties": map[string]any{"query": text, "sql": text},
@@ -82,7 +85,15 @@ func Tools() []Tool {
 		{ToolLocalizeRCA, "Localize a KPI change across dimensions.", map[string]any{
 			"type": "object", "properties": map[string]any{"table": text, "dimensions": map[string]any{"type": "array"}, "kpi": text},
 		}},
+		{ToolEstimateImpact, "Estimate what a finding is worth in money, with a 95% interval, from the prices, costs, and margins in the tables. A loss is negative. When an input is missing the answer says which one, and the impact is unknown, not zero. Give rates only for values someone told you.", map[string]any{
+			"type": "object", "properties": map[string]any{
+				"table": text, "measure": text, "slice": map[string]any{"type": "object"},
+				"compare_with": map[string]any{"type": "string", "enum": []any{"others", "past"}}, "onset": text,
+				"columns": map[string]any{"type": "object"}, "rates": map[string]any{"type": "object"}, "currency": text,
+			}, "required": []any{"measure", "slice"},
+		}},
 	}
+	return append(append(tools, analysisTools()...), catalogTools()...)
 }
 
 // Session binds one dataset, budget, and limits for tool calls.
@@ -93,6 +104,11 @@ type Session struct {
 	Granted  []string
 	Canaries []string
 	Spend    Spend
+	// Catalog knows the sources beyond Data. Without one only the tables are listed.
+	Catalog Catalog
+	// Temperature and Seed fix the sampling, for runs that must be repeatable.
+	Temperature *float64
+	Seed        int64
 	// Guidance is the SKILL.md of the domain pack.
 	Guidance string
 	// Outside holds the MCP tools this agent may use. It is nil when there are none.
@@ -208,8 +224,21 @@ func (s *Session) Call(ctx context.Context, name string, args map[string]any) (a
 		got, err = causal.EstimateEffect(series, strings.TrimSpace(fmt.Sprint(args["treatment"])), strings.TrimSpace(fmt.Sprint(args["outcome"])), nil)
 	case ToolLocalizeRCA:
 		got, err = s.localize(args)
+	case ToolEstimateImpact:
+		got, err = s.impact(args)
+	case ToolListSources:
+		got, err = s.sources()
+	case ToolSchemaCatalog:
+		got, err = s.schemaCatalog(args)
+	case ToolRequestData:
+		got, err = s.requestData(args)
+	case ToolProposeChange:
+		got, err = s.proposeChange(ctx, args, lim)
 	default:
-		return nil, fmt.Errorf("unknown investigation tool %s", name)
+		var handled bool
+		if got, handled, err = s.analyze(ctx, name, args, lim); !handled {
+			return nil, fmt.Errorf("unknown investigation tool %s", name)
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -298,7 +327,50 @@ func (s *Session) compare(args map[string]any) (any, error) {
 	}
 	return discovery.Compare(records, discovery.Options{
 		Measure: measure, Outcome: outcome, GroupBy: stringSlice(args["group_by"]), MinSupport: 2,
+		Valuer: economics.NewTableValuer(s.tablesByName(), economics.Economics{}),
 	})
+}
+
+func (s *Session) tablesByName() map[string][]map[string]any {
+	out := map[string][]map[string]any{}
+	for _, table := range s.Data.Tables() {
+		out[table.Name] = table.Rows
+	}
+	return out
+}
+
+// impact values the difference between one slice and the other rows, or its own
+// past. It reads only the tables this run may read.
+func (s *Session) impact(args map[string]any) (any, error) {
+	rows, err := s.tableRows(args)
+	if err != nil {
+		return nil, err
+	}
+	measure := cleanText(args["measure"])
+	slice, _ := args["slice"].(map[string]any)
+	if measure == "" || len(slice) == 0 {
+		return nil, fmt.Errorf("measure and slice are required")
+	}
+	econ := economics.Economics{Currency: cleanText(args["currency"]), Columns: map[string]string{}, Rates: map[string]float64{}}
+	if columns, ok := args["columns"].(map[string]any); ok {
+		for role, column := range columns {
+			econ.Columns[role] = cleanText(column)
+		}
+	}
+	if rates, ok := args["rates"].(map[string]any); ok {
+		for role, raw := range rates {
+			rate, ok := discovery.Number(raw)
+			if !ok {
+				return nil, fmt.Errorf("the rate for %s is not a number", role)
+			}
+			econ.Rates[role] = rate
+		}
+	}
+	if err := econ.Validate(); err != nil {
+		return nil, err
+	}
+	hit := discovery.Pattern{Slice: slice, Measure: measure, Onset: cleanText(args["onset"]), LevelShift: strings.EqualFold(cleanText(args["compare_with"]), "past")}
+	return discovery.FindingImpact(hit, rows, economics.NewTableValuer(s.tablesByName(), econ), measure, nil), nil
 }
 
 func (s *Session) localize(args map[string]any) (any, error) {
@@ -353,6 +425,10 @@ func (s *Session) series(args map[string]any) ([]float64, error) {
 	if column == "" || column == "<nil>" {
 		return nil, fmt.Errorf("values or column is required")
 	}
+	return numericColumn(rows, column)
+}
+
+func numericColumn(rows []map[string]any, column string) ([]float64, error) {
 	var values []float64
 	for _, row := range rows {
 		value, ok := lookup(row, column)

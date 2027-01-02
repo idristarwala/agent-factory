@@ -2537,6 +2537,27 @@
             },
             "type": "object"
           },
+          "rollout": {
+            "additionalProperties": false,
+            "properties": {
+              "canary_cost_usd": {
+                "type": "number"
+              },
+              "canary_share": {
+                "type": "number"
+              },
+              "canary_units": {
+                "type": "integer"
+              },
+              "cost_usd": {
+                "type": "number"
+              },
+              "materiality_usd": {
+                "type": "number"
+              }
+            },
+            "type": "object"
+          },
           "scoring": {
             "additionalProperties": true,
             "type": "object"
@@ -3114,6 +3135,30 @@
           },
           "domain_id": {
             "type": "string"
+          },
+          "economics": {
+            "additionalProperties": false,
+            "properties": {
+              "columns": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "currency": {
+                "type": "string"
+              },
+              "min_material": {
+                "type": "number"
+              },
+              "rates": {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
           },
           "hidden_columns": {
             "items": {
@@ -4313,6 +4358,9 @@
           "id": {
             "type": "string"
           },
+          "investigation_id": {
+            "type": "string"
+          },
           "kind": {
             "type": "string"
           },
@@ -4321,6 +4369,54 @@
           },
           "min_skill": {
             "type": "number"
+          },
+          "outcome_cases": {
+            "type": "integer"
+          },
+          "outcome_sources": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "case_id": {
+                  "type": "string"
+                },
+                "method": {
+                  "type": "string"
+                },
+                "observed_at": {
+                  "type": "string"
+                },
+                "outcome_id": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "target_field": {
+                  "type": "string"
+                },
+                "verification_ids": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "window_end": {
+                  "type": "string"
+                },
+                "window_start": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "outcome_id",
+                "source",
+                "method",
+                "observed_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "practice_cases": {
             "type": "integer"
@@ -4512,6 +4608,44 @@
           },
           "total_tokens": {
             "type": "integer"
+          },
+          "track_record": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "finding_type": {
+                  "type": "string"
+                },
+                "held": {
+                  "type": "integer"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "mean_score": {
+                  "type": "number"
+                },
+                "outcomes": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "scored": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "finding_type",
+                "kind",
+                "scored",
+                "held",
+                "mean_score"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "unlimited_spending": {
             "type": "boolean"
@@ -9604,6 +9738,84 @@
           }
         },
         "summary": "POST /api/critic/review"
+      }
+    },
+    "/api/data-requests": {
+      "get": {
+        "operationId": "get_api_data_requests",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/JSONPayload"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "GET /api/data-requests"
       }
     },
     "/api/decide": {
@@ -18373,6 +18585,130 @@
         "summary": "POST /api/outcomes/batch"
       }
     },
+    "/api/outcomes/experiments": {
+      "get": {
+        "operationId": "get_api_outcomes_experiments",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/JSONPayload"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "GET /api/outcomes/experiments"
+      },
+      "post": {
+        "operationId": "post_api_outcomes_experiments",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JSONPayload"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JSONPayload"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/outcomes/experiments"
+      }
+    },
     "/api/outcomes/pull": {
       "post": {
         "operationId": "post_api_outcomes_pull",
@@ -21704,6 +22040,304 @@
           }
         },
         "summary": "POST /api/review/tick"
+      }
+    },
+    "/api/rollouts": {
+      "get": {
+        "operationId": "get_api_rollouts",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/JSONPayload"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "GET /api/rollouts"
+      },
+      "post": {
+        "operationId": "post_api_rollouts",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JSONPayload"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JSONPayload"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/rollouts"
+      }
+    },
+    "/api/rollouts/{id}/observe": {
+      "post": {
+        "operationId": "post_api_rollouts_id_observe",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JSONPayload"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JSONPayload"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/rollouts/{id}/observe"
+      }
+    },
+    "/api/rollouts/{id}/start": {
+      "post": {
+        "operationId": "post_api_rollouts_id_start",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JSONPayload"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JSONPayload"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/rollouts/{id}/start"
+      }
+    },
+    "/api/rollouts/{id}/stop": {
+      "post": {
+        "operationId": "post_api_rollouts_id_stop",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JSONPayload"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JSONPayload"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/rollouts/{id}/stop"
       }
     },
     "/api/rules/{id}/approve": {

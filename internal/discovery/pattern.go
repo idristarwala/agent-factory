@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/idristarwala/agent-factory/internal/economics"
 )
 
 type Pattern struct {
@@ -32,6 +34,23 @@ type Pattern struct {
 	// SQLSchema is the SQL layout this finding was executed against. Holdout
 	// and replication reuse it instead of rebuilding aliases from other rows.
 	SQLSchema SQLSchema
+	// Basis is set when the readings are not one plain column compared with the
+	// other rows.
+	Basis *Basis
+	// Statement is what the agent says it found, in its own words.
+	Statement string
+	// Impact is what the finding is worth, or why nobody can say.
+	Impact *economics.Impact `json:",omitempty"`
+	// Checks are the verification stages this finding went through.
+	Checks []FindingCheck
+
+	// computed holds the rows a values query returned and readings the part that is
+	// tested, both for the rows of the discovery run.
+	computed, readings []map[string]any
+	peers              *peerFit
+	// alsoWrong are the slices with a supported finding on the same kind of value.
+	// They do not show what is normal.
+	alsoWrong []map[string]any
 }
 
 func asString(v any) string {

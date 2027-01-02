@@ -25,6 +25,7 @@ var freshContexts = map[string]struct {
 	reason string
 }{
 	"internal/codemode/interp.go":        {1, "runs a script with no outside calls"},
+	"internal/discovery/safety.go":       {1, "cleans a text with no outside calls"},
 	"internal/engine/pipelines.go":       {1, "runs a script with no outside calls"},
 	"internal/observe/triage.go":         {1, "runs a script with no outside calls"},
 	"internal/engine/oidc.go":            {1, "signs a person in, outside any case"},

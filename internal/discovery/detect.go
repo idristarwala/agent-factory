@@ -2,7 +2,9 @@ package discovery
 
 import (
 	"fmt"
+	"math"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/changepoint"
@@ -67,18 +69,20 @@ func detectSeriesShifts(records []map[string]any) []Pattern {
 }
 
 func looksNumeric(v any) bool {
-	switch v.(type) {
-	case float64, int, int64:
-		return true
-	default:
-		_, err := parseMaybeFloat(v)
-		return err == nil && asString(v) != ""
-	}
+	_, err := parseMaybeFloat(v)
+	return err == nil
 }
 
 func DetectCompared(records []map[string]any) []Pattern {
 	recs := recordsFromAny(records)
-	compared, err := Compare(recs, Options{MinSupport: 2})
+	opt := Options{MinSupport: 2, Measure: comparedMeasure(records)}
+	if opt.Measure == "" {
+		opt.Outcome = comparedOutcome(recs)
+	}
+	if opt.Measure == "" && opt.Outcome == "" {
+		return nil
+	}
+	compared, err := Compare(recs, opt)
 	if err != nil {
 		return nil
 	}
@@ -94,9 +98,51 @@ func DetectCompared(records []map[string]any) []Pattern {
 			Support:   cand.Support,
 			PValue:    cand.PValue,
 			Effect:    cand.EffectSize,
+			Measure:   first(opt.Measure, opt.Outcome),
 		})
 	}
 	return out
+}
+
+// comparedMeasure is the numeric column with the strongest lead, or none.
+func comparedMeasure(records []map[string]any) string {
+	measure := inferMeasure(Request{}, records, model.PatternVocab{})
+	if len(seriesFromRecords(records, measure)) == 0 {
+		return ""
+	}
+	return measure
+}
+
+// comparedOutcome is the first column that holds only yes-or-no values.
+func comparedOutcome(records []Record) string {
+	good, bad := map[string]map[bool]bool{}, map[string]bool{}
+	for _, rec := range records {
+		for key, value := range rec.Fields {
+			if value == nil || key == "id" {
+				continue
+			}
+			hit, ok := truthy(value)
+			if !ok {
+				bad[key] = true
+				continue
+			}
+			if good[key] == nil {
+				good[key] = map[bool]bool{}
+			}
+			good[key][hit] = true
+		}
+	}
+	names := []string{}
+	for key, seen := range good {
+		if !bad[key] && len(seen) == 2 {
+			names = append(names, key)
+		}
+	}
+	sort.Strings(names)
+	if len(names) == 0 {
+		return ""
+	}
+	return names[0]
 }
 
 func DetectDeclared(records []map[string]any, vocab model.PatternVocab) []Pattern {
@@ -126,14 +172,21 @@ func DetectDeclared(records []map[string]any, vocab model.PatternVocab) []Patter
 			key := strings.Join(keyParts, "|")
 			grouped[key] = append(grouped[key], rec)
 		}
-		for key, items := range grouped {
-			sort.Slice(items, func(i, j int) bool {
+		keys := make([]string, 0, len(grouped))
+		for key := range grouped {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			items := grouped[key]
+			sort.SliceStable(items, func(i, j int) bool {
 				return stampOf(items[i], timeFields) < stampOf(items[j], timeFields)
 			})
 			hit := applyGenericRule(det.Rule, items, metric, det.Threshold, det.MinRun, timeFields)
 			if hit == nil {
 				continue
 			}
+			hit.pValue = detectorPValue(det, metric, key, grouped, hit)
 			slice := map[string]any{}
 			parts := strings.Split(key, "|")
 			for i, field := range groupBy {
@@ -157,8 +210,10 @@ func DetectDeclared(records []map[string]any, vocab model.PatternVocab) []Patter
 type ruleHit struct {
 	onset   string
 	support int
-	pValue  float64
-	effect  float64
+	// at is the row the change starts on, for rules that find one.
+	at     int
+	pValue float64
+	effect float64
 }
 
 func applyGenericRule(rule string, items []map[string]any, metric string, threshold float64, minRun int, timeFields []string) *ruleHit {
@@ -194,7 +249,7 @@ func applyGenericRule(rule string, items []map[string]any, metric string, thresh
 				}
 				run++
 				if run >= minRun {
-					return &ruleHit{onset: onset, support: run, pValue: seriesPValue(run, len(rows)), effect: float64(run)}
+					return &ruleHit{onset: onset, support: run, effect: float64(run)}
 				}
 			} else {
 				sawNonZero = true
@@ -213,7 +268,7 @@ func applyGenericRule(rule string, items []map[string]any, metric string, thresh
 			}
 		}
 		if hits >= minRun {
-			return &ruleHit{onset: onset, support: hits, pValue: seriesPValue(hits, len(rows)), effect: float64(hits)}
+			return &ruleHit{onset: onset, support: hits, effect: float64(hits)}
 		}
 	case "mean_shift":
 		if len(rows) < max(minRun*2, 4) {
@@ -235,7 +290,16 @@ func applyGenericRule(rule string, items []map[string]any, metric string, thresh
 			need = 1
 		}
 		if abs(delta) >= need {
-			return &ruleHit{onset: stampOf(rows[split].row, timeFields), support: len(rows), pValue: seriesPValue(len(rows)/2, len(rows)), effect: delta}
+			// The halves say that the level moved. It seldom moved in the middle, so
+			// the start is the best change point. The p-value pays for that search.
+			values := make([]float64, len(rows))
+			for i, item := range rows {
+				values[i] = item.value
+			}
+			if at := bestSplit(values); at > 0 {
+				split, delta = at, meanOf(values[at:])-meanOf(values[:at])
+			}
+			return &ruleHit{at: split, onset: stampOf(rows[split].row, timeFields), support: len(rows), effect: delta}
 		}
 	case "cluster_count":
 		need := minRun
@@ -243,7 +307,7 @@ func applyGenericRule(rule string, items []map[string]any, metric string, thresh
 			need = int(threshold)
 		}
 		if len(items) >= need {
-			return &ruleHit{onset: stampOf(items[0], timeFields), support: len(items), pValue: seriesPValue(len(items), len(items)), effect: float64(len(items))}
+			return &ruleHit{onset: stampOf(items[0], timeFields), support: len(items), effect: float64(len(items))}
 		}
 	case "pelt_level", "pelt_slope", "pelt_seasonality", "pelt_variance", "pelt_intermittency":
 		values := make([]float64, len(rows))
@@ -264,7 +328,7 @@ func applyGenericRule(rule string, items []map[string]any, metric string, thresh
 			if reg.Index >= 0 && reg.Index < len(rows) {
 				onset = stampOf(rows[reg.Index].row, timeFields)
 			}
-			return &ruleHit{onset: onset, support: len(rows) - reg.Index, pValue: seriesPValue(max(1, len(rows)-reg.Index), len(rows)), effect: reg.Effect}
+			return &ruleHit{at: reg.Index, onset: onset, support: len(rows) - reg.Index, effect: reg.Effect}
 		}
 		return nil
 	case "residual_bias":
@@ -277,24 +341,10 @@ func applyGenericRule(rule string, items []map[string]any, metric string, thresh
 		}
 		mean := sum / float64(len(rows))
 		if abs(mean) >= threshold {
-			return &ruleHit{onset: stampOf(rows[0].row, timeFields), support: len(rows), pValue: seriesPValue(len(rows), len(rows)), effect: mean}
+			return &ruleHit{onset: stampOf(rows[0].row, timeFields), support: len(rows), effect: mean}
 		}
 	}
 	return nil
-}
-
-func seriesPValue(support, n int) float64 {
-	if n < 1 {
-		n = 1
-	}
-	if support < 0 {
-		support = 0
-	}
-	if support > n {
-		support = n
-	}
-	_ = n
-	return learning.BinomialTail(support, support)
 }
 
 func stampOf(row map[string]any, timeFields []string) string {
@@ -337,35 +387,37 @@ func holdoutSupportsFound(p Pattern, holdout []map[string]any, found []Pattern) 
 	if holdoutFindingConfirms(p, holdout) {
 		return true
 	}
-	matched := 0
-	zeros := 0
-	for _, rec := range holdout {
-		ok := true
-		for k, v := range p.Slice {
-			if asString(rec[k]) != asString(v) {
-				ok = false
-				break
-			}
-		}
-		if !ok {
+	return p.Mechanism == "zero_run" && holdoutHasZeroRun(p, holdout)
+}
+
+// holdoutHasZeroRun looks for an unbroken run of zeros in the measure itself. A
+// zero in another column, or text that does not parse, says nothing about it.
+func holdoutHasZeroRun(p Pattern, holdout []map[string]any) bool {
+	measure := strings.TrimSpace(p.Measure)
+	if measure == "" || !holdoutHasField(holdout, measure) {
+		measure = inferHoldoutMeasure(p, holdout)
+	}
+	if measure == "" {
+		return false
+	}
+	values, _ := sliceSeries(p, holdout, measure)
+	run, longest := 0, 0
+	for _, v := range values {
+		if v != 0 {
+			run = 0
 			continue
 		}
-		matched++
-		for _, value := range rec {
-			if asFloatVal(value) == 0 {
-				zeros++
-				break
-			}
-		}
+		run++
+		longest = max(longest, run)
 	}
-	return p.Mechanism == "zero_run" && matched >= 8 && zeros*2 >= matched
+	return longest >= 8 && longest*2 >= len(values)
 }
 
 func HoldoutEffectAgrees(p Pattern, holdout []map[string]any) bool {
 	if len(p.Slice) == 0 {
 		return false
 	}
-	if p.LevelShift && changeKind(p.Mechanism) == "swing" {
+	if p.LevelShift && p.readings == nil && changeKind(p.Mechanism) == "swing" {
 		return swingAgrees(p, holdout)
 	}
 	in, out := []float64{}, []float64{}
@@ -402,7 +454,9 @@ func HoldoutEffectAgrees(p Pattern, holdout []map[string]any) bool {
 	}
 	// Two ordinary averages always differ a little, and half the time in the right
 	// direction. The difference must be significant and large enough to matter.
-	if learning.WelchTTest(in, out) > learning.DefaultAlpha || !learning.PassesEffectSize(in, out, learning.DefaultEffectD, learning.DefaultCliff) {
+	tested := p
+	tested.Measure = measure
+	if discoverySlicePValue(tested, holdout, measure) > learning.DefaultAlpha || !learning.PassesEffectSize(in, out, learning.DefaultEffectD, learning.DefaultCliff) {
 		return false
 	}
 	effect := meanOf(in) - meanOf(out)
@@ -459,15 +513,33 @@ func inferHoldoutMeasure(p Pattern, holdout []map[string]any) string {
 	return ordered[0]
 }
 
+// parseMaybeFloat reads a whole cell as a finite number. "2026-01-15" and
+// "1001-RED" start with digits but are not numbers.
 func parseMaybeFloat(v any) (float64, error) {
 	switch t := v.(type) {
 	case float64, int, int64:
-		return asFloatVal(t), nil
+		return finiteFloat(asFloatVal(t))
 	default:
-		var f float64
-		_, err := fmt.Sscanf(asString(v), "%f", &f)
-		return f, err
+		f, err := strconv.ParseFloat(asString(v), 64)
+		if err != nil {
+			return 0, err
+		}
+		return finiteFloat(f)
 	}
+}
+
+func finiteFloat(f float64) (float64, error) {
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, fmt.Errorf("not a finite number")
+	}
+	return f, nil
+}
+
+// codeLikeNumber reports text that parses as a number but would lose digits or
+// meaning as one, such as "007" or "1e3".
+func codeLikeNumber(v any) bool {
+	text, ok := v.(string)
+	return ok && !plainNumericText(strings.TrimSpace(text))
 }
 
 func sliceContains(have, want map[string]any) bool {

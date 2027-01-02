@@ -109,6 +109,7 @@ type Domain struct {
 	EdgeCompress              model.EdgeCompressConfig    `json:"edge_compress,omitempty" yaml:"edge_compress"`
 	WebSearch                 model.WebSearchConfig       `json:"web_search,omitempty" yaml:"web_search"`
 	OutcomeAutonomy           model.OutcomeAutonomyConfig `json:"outcome_autonomy,omitempty" yaml:"outcome_autonomy"`
+	Rollout                   model.RolloutPolicy         `json:"rollout,omitempty" yaml:"rollout"`
 }
 
 // ActionTarget is an operator-declared outside system for approved changes.
@@ -250,6 +251,9 @@ func ValidateDefinition(d *Domain) error {
 	}
 	if err := validateOutcomeAutonomy(d); err != nil {
 		return err
+	}
+	if r := d.Rollout; r.MaterialityUSD < 0 || r.CanaryShare < 0 || r.CanaryShare > 0.5 || r.CanaryUnits < 0 || r.CanaryCostUSD < 0 || r.CostUSD < 0 {
+		return fmt.Errorf("rollout limits must be zero or positive, and canary_share at most 0.5")
 	}
 	return validateV160Security(d)
 }

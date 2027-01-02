@@ -52,6 +52,7 @@ func (r *run) createInvestigation(ctx context.Context) error {
 		r.build.Reason = strings.TrimSpace(r.build.Reason + "; the investigation could not start: " + err.Error())
 		return nil
 	}
+	r.build.InvestigationID = run.ID
 	r.build.Reason = strings.TrimSpace(r.build.Reason + fmt.Sprintf("; investigation %s finished as %s", run.ID, run.Status))
 	if run.Status == model.InvestigationFailed || run.Status == model.InvestigationBudget || run.Status == model.InvestigationIncomplete {
 		r.build.Status = model.SwarmBuildFailed

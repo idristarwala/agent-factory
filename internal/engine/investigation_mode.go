@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/idristarwala/agent-factory/internal/discovery"
 	"github.com/idristarwala/agent-factory/internal/investigate"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/obs"
@@ -67,6 +68,9 @@ func (f *Factory) handleInvestigationTool(ctx context.Context, c model.Case, d m
 	return investigate.PromptResult(got), true, nil
 }
 
+// openInvestigationWallMS is the longest an open investigation runs by default.
+const openInvestigationWallMS = 30 * 60 * 1000
+
 func (f *Factory) investigationSession(d model.Domain, caseID string) (*investigate.Session, error) {
 	raw, err := f.Store.Get("investigation_dataset", d.ID)
 	if err != nil || raw == nil {
@@ -98,7 +102,7 @@ func (f *Factory) investigationSession(d model.Domain, caseID string) (*investig
 	}
 	f.investMu.Unlock()
 	granted := d.PatternVocab.Tools
-	return &investigate.Session{Data: data, Budget: budget, Limits: investigate.Limits{}, Granted: granted}, nil
+	return &investigate.Session{Data: data, Budget: budget, Limits: investigate.Limits{}, Granted: granted, Catalog: domainCatalog{f: f, domain: d, investigationID: caseID}}, nil
 }
 
 func (f *Factory) saveInvestigationDataset(domainID string, datasets map[string][]map[string]any, hidden []string) error {
@@ -191,7 +195,13 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 		maxTokens = d.SpecialistPolicy.MaxTotalTokens
 	}
 	if maxTokens <= 0 {
-		maxTokens = 60000
+		maxTokens = discovery.DefaultRunTokens
+	}
+	if seed := proveItSeed(); req.ModelSeed == 0 {
+		req.ModelSeed = seed
+	}
+	if temperature, ok := proveItTemperature(); ok && req.Temperature == nil {
+		req.Temperature = &temperature
 	}
 	spend := &investigationSpend{factory: f, domain: d, guard: guard, reserved: 0}
 	// An interrupted run starts over, and what it used before still counts.
@@ -225,6 +235,8 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 		session := &investigate.Session{
 			Data: data, Budget: runBudget,
 			Limits: investigate.Limits{}, Granted: granted, Canaries: req.Canaries, Spend: spend, Guidance: d.Skill,
+			Catalog:     domainCatalog{f: f, domain: d, investigationID: run.ID},
+			Temperature: req.Temperature, Seed: req.ModelSeed,
 			Own: investigate.AgentLimits{Turns: agent.Limits.Turns(0), Reached: agent.Limits.Reached},
 		}
 		if outside != nil {
@@ -238,6 +250,9 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 			provider = f.workerProvider()
 		}
 		spend.provider = provider
+		if (req.Temperature != nil || req.ModelSeed != 0) && !providers.SamplingSupported(providers.ModelOf(provider), req.Temperature != nil, req.ModelSeed != 0) {
+			warning = strings.TrimSpace(warning + " sampling was not fixed for this model")
+		}
 		question := strings.TrimSpace(agent.Prompt + "\n" + first(req.Question, run.Question))
 		agentCtx, span := obs.Start(ctx, "invoke_agent "+agent.ID, obs.WithAttrs(
 			"gen_ai.operation.name", "invoke_agent", "gen_ai.agent.name", agent.ID))
@@ -246,6 +261,7 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 		endStep(span, runErr)
 		transcript = append(transcript, transcriptMaps(got.Transcript)...)
 		tokens += got.Tokens
+		run.Turns += got.Turns
 		cost += got.CostUSD
 		for _, finding := range got.Findings {
 			finding["verified"] = false

@@ -364,11 +364,49 @@ func distinctInputs(sets ...[]Case) int {
 	return len(seen)
 }
 
+// DropCases takes cases out of the design, such as one whose outcome was
+// withdrawn. It can come back once its answer is known again.
+func (s *Design) DropCases(gone map[string]bool) {
+	without := func(cases []Case) []Case {
+		return slices.DeleteFunc(slices.Clone(cases), func(item Case) bool { return gone[item.ID] })
+	}
+	var unseen []int
+	at := 0
+	for i, item := range s.Practice {
+		if gone[item.ID] {
+			continue
+		}
+		if slices.Contains(s.Unseen, i) {
+			unseen = append(unseen, at)
+		}
+		at++
+	}
+	s.Practice, s.HeldOut, s.Aside, s.Retired = without(s.Practice), without(s.HeldOut), without(s.Aside), without(s.Retired)
+	s.Unseen = unseen
+	s.SeenCases = slices.DeleteFunc(slices.Clone(s.SeenCases), func(id string) bool { return gone[id] })
+}
+
+// SameShape writes a case's answer the way the known cases do. A domain with
+// one field named answer stores it by name, and past cases often give the value.
+func (s *Design) SameShape(item *Case) {
+	known := append(slices.Clone(s.Practice), s.HeldOut...)
+	if len(known) == 0 {
+		return
+	}
+	_, named := asStructuredMap(known[0].Expected)
+	if fields, ok := asStructuredMap(item.Expected); ok && !named && len(fields) == 1 {
+		if value, ok := fields["answer"]; ok {
+			item.Expected = value
+		}
+	}
+}
+
 // AddCases puts newly settled cases on a side, and hides some of the new
 // practice cases from the steward.
 func (s *Design) AddCases(cases []Case) {
 	rule, known := s.Input.splitRule(), len(s.Practice)
 	for i := range cases {
+		s.SameShape(&cases[i])
 		cases[i].Metadata = rule.keepSplitFields(cases[i].Metadata)
 	}
 	now := split{practice: s.Practice, heldOut: s.HeldOut, aside: s.Aside}.add(cases, rule)

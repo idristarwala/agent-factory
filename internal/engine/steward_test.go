@@ -83,6 +83,8 @@ type swarmModel struct {
 	ruleReviews []string
 	// rulePrompts keeps what the steward was shown about rules.
 	rulePrompts []string
+	// searches are the requests that look for patterns in data.
+	searches []string
 }
 
 var sizePattern = regexp.MustCompile(`\\*"name\\*":\\*"size\\*".*?\\*"value\\*":([0-9]+)`)
@@ -131,6 +133,10 @@ func (m *swarmModel) reply(raw string) string {
 			return `{"verdicts":[]}`
 		}
 		return m.check(raw)
+	case strings.Contains(raw, "You are an analyst with access to an organization's data"):
+		m.searches = append(m.searches, raw)
+		// A new query each turn keeps the search going until it tests ideas.
+		return fmt.Sprintf(`{"explore":[{"sql":"SELECT store, value FROM records LIMIT %d"}],"findings":[],"tests":[]}`, len(m.searches))
 	case strings.Contains(raw, "Look for general rules this job is missing"):
 		m.rulePrompts = append(m.rulePrompts, raw)
 		return first(m.found, `{"rules":[]}`)

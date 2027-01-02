@@ -374,6 +374,9 @@ export type SwarmBuildView = {
   assumptions?: string[];
   rounds?: { round?: number; change?: string; error?: string; practice?: SwarmScoreView }[];
   held_out_cases?: number;
+  /** Cases whose right answer is what really happened, and where that was read. */
+  outcome_cases?: number;
+  outcome_sources?: { source?: string }[];
   agents?: AgentView[];
   team_kept?: boolean;
   team_required?: boolean;

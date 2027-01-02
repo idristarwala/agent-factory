@@ -788,9 +788,15 @@ func sortLessonsByID(lessons []model.Lesson) {
 	}
 }
 
+// GroundTruth is the known right answer of a case. In autonomous mode that is a
+// person's decision, then a verified outcome, then what agents accepted
+// themselves. In the other modes only decisions count.
 func (s *Service) GroundTruth(c model.Case, opts AssessOptions) (any, bool) {
 	if s.Host.ReadTheWeb(c) {
 		return nil, false
+	}
+	if truth, _, ok := s.OutcomeTruth(c, opts); ok {
+		return truth, true
 	}
 	if c.DecisionID != "" {
 		raw, _ := s.Store().Get("decision", c.DecisionID)

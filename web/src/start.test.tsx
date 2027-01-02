@@ -212,6 +212,11 @@ describe("following a build", () => {
     expect(posts).toEqual([{ url: "/api/domains/d/past-answers", body: { case_id: "past-1", choice: "restore" } }]);
   });
 
+  it("says which examples were graded by what really happened", async () => {
+    serve("/builds/b1", { "/api/swarms/builds/b1": { ...building, domain_id: "d", status: "ready", outcome_cases: 3, outcome_sources: [{ source: "sales ledger" }, { source: "sales ledger" }, { source: "scale" }] } });
+    expect(await screen.findByText("3 examples were graded by what really happened, according to sales ledger, scale.")).toBeTruthy();
+  });
+
   it("asks to settle a past answer that waits, and lets only an owner do it", async () => {
     const check = { case_id: "past-1", input: { title: "Red mug" }, recorded: "blue", suggested: "red", status: "waiting", reason: "The title says red." };
     const routes = { "/api/swarms/builds/b1": { ...building, domain_id: "d", status: "ready", answer_checks: [check] }, "/api/domains/d/past-answers": [check] };

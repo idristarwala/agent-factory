@@ -21,7 +21,9 @@ const (
 type SwarmBuild struct {
 	ID       string `json:"id"`
 	DomainID string `json:"domain_id,omitempty"`
-	Goal     string `json:"goal"`
+	// InvestigationID is the first run of a build in investigation mode.
+	InvestigationID string `json:"investigation_id,omitempty"`
+	Goal            string `json:"goal"`
 	// Kind is "build" for a new domain and "improve" for a change to one.
 	Kind   string `json:"kind"`
 	Status string `json:"status"`
@@ -68,6 +70,12 @@ type SwarmBuild struct {
 	GoalMet *bool `json:"goal_met,omitempty"`
 	// AnswerChecks are the past answers the evidence contradicts, and what became of them.
 	AnswerChecks []AnswerCheck `json:"answer_checks,omitempty"`
+	// OutcomeCases counts the cases whose right answer is a verified outcome
+	// instead of a person's decision. OutcomeSources lists the newest of them.
+	OutcomeCases   int                 `json:"outcome_cases,omitempty"`
+	OutcomeSources []OutcomeProvenance `json:"outcome_sources,omitempty"`
+	// TrackRecord is how earlier discovered problems and actions turned out.
+	TrackRecord []OutcomeTrack `json:"track_record,omitempty"`
 	// AnswersNote says why past answers were used as given although many looked wrong.
 	AnswersNote string `json:"answers_note,omitempty"`
 	// AsGiven is set only on older builds, whose checks could change held-back

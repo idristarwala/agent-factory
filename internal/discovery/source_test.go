@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -185,8 +186,8 @@ func TestDiscoveryPlanExecutionIsLogged(t *testing.T) {
 	host := &fakeHost{worker: prov}
 	loop := &Loop{Host: host}
 	_, _, err := loop.RunDiscoverySpecialist(context.Background(), d, Request{Question: "log", Measures: []string{"sales_qty"}}, planted, "all")
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, ErrDidNotRun) {
+		t.Fatalf("a run in which nothing ran must say so, got %v", err)
 	}
 	for _, event := range host.events {
 		if event["kind"] == "discovery_plan_executed" {

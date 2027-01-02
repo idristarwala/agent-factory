@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/idristarwala/agent-factory/internal/economics"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
@@ -27,6 +28,14 @@ type Request struct {
 	Temperature     *float64
 	TemperatureSet  bool
 	Seed            int64
+	// MaxPromptTokens caps what one turn sends to the model. Zero means
+	// DefaultPromptTokens.
+	MaxPromptTokens int
+	// Economics is what the caller knows about prices and costs.
+	Economics economics.Economics
+	// TrackRecord is how earlier findings and actions turned out. It orders
+	// hypotheses and never confirms or rejects one.
+	TrackRecord []model.OutcomeTrack
 }
 
 // Tool is one read-only scan tool the discovery loop may call.
@@ -52,7 +61,7 @@ type Host interface {
 	RecordEvent(kind string, payload map[string]any)
 }
 
-// Loop runs detectors, profiling, and the bounded hypothesis loop.
+// Loop runs profiling, the bounded hypothesis loop, and the detector baseline.
 type Loop struct {
 	Host Host
 

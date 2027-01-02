@@ -209,7 +209,10 @@ func (f *Factory) findingForReview(view PatternReviewView) (model.FindingSubmiss
 	if view.FindingID != "" {
 		return f.GetFinding(view.FindingID)
 	}
-	return f.GetFinding(view.ID)
+	if finding, err := f.GetFinding(view.ID); err == nil {
+		return finding, nil
+	}
+	return f.GetFinding(patternFindingID(view.ID))
 }
 
 func (f *Factory) patternReviewFromFinding(finding model.FindingSubmission) (PatternReviewView, error) {
@@ -245,7 +248,7 @@ func (f *Factory) patternReviewFromFinding(finding model.FindingSubmission) (Pat
 
 func (f *Factory) patternReviewFromValidation(pattern PatternValidation) PatternReviewView {
 	view := PatternReviewView{
-		ID: pattern.ID, DomainID: pattern.DomainID, Statement: pattern.Statement, Slice: pattern.Slice,
+		ID: pattern.ID, DomainID: pattern.DomainID, Statement: pattern.Statement, Slice: pattern.Slice, Mechanism: pattern.Mechanism,
 		Status: pattern.Verdict, Verdict: pattern.Verdict, ValidationStatus: pattern.Verdict, Confidence: 1 - pattern.AdjustedP,
 		RawP: pattern.RawP, AdjustedP: pattern.AdjustedP, Holdout: pattern.Holdout, Match: pattern.Match, Harm: pattern.Harm,
 		Reason: pattern.Reason, EventOver: pattern.EventOver, CreatedAt: pattern.CreatedAt,
