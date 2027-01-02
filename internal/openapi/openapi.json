@@ -112,6 +112,15 @@
           "metric_field": {
             "type": "string"
           },
+          "pre_control": {
+            "type": "number"
+          },
+          "pre_guardrails": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object"
+          },
           "pre_metric": {
             "type": "number"
           },
@@ -2096,11 +2105,17 @@
               "canary_cost_usd": {
                 "type": "number"
               },
+              "control_field": {
+                "type": "string"
+              },
               "cost_window_hours": {
                 "type": "integer"
               },
               "demote_score": {
                 "type": "number"
+              },
+              "disabled": {
+                "type": "boolean"
               },
               "drift_drop": {
                 "type": "number"
@@ -2116,6 +2131,28 @@
               },
               "expanded_cost_usd": {
                 "type": "number"
+              },
+              "guardrails": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "field": {
+                      "type": "string"
+                    },
+                    "higher_is_better": {
+                      "type": "boolean"
+                    },
+                    "max_degrade": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "higher_is_better"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               },
               "higher_is_better": {
                 "type": "boolean"

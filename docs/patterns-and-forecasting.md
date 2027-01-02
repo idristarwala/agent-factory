@@ -78,4 +78,4 @@ Gemini workers, including OpenRouter models named `google/gemini-…`, receive t
 
 ## Learn from outcomes
 
-Send actual values to `POST /api/outcomes`. They are matched with earlier predictions, and a sustained error drafts a rule for approval. `GET /api/calibration` shows forecast accuracy, and `POST /api/backtests` replays the past using only the data available at the time. With `outcome_autonomy.enabled`, those outcomes also score findings and actions, set per-type trust, apply the learned calibration scale, and roll back degrading changes. See `GET /api/outcome-autonomy` and `agent-factory outcome-loop`.
+Send actual values to `POST /api/outcomes`. They are matched with earlier predictions, and a sustained error drafts a rule for approval. `GET /api/calibration` shows forecast accuracy, and `POST /api/backtests` replays the past using only the data available at the time. In an `autonomous` domain, or with `outcome_autonomy.enabled`, those outcomes also score findings and actions, set per-type trust, apply the learned calibration scale, and roll back degrading changes. See `GET /api/outcome-autonomy` and `agent-factory outcome-loop`.

@@ -288,9 +288,16 @@ outcome_autonomy:
   measure_after_hours: 1
   metric_field: metric
   higher_is_better: false
+  control_field: untouched_stores_metric
+  guardrails:
+    - field: gross_margin
+      higher_is_better: true
+      max_degrade: 0.05
 ```
 
-`outcome_autonomy` stays opt-in. New finding types start as canaries. After `min_scored_outcomes` at or above `promote_score`, trust expands. Drift or a recent mean below `demote_score` demotes the type. Execute then requires a target that can undo. A canary slot is held only while the action is waiting for an outcome, and the cost cap counts spend inside `cost_window_hours`. The scheduler reads `metric_field` after `measure_after_hours` (default 1) and records the action outcome. Set `higher_is_better` on the domain; Execute refuses an action when the direction or the metric cannot be read. An `action_id` or `finding_id` from another domain is refused. Learned calibration and model choice apply to later forecasts. When a finding type's recent scores fall below the verification floor, that type is held to canary caps. A change that worsens holdout error is discarded.
+Outcome autonomy is on by default in an `autonomous` domain; set `disabled: true` to turn it off. In `hybrid` and `human_governed` domains it runs only with `enabled: true`. New finding types start as canaries. After `min_scored_outcomes` at or above `promote_score`, trust expands. Drift or a recent mean below `demote_score` demotes the type. Execute then requires a target that can undo. A canary slot is held only while the action is waiting for an outcome, and the cost cap counts spend inside `cost_window_hours`. The scheduler reads `metric_field` after `measure_after_hours` (default 1) and records the action outcome. Set `higher_is_better` on the domain; Execute refuses an action when the direction or the metric cannot be read. An autonomous domain that sets no direction still runs the actions a person authorizes, and does not score them as canaries. An `action_id` or `finding_id` from another domain is refused. Learned calibration and model choice apply to later forecasts. When a finding type's recent scores fall below the verification floor, that type is held to canary caps. A learned change is kept only when it does better on newer outcomes that no earlier decision used.
+
+`control_field` is the same metric for a group the actions do not touch. With it, a seasonal rise or fall that both groups share is not counted as the action's effect. `guardrails` are metrics that must not get worse while the main one improves: a breach rolls the action back, and a breach or a missing reading blocks promotion. `max_degrade` is a share of the earlier value and defaults to `rollback_degrade`. When a rollback fails it is retried up to six times, its finding type takes no new actions until it is settled, and an alert shows on `GET /api/outcome-autonomy`.
 
 ## Governance and tool permissions
 

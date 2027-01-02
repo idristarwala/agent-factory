@@ -39,8 +39,8 @@
 | Method | Path | Purpose |
 | --- | --- | --- |
 | POST | `/api/domains/load` | Load a folder path under `AGENT_FACTORY_ALLOWED_ROOT` or an inline domain definition. Resolves `extends` for a folder path. Inline `extends` is refused. |
-| GET/POST | `/api/swarms/builds` `/api/swarms/builds/{id}` | Start, list, or read a build: the steward designs, tests, and corrects the agents a goal needs. POST accepts `min_skill` for numeric goals, and may send `spending_limit` (USD, greater than zero) and `max_tokens` (a whole number greater than zero). Omitted spending uses `AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD`, or $25. `unlimited_spending: true` means no spending limit; the token limit still applies. Omitted tokens use `AGENT_FACTORY_DEFAULT_BUILD_TOKENS`, or 3,000,000, scaled up when the spending limit is above the factory default. The spending limit remains the hard stop on money. The build record shows `design_rate`, `baseline_rate`, `skill`, `spending_limit`, `unlimited_spending`, and `max_tokens` |
-| GET/POST | `/api/domains/{id}/past-answers` | List past answers the evidence contradicts, or settle one with `case_id` and `choice`: `restore`, `accept`, or `set` with an `answer` |
+| GET/POST | `/api/swarms/builds` `/api/swarms/builds/{id}` | Start, list, or read a build: the steward designs, tests, and corrects the agents a goal needs. POST accepts `min_skill` for numeric goals, `time_field` and `split_by` to choose how cases are held back, and may send `spending_limit` (USD, greater than zero) and `max_tokens` (a whole number greater than zero). Omitted spending uses `AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD`, or $25. `unlimited_spending: true` means no spending limit; the token limit still applies. Omitted tokens use `AGENT_FACTORY_DEFAULT_BUILD_TOKENS`, or 3,000,000, scaled up when the spending limit is above the factory default. The spending limit remains the hard stop on money. The build record shows `design_rate`, `baseline_rate`, `skill`, `spending_limit`, `unlimited_spending`, and `max_tokens` |
+| GET/POST | `/api/domains/{id}/past-answers` | List past answers the evidence contradicts, including `suspected` ones on held-back cases (`held_out`), or settle one with `case_id` and `choice`: `restore`, `accept`, or `set` with an `answer` |
 | GET/POST | `/api/domains/{id}/spending` | Read what a domain has spent, or let an owner set `spending_limit` or `unlimited_spending: true` |
 | GET/POST | `/api/domains/{id}/rules` | List the rules that govern a domain, with source, state, and score, or add one |
 | POST | `/api/domains/{id}/rules/learn` | Read new feedback, look for new rules, and test them |
@@ -176,9 +176,9 @@
 | POST | `/api/check-drafts/{id}/confirm` | Backtest the draft against historical decisions, then confirm it into a new domain configuration |
 | GET | `/api/check-drafts/{id}/backtest` | Alias. Same handler as the POST route |
 | POST | `/api/check-drafts/{id}/backtest` `/api/checks/backtest` | Score a candidate check: precision, recall, false-positive/false-negative rates, and decision flips. These reports set `historical_cutoff_enforced: false` |
-| GET/POST | `/api/outcomes` `/api/outcomes/batch` `/api/outcomes/pull` | Ingest realized actuals, batches, or a scheduled source pull and join them to live predictions |
+| GET/POST | `/api/outcomes` `/api/outcomes/batch` `/api/outcomes/pull` | Ingest realized actuals, batches, or a scheduled source pull and join them to live predictions. An action outcome may carry `control_pre` and `control_post`, `counterfactual`, and `guardrails`. `loop_errors` in the reply lists learning steps that failed after the outcome was saved |
 | GET | `/api/predictions` `/api/calibration` | List persisted live predictions and forecast calibration, including censored and unmatched counts |
-| GET | `/api/outcome-autonomy` `/trust` `/audit` | Finding-type trust, live calibration policy, and the tamper-evident outcome audit trail |
+| GET | `/api/outcome-autonomy` `/trust` `/audit` | Finding-type trust, live calibration policy, open rollback alerts, and the tamper-evident outcome audit trail |
 | POST | `/api/outcome-autonomy/tick` `/confirm` | Run the closed outcome loop, or confirm a pending trust promotion in hybrid or human-governed mode |
 | GET/POST | `/api/backtests` `/api/backtests/{id}` `/api/backtests/rolling` | Point-in-time and rolling-origin forecast backtests with an as-of cutoff |
 | GET/POST | `/api/generality` `/api/generality/{id}` | Cross-field generality index and per-pack results |
