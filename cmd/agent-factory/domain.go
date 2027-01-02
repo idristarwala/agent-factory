@@ -10,15 +10,21 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/domaintest"
+	"github.com/idristarwala/agent-factory/internal/governance"
+	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/internal/store"
 )
 
 func runDomain(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || isHelp(args[0]) {
 		fmt.Fprint(stdout, `usage: agent-factory domain resolve <dir> [--json]
        agent-factory domain test <dir> [--json] [--min-exact-match N] [--min-check-pass N] [--require-eval]
+       agent-factory domain waits <id>
 
   resolve    print the effective merged manifest, SKILL.md, checks, tools, and extends provenance
   test       validate manifest, SKILL.md, schema, offline_rules, and eval-cases.jsonl
+  waits      list what can wait for a person in a loaded domain, and how to avoid it
 `)
 		if len(args) == 0 {
 			return 2
@@ -30,6 +36,8 @@ func runDomain(args []string, stdout, stderr io.Writer) int {
 		return runDomainResolve(args[1:], stdout, stderr)
 	case "test":
 		return runDomainTest(args[1:], stdout, stderr)
+	case "waits":
+		return runDomainWaits(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown domain command %s\n", args[0])
 		return 2
@@ -187,5 +195,33 @@ func runDomainTest(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	return 0
+}
+
+func runDomainWaits(args []string, stdout, stderr io.Writer) int {
+	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
+		fmt.Fprintln(stderr, "usage: agent-factory domain waits <id>")
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	d, err := store.GetTyped[model.Domain](f.Store, "domain", args[0])
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if d.ID == "" {
+		fmt.Fprintf(stderr, "unknown domain %s\n", args[0])
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(map[string]any{
+		"domain_id": d.ID, "governance_mode": governance.DomainGovernanceMode(d),
+		"waits": governance.HumanWaits(d, f.ProviderFor(providers.RoleJudge).Name() != "offline"),
+	})
 	return 0
 }
