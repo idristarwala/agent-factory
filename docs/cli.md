@@ -90,6 +90,7 @@ Run `agent-factory --help` for the full list. A command that takes flags prints 
 | `mcp oauth --domain ID [--server NAME] [--redirect URL] [--timeout 5m]` | Sign in to an MCP server. Waits for the browser on a loopback URL |
 | `mcp tools --domain ID` or `--target NAME` | Compare the tools of MCP servers, or of an MCP action target, with the approved ones |
 | `mcp approve --domain ID --server NAME --digest SHA256` or `--target NAME --digest SHA256` | Approve changed tools. Use the digest that `mcp tools` printed |
+| `mcp undo --domain ID --server NAME --tool NAME [--reason TEXT]` | Take back an agent's approval of a changed tool. The earlier version is the approved one again |
 
 ## Database
 

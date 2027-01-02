@@ -12,7 +12,11 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/idristarwala/agent-factory/internal/egress"
 )
+
+const defaultS3UploadTimeout = 60 * time.Second
 
 func putS3Object(policy RetentionPolicy, key string, payload []byte) error {
 	endpoint := policy.S3Endpoint
@@ -23,6 +27,17 @@ func putS3Object(policy RetentionPolicy, key string, payload []byte) error {
 	if !strings.Contains(endpoint, policy.S3Bucket) && policy.S3Endpoint != "" {
 		rawURL = strings.TrimRight(endpoint, "/") + "/" + policy.S3Bucket + "/" + strings.TrimLeft(key, "/")
 	}
+	parsedURL, err := url.Parse(rawURL)
+	if err != nil {
+		return err
+	}
+	egressPolicy := egress.FromEnv()
+	if policy.S3EgressPolicy != nil {
+		egressPolicy = *policy.S3EgressPolicy
+	}
+	if err := egressPolicy.ValidateURL(parsedURL); err != nil {
+		return fmt.Errorf("s3 egress refused: %w", err)
+	}
 	req, err := http.NewRequest(http.MethodPut, rawURL, bytes.NewReader(payload))
 	if err != nil {
 		return err
@@ -31,7 +46,12 @@ func putS3Object(policy RetentionPolicy, key string, payload []byte) error {
 	if err := signS3(req, payload, policy.S3Region); err != nil {
 		return err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	timeout := policy.S3Timeout
+	if timeout <= 0 {
+		timeout = defaultS3UploadTimeout
+	}
+	client := egressPolicy.Client(timeout)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}

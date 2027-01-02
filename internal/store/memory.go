@@ -80,7 +80,7 @@ func (s *Store) PutMemory(rec model.MemoryRecord) error {
 
 // GetMemory loads one memory by id.
 func (s *Store) GetMemory(id string) (*model.MemoryRecord, error) {
-	row := s.reader().QueryRow(s.q(memorySelect+` WHERE id = ? AND COALESCE(tenant_id, '') = ?`), id, s.currentTenantID())
+	row := s.reader().QueryRow(s.q(memorySelect+` WHERE id = ? AND tenant_id = ?`), id, s.currentTenantID())
 	rec, err := scanMemory(row)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -93,7 +93,7 @@ func (s *Store) GetMemory(id string) (*model.MemoryRecord, error) {
 
 // GetMemoryByPath loads one memory by domain and virtual path.
 func (s *Store) GetMemoryByPath(domainID, path string) (*model.MemoryRecord, error) {
-	row := s.reader().QueryRow(s.q(memorySelect+` WHERE domain_id = ? AND path = ? AND COALESCE(tenant_id, '') = ?`), domainID, path, s.currentTenantID())
+	row := s.reader().QueryRow(s.q(memorySelect+` WHERE domain_id = ? AND path = ? AND tenant_id = ?`), domainID, path, s.currentTenantID())
 	rec, err := scanMemory(row)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -106,7 +106,7 @@ func (s *Store) GetMemoryByPath(domainID, path string) (*model.MemoryRecord, err
 
 // ListMemories returns memories for a domain. Empty kind lists every kind.
 func (s *Store) ListMemories(domainID, kind string, includeQuarantined, includeArchived bool) ([]model.MemoryRecord, error) {
-	query := memorySelect + ` WHERE domain_id = ? AND COALESCE(tenant_id, '') = ?`
+	query := memorySelect + ` WHERE domain_id = ? AND tenant_id = ?`
 	args := []any{domainID, s.currentTenantID()}
 	if kind != "" {
 		query += ` AND kind = ?`
@@ -137,7 +137,7 @@ func (s *Store) ListMemories(domainID, kind string, includeQuarantined, includeA
 
 // DeleteMemory removes one memory row.
 func (s *Store) DeleteMemory(id string) error {
-	_, err := s.db.Exec(s.q(`DELETE FROM memories WHERE id = ? AND COALESCE(tenant_id, '') = ?`), id, s.currentTenantID())
+	_, err := s.db.Exec(s.q(`DELETE FROM memories WHERE id = ? AND tenant_id = ?`), id, s.currentTenantID())
 	return err
 }
 

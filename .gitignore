@@ -27,3 +27,4 @@ internal/webui/dist/*
 !internal/webui/dist/placeholder.html
 .env
 .DS_Store
+.precheck/
