@@ -39,7 +39,7 @@ func (h *eagerHost) HandleForecastTool(name string, _ map[string]any) (any, bool
 	return h.run(name)
 }
 
-func (h *eagerHost) CallAddonHTTPTool(_ model.Domain, name string, _ map[string]any) (any, error) {
+func (h *eagerHost) CallAddonHTTPTool(_ context.Context, _ model.Domain, name string, _ map[string]any) (any, error) {
 	h.http = append(h.http, name)
 	return "outside", nil
 }
