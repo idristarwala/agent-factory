@@ -126,6 +126,20 @@ def apply_rule(rule, items, metric, threshold, min_run):
             last /= float(len(rows) - split)
             delta = last - first
             if abs(delta) >= need:
+                # The level seldom moves in the middle, so look for where it did.
+                total = first * split + last * (len(rows) - split)
+                left = 0.0
+                best = -1.0
+                for i in range(1, len(rows)):
+                    left += rows[i - 1]["value"]
+                    if i < 4 or len(rows) - i < 4:
+                        continue
+                    gap = (total - left) / float(len(rows) - i) - left / float(i)
+                    score = gap * gap * i * (len(rows) - i)
+                    if score > best:
+                        best = score
+                        split = i
+                        delta = gap
                 hit = {"onset": stamp_of(rows[split]["row"]), "support": len(rows), "effect": delta}
     elif rule == "cluster_count":
         need = min_run

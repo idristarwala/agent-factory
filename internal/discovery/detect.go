@@ -290,6 +290,15 @@ func applyGenericRule(rule string, items []map[string]any, metric string, thresh
 			need = 1
 		}
 		if abs(delta) >= need {
+			// The halves say that the level moved. It seldom moved in the middle, so
+			// the start is the best change point. The p-value pays for that search.
+			values := make([]float64, len(rows))
+			for i, item := range rows {
+				values[i] = item.value
+			}
+			if at := bestSplit(values); at > 0 {
+				split, delta = at, meanOf(values[at:])-meanOf(values[:at])
+			}
 			return &ruleHit{at: split, onset: stampOf(rows[split].row, timeFields), support: len(rows), effect: delta}
 		}
 	case "cluster_count":

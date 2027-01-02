@@ -1,7 +1,9 @@
 package discovery
 
 import (
+	"context"
 	"fmt"
+	"math"
 	"math/rand"
 	"strings"
 	"testing"
@@ -217,5 +219,35 @@ func TestZeroRunNeedsZerosInItsOwnMeasure(t *testing.T) {
 	}
 	if !holdoutSupports(hit, rows(func(int) float64 { return 0 })) {
 		t.Fatal("a run of zeros was not confirmed")
+	}
+}
+
+func TestAShiftAwayFromTheMiddleIsStillSignificant(t *testing.T) {
+	det := model.PatternDetector{Mechanism: "regime_shift", GroupBy: []string{"series_id"}, Rule: "mean_shift", Metric: "value", Threshold: 8, MinRun: 6}
+	series := func(shift float64) []map[string]any {
+		rng := rand.New(rand.NewSource(7))
+		rows := []map[string]any{}
+		for hour := 0; hour < 72; hour++ {
+			value := 44 + rng.Float64()
+			if hour >= 42 {
+				value += shift
+			}
+			rows = append(rows, map[string]any{"ts": fmt.Sprintf("2026-03-%02dT%02d:00:00Z", 1+hour/24, hour%24), "series_id": "a", "value": value})
+		}
+		return rows
+	}
+	d := model.Domain{ID: "d", PatternVocab: model.PatternVocab{SliceKeys: []string{"series_id"}, Detectors: []model.PatternDetector{det}}}
+	declared := DetectDeclared(series(20), d.PatternVocab)
+	_, scripted, err := (&Loop{}).RunDetectorBaseline(context.Background(), d, Request{}, series(20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, found := range map[string][]Pattern{"declared": declared, "scripted": scripted} {
+		if len(found) != 1 || found[0].PValue > 1e-6 || found[0].Onset != "2026-03-02T18:00:00Z" || math.Abs(found[0].Effect-20) > 0.5 {
+			t.Fatalf("%s: a shift of 20 at hour 42 gives %#v", name, found)
+		}
+	}
+	if found := DetectDeclared(series(0), d.PatternVocab); len(found) != 0 {
+		t.Fatalf("a flat series gives %#v", found)
 	}
 }

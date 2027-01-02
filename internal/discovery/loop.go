@@ -1126,7 +1126,17 @@ func levelShiftTest(values []float64, index int) (float64, float64) {
 		// Each side loses its own mean, so a short side understates it.
 		r = math.Min(r+(1+3*r)*2/float64(len(values)), serialMaxCorr)
 	}
-	p := learning.WelchTTestEffective(before, after, readingsInRowWorth(len(before), r), readingsInRowWorth(len(after), r))
+	leftWorth, rightWorth := readingsInRowWorth(len(before), r), readingsInRowWorth(len(after), r)
+	p := learning.WelchTTestEffective(before, after, leftWorth, rightWorth)
+	// The search is drawn to a short end whose few readings happen to agree, and
+	// those say little about their own spread. So both sides must also stand apart
+	// by the spread they share.
+	if df := leftWorth + rightWorth - 2; df < 1 {
+		p = 1
+	} else if total > 0 {
+		spread := total / float64(len(values)) * (df + 2) / df
+		p = math.Max(p, learning.StudentTTwoSided(effect/math.Sqrt(spread*(1/leftWorth+1/rightWorth)), df))
+	}
 	// Zero means "not computed" to the callers, so an exact separation keeps a
 	// tiny positive value.
 	return math.Min(1, math.Max(p*float64(len(values)-1), 1e-300)), effect
