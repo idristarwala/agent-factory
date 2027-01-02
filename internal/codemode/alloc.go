@@ -932,7 +932,7 @@ func (s *evalState) builtinStored(_ *starlark.Thread, _ *starlark.Builtin, args 
 	return value, nil
 }
 
-func (s *evalState) builtinIndexUpdate(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+func (s *evalState) builtinIndexUpdate(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var obj, key, value, op starlark.Value
 	if err := starlark.UnpackPositionalArgs(codemodeIndexName, args, kwargs, 4, &obj, &key, &value, &op); err != nil {
 		return nil, err
@@ -941,26 +941,30 @@ func (s *evalState) builtinIndexUpdate(_ *starlark.Thread, _ *starlark.Builtin, 
 	if err != nil {
 		return nil, err
 	}
-	token := syntax.PLUS
 	if name, _ := starlark.AsString(op); name == "*" {
-		token = syntax.STAR
 		if err := s.reserveRepeat(current, value); err != nil {
 			return nil, err
 		}
 		if err := s.reserveRepeat(value, current); err != nil {
 			return nil, err
 		}
-	} else if err := s.reserveAdd(current, value); err != nil {
-		return nil, err
-	}
-	out, err := starlark.Binary(token, current, value)
-	if err != nil {
-		return nil, err
-	}
-	if growsMemory(out) {
-		if err := s.charge(starlarkBytes(out)); err != nil {
+		out, err := starlark.Binary(syntax.STAR, current, value)
+		if err != nil {
 			return nil, err
 		}
+		if growsMemory(out) {
+			if err := s.charge(starlarkBytes(out)); err != nil {
+				return nil, err
+			}
+		}
+		if err := s.storeIndex(obj, key, out); err != nil {
+			return nil, err
+		}
+		return starlark.None, nil
+	}
+	out, err := s.builtinIAdd(thread, nil, starlark.Tuple{current, value}, nil)
+	if err != nil {
+		return nil, err
 	}
 	if err := s.storeIndex(obj, key, out); err != nil {
 		return nil, err

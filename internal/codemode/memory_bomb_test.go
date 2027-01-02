@@ -171,6 +171,54 @@ result = a
 	}
 }
 
+func TestStarlarkIndexPlusEqualsKeepsListIdentity(t *testing.T) {
+	limits := codemode.Limits{Timeout: 3 * time.Second, MemoryMB: 64, MaxSteps: 200000}
+	got, err := codemode.EvalPure(context.Background(), `
+g = {'a': []}
+for i in range(4000):
+    g['a'] += [i]
+result = len(g['a'])
+`, nil, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, _ := got.Value.(map[string]any)
+	if fmtLen(value["result"]) != 4000 {
+		t.Fatalf("dict list += stopped early: %#v", got.Value)
+	}
+
+	got, err = codemode.EvalPure(context.Background(), `
+b = [[1]]
+c = b[0]
+b[0] += [9]
+result = [c, b[0]]
+`, nil, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, _ = got.Value.(map[string]any)
+	items, _ := value["result"].([]any)
+	left, _ := items[0].([]any)
+	right, _ := items[1].([]any)
+	if len(left) != 2 || len(right) != 2 || fmtLen(left[1]) != 9 {
+		t.Fatalf("index += replaced the shared list: %#v", got.Value)
+	}
+
+	got, err = codemode.EvalPure(context.Background(), `
+d = {'l': [1]}
+d['l'] += (2, 3)
+result = d['l']
+`, nil, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, _ = got.Value.(map[string]any)
+	grown, _ := value["result"].([]any)
+	if len(grown) != 3 || fmtLen(grown[2]) != 3 {
+		t.Fatalf("dict list += tuple failed: %#v", got.Value)
+	}
+}
+
 func TestStarlarkBuiltinNamesCanBeParameters(t *testing.T) {
 	got, err := codemode.EvalPure(context.Background(), `
 f = lambda list: list(3)
