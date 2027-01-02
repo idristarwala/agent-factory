@@ -405,15 +405,44 @@ func (f *Factory) StopRollout(_ context.Context, id, actorID, reason string) (Ro
 // ObserveRollout reads the result so far from rows and acts on it: it waits, goes
 // on to the other units, finishes, or undoes the change.
 func (f *Factory) ObserveRollout(ctx context.Context, id string, rows []map[string]any) (Rollout, error) {
+	return f.observeRollout(ctx, id, rows, "")
+}
+
+// observeRollout knows the source that gave the rows. It is empty when somebody
+// sent them, also when the rollout names a source.
+func (f *Factory) observeRollout(ctx context.Context, id string, rows []map[string]any, from string) (Rollout, error) {
 	return f.onRollout(id, func(r *Rollout) error {
 		if r.Status != rollout.Canary && r.Status != rollout.Full {
 			return f.refuse("Rollout", "a rollout that is "+r.Status+" is not measured")
 		}
-		return f.readStage(ctx, r, rows)
+		return f.readStage(ctx, r, rows, from)
 	})
 }
 
-func (f *Factory) readStage(ctx context.Context, r *Rollout, rows []map[string]any) error {
+// stillStands reports whether every change that was sent is still in place. When
+// one was undone outside the rollout, the numbers no longer say what it does, so
+// the rollout takes back the rest and stops.
+func (f *Factory) stillStands(r *Rollout) (bool, error) {
+	for _, stage := range r.Stages {
+		if stage.StartedAt == "" {
+			continue
+		}
+		action, err := f.getAction(stage.ActionID)
+		if err != nil {
+			return false, err
+		}
+		if action.State != model.ActionConfirmed {
+			f.undoStages(r, rollout.Stopped, "the "+stage.Name+" change is "+string(action.State)+", so there is nothing left to measure")
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func (f *Factory) readStage(ctx context.Context, r *Rollout, rows []map[string]any, from string) error {
+	if ok, err := f.stillStands(r); err != nil || !ok {
+		return err
+	}
 	at := func(name string) time.Time {
 		if s := r.stage(name); s != nil {
 			t, _ := clock.Parse(s.StartedAt)
@@ -445,7 +474,7 @@ func (f *Factory) readStage(ctx context.Context, r *Rollout, rows []map[string]a
 	// repeats the reading and not the change.
 	record, err := f.RecordExperimentReadout(ctx, "", ExperimentReadoutInput{
 		DomainID: r.DomainID, Rows: got.Rows, Spec: got.Spec, EndedAt: clock.Format(got.Ended), ReservedFrom: r.Input.ReservedFrom,
-		Source: r.Input.Source, FindingID: r.FindingID, FindingType: finding.Mechanism, FindingClaim: finding.Statement, ActionID: stage.ActionID, HigherIsBetter: r.Input.Measure.HigherIsBetter,
+		Source: from, FindingID: r.FindingID, FindingType: finding.Mechanism, FindingClaim: finding.Statement, ActionID: stage.ActionID, HigherIsBetter: r.Input.Measure.HigherIsBetter,
 	})
 	if err != nil {
 		return err
@@ -472,6 +501,9 @@ func (f *Factory) launch(ctx context.Context, r *Rollout, name, actorID string) 
 	}
 	if _, err := f.verifiedFinding(d.ID, r.FindingID); err != nil {
 		return f.notLaunched(r, d, actorID, err)
+	}
+	if ok, err := f.stillStands(r); err != nil || !ok {
+		return err
 	}
 	units := slices.Clone(r.Groups.Canary)
 	cost := r.Input.FixedCostUSD
@@ -757,7 +789,7 @@ func (f *Factory) advanceRollout(ctx context.Context, r Rollout) error {
 		if got.Status != model.EvidencePresent || got.Truncated {
 			return fmt.Errorf("the source %s did not give all its rows: %s", r.Input.Source, got.Status)
 		}
-		_, err = f.ObserveRollout(ctx, r.ID, rowsFromValue(got.Value))
+		_, err = f.observeRollout(ctx, r.ID, rowsFromValue(got.Value), r.Input.Source)
 	case rollout.Unknown:
 		_, err = f.onRollout(r.ID, func(r *Rollout) error {
 			stage := &r.Stages[len(r.Stages)-1]

@@ -549,6 +549,44 @@ func TestAWithdrawnFindingStopsTheFullRollout(t *testing.T) {
 }
 
 // A discovery swarm stores what it confirmed as a pattern and not as a finding.
+// Somebody can undo the change of a stage directly. What is measured after that is
+// not the change, so it teaches nothing and goes no further.
+func TestAChangeUndoneOutsideTheRolloutIsNotMeasured(t *testing.T) {
+	s := newRolloutShop(t, model.GovernanceAutonomous, model.RolloutPolicy{})
+	if _, err := s.f.ProposeRollout(context.Background(), "", s.proposal()); err != nil {
+		t.Fatal(err)
+	}
+	r := s.tick(t)
+	if _, err := s.f.UndoDelivery(r.Stages[0].ActionID, "owner-1", "changed our mind"); err != nil {
+		t.Fatal(err)
+	}
+	s.days(5)
+	if r = s.tick(t); r.Status != rollout.Stopped || len(r.Stages) != 1 || s.stores(t) != "" {
+		t.Fatalf("%s %s, stores %q", r.Status, r.Reason, s.stores(t))
+	}
+	if outcomes, _ := s.f.ListOutcomes(s.d.ID); len(outcomes) != 0 {
+		t.Fatalf("a change that was not there taught something: %+v", outcomes)
+	}
+}
+
+// Rows that somebody sends do not count as rows of the source.
+func TestRowsSentByHandAreNotCalledSourceRows(t *testing.T) {
+	s := newRolloutShop(t, model.GovernanceAutonomous, model.RolloutPolicy{})
+	if _, err := s.f.ProposeRollout(context.Background(), "", s.proposal()); err != nil {
+		t.Fatal(err)
+	}
+	r := s.tick(t)
+	s.days(5)
+	rows, _ := s.rows()
+	if _, err := s.f.ObserveRollout(context.Background(), r.ID, rows); err != nil {
+		t.Fatal(err)
+	}
+	outcomes, err := s.f.ListOutcomes(s.d.ID)
+	if err != nil || len(outcomes) != 1 || outcomes[0].Source == "daily_sales" || outcomes[0].Source == "" {
+		t.Fatalf("outcomes %+v %v", outcomes, err)
+	}
+}
+
 func TestAPatternTheSwarmConfirmedCanBeActedOn(t *testing.T) {
 	s := newRolloutShop(t, model.GovernanceAutonomous, model.RolloutPolicy{})
 	for id, verdict := range map[string]string{"pat-1": "supports", "pat-2": "insufficient", "pat-3": "supports"} {
