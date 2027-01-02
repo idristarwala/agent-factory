@@ -199,7 +199,7 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 			CriticWoke: criticWoke, CriticReason: criticReason, ArbiterVerdict: arbiter, CreatedAt: f.Clock.NowISO(),
 		}
 
-		confirmed := f.confirmSwarmPatterns(d, run, snapHash, merged, rawDiscovery, rawHoldout, snap)
+		confirmed := f.confirmSwarmPatterns(ctx, d, run, snapHash, merged, rawDiscovery, rawHoldout, snap)
 		if len(confirmed) == 0 && len(run.ConfirmedPatterns) > 0 {
 			confirmed = run.ConfirmedPatterns
 		}
@@ -323,7 +323,7 @@ func (f *Factory) runPartitionSearch(ctx context.Context, run model.Investigatio
 	return found, nil
 }
 
-func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRun, snapHash string, candidates []detectedPattern, discovery, holdout []map[string]any, snap model.DatasetSnapshot) []map[string]any {
+func (f *Factory) confirmSwarmPatterns(ctx context.Context, d model.Domain, run model.InvestigationRun, snapHash string, candidates []detectedPattern, discovery, holdout []map[string]any, snap model.DatasetSnapshot) []map[string]any {
 	if snap.Truncated {
 		return nil
 	}
@@ -359,7 +359,7 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 		holdFound, cached := holdoutCache[cacheKey]
 		if !cached && planHasQuery(plan) {
 			var holdErr error
-			holdFound, holdErr = f.executeDiscoveryPlan(context.Background(), plan, d, InvestigationRequest{Measures: []string{cand.Measure}, GroupBy: keys, PartitionBy: keys}, holdout)
+			holdFound, holdErr = f.executeDiscoveryPlan(ctx, plan, d, InvestigationRequest{Measures: []string{cand.Measure}, GroupBy: keys, PartitionBy: keys}, holdout)
 			if holdErr != nil {
 				holdFound = nil
 			}

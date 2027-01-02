@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -135,6 +136,27 @@ func TestDiscoverySQLLoadsCatalogOncePerDataset(t *testing.T) {
 	loop.CloseCatalogs()
 	if loop.CatalogCount() != 0 {
 		t.Fatal("catalogs were not closed")
+	}
+}
+
+func TestDiscoveryCatalogCacheDistinguishesNaNRows(t *testing.T) {
+	loop := &Loop{RetainCatalogs: true}
+	defer loop.CloseCatalogs()
+	first := []map[string]any{{"id": "1", "q": 1.0, "bad": math.NaN()}}
+	second := []map[string]any{{"id": "1", "q": 5.0, "bad": math.NaN()}}
+	rows, err := executeDiscoverySQLOnLoop(context.Background(), loop, `SELECT SUM(q) AS n FROM records`, first, 20, SQLSchema{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asString(rows[0]["n"]) != "1" {
+		t.Fatalf("first sum = %#v", rows)
+	}
+	rows, err = executeDiscoverySQLOnLoop(context.Background(), loop, `SELECT SUM(q) AS n FROM records`, second, 20, SQLSchema{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asString(rows[0]["n"]) != "5" {
+		t.Fatalf("NaN rows reused the first catalog: %#v", rows)
 	}
 }
 

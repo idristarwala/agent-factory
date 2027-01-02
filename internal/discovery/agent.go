@@ -652,6 +652,9 @@ func executeDiscoverySQLOnLoop(ctx context.Context, loop *Loop, query string, re
 	if maxRows <= 0 {
 		maxRows = source.CatalogSQLMaxRows
 	}
+	if loaded := loop.lookupDiscoveryCatalog(records); loaded != nil {
+		return queryDiscoveryCatalog(ctx, loaded, query, maxRows, schema)
+	}
 	if _, err := foldDiscoveryRecords(records); err != nil {
 		return nil, err
 	}
@@ -674,13 +677,17 @@ func executeDiscoverySQLOnLoop(ctx context.Context, loop *Loop, query string, re
 		}
 		catalogSchema = inferred
 	}
-	loaded, owned, err := loadDiscoveryCatalog(loop, folded, catalogSchema, schema)
+	loaded, owned, err := loadDiscoveryCatalog(loop, records, folded, catalogSchema, schema)
 	if err != nil {
 		return nil, err
 	}
 	if owned {
 		defer loaded.Close()
 	}
+	return queryDiscoveryCatalog(ctx, loaded, query, maxRows, schema)
+}
+
+func queryDiscoveryCatalog(ctx context.Context, loaded *source.Catalog, query string, maxRows int, schema SQLSchema) ([]map[string]any, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}

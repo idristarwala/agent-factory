@@ -199,7 +199,9 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 		d = loaded
 	}
 	req := InvestigationRequest{DomainID: domainID, Question: "Find every real pattern in this data.", GroupBy: vocab.SliceKeys}
-	plan, candidates, err := f.RunDiscoverySpecialist(context.Background(), d, req, discovery, "all")
+	ctx, closeCatalogs := f.retainDiscoveryCatalogs(context.Background())
+	defer closeCatalogs()
+	plan, candidates, err := f.RunDiscoverySpecialist(ctx, d, req, discovery, "all")
 	if err != nil {
 		return result, err
 	}
@@ -253,7 +255,7 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 			continue
 		}
 		holdPlan := candidateQueryPlan(cand, plan.SliceKeys)
-		holdOK, _, holdErr := f.replicateDiscoveryHoldout(holdPlan, cand, holdoutRecords, d, req)
+		holdOK, _, holdErr := f.replicateDiscoveryHoldout(ctx, holdPlan, cand, holdoutRecords, d, req)
 		if holdErr != nil || !holdOK {
 			_ = f.markHypothesisBySlice(domainID, invID, snap, cand, "rejected", raw[i], adjusted[i])
 			continue
