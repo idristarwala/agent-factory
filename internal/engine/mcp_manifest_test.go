@@ -31,6 +31,8 @@ type toolServer struct {
 	calls     []string
 	resources func() (any, map[string]any)
 	inspect   func(*http.Request)
+	// inspectBody sees each decoded request.
+	inspectBody func(map[string]any)
 }
 
 func newToolServer(t *testing.T, tools ...map[string]any) *toolServer {
@@ -48,6 +50,9 @@ func newToolServer(t *testing.T, tools ...map[string]any) *toolServer {
 		defer s.mu.Unlock()
 		if s.inspect != nil {
 			s.inspect(r)
+		}
+		if s.inspectBody != nil {
+			s.inspectBody(req)
 		}
 		out := map[string]any{"jsonrpc": "2.0", "id": req["id"]}
 		var result any = map[string]any{}

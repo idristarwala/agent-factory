@@ -562,7 +562,7 @@ func (l *Loop) promptDiscoveryLoop(ctx context.Context, d model.Domain, req Requ
 	if l != nil && l.Host != nil {
 		provider = l.Host.WorkerProvider()
 	}
-	instructions := discoveryLoopPrompt(d, req, keys, measure, turn)
+	instructions := WithGuidance(discoveryLoopPrompt(d, req, keys, measure, turn), d.Skill)
 	reqComplete := safeDiscoveryRequest(providers.Request{
 		Purpose:             discoveryLoopPurpose,
 		Instructions:        instructions,
@@ -855,7 +855,7 @@ func (l *Loop) scanDiscoveryTools(ctx context.Context, d model.Domain, req Reque
 		if called >= discoveryLoopMaxTools {
 			break
 		}
-		if skipDiscoveryForecastScan(tool.Name) {
+		if tool.Outside || skipDiscoveryForecastScan(tool.Name) {
 			continue
 		}
 		args := defaultDiscoveryToolArgs(tool, records, keys, measure, req)
@@ -885,13 +885,16 @@ func (l *Loop) executeDiscoveryToolCalls(ctx context.Context, d model.Domain, re
 	if limit > discoveryLoopMaxTools {
 		limit = discoveryLoopMaxTools
 	}
+	outside := outsideTools(l.discoveryRegistryTools(d))
 	for i := 0; i < limit; i++ {
 		call := calls[i]
 		args := map[string]any{}
 		if strings.TrimSpace(call.Function.Arguments) != "" {
 			_ = json.Unmarshal([]byte(call.Function.Arguments), &args)
 		}
-		args = mergeDiscoveryToolArgs(args, records, keys, measure, req)
+		if !outside[call.Function.Name] {
+			args = mergeDiscoveryToolArgs(args, records, keys, measure, req)
+		}
 		raw, err := l.callDiscoveryRegistryTool(ctx, d, call.Function.Name, args)
 		note := map[string]any{"tool": call.Function.Name, "ok": err == nil}
 		if err != nil {
@@ -901,6 +904,9 @@ func (l *Loop) executeDiscoveryToolCalls(ctx context.Context, d model.Domain, re
 		}
 		note["result"] = safeToolNoteResult(raw)
 		notes = append(notes, note)
+		if outside[call.Function.Name] {
+			continue
+		}
 		found = append(found, findingsFromToolResult(call.Function.Name, raw, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, Mechanism: "slice_difference"})...)
 		found = append(found, findingsFromForecastResult(call.Function.Name, raw, records, keys, measure, d.PatternVocab.TimeFields...)...)
 	}
