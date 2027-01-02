@@ -174,7 +174,10 @@ func (t *swarmTeam) debate(ctx context.Context, run *model.InvestigationRun, rou
 	}
 	// Saved at once, so a restart neither loses these rulings nor pays for them again.
 	run.CostUSD, run.TokensUsed = t.req.Budget.SpentCost(), t.req.Budget.SpentTokens()
-	_ = t.f.save("investigation_run", run.ID, *run)
+	// Saving over a cancel request would lose it.
+	if cancelled, _ := t.f.investigationCancelled(run.ID); !cancelled {
+		_ = t.f.save("investigation_run", run.ID, *run)
+	}
 	payload := map[string]any{
 		"id": run.ID, "domain_id": run.DomainID, "round": round, "calls": len(result.Calls), "new_ideas": len(t.tree.Nodes) - before,
 		"direction": result.Direction, "direction_reason": result.DirectionReason,

@@ -117,6 +117,9 @@ The chosen spending limit is stored on the build record and becomes the new doma
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `AGENT_FACTORY_WORKERS` | `4` | Pool size. `0`, or `serve --no-workers`, turns workers off |
+| `AGENT_FACTORY_MAX_INVESTIGATIONS` | `8` | Investigations that may run at once on every node together. With more than one worker, one always serves cases |
+| `AGENT_FACTORY_MAX_INVESTIGATIONS_PER_TENANT` | `4` | The same limit for one tenant |
+| `AGENT_FACTORY_MAX_QUEUED_INVESTIGATIONS` | `100` | Investigations one tenant may have waiting. More starts get a 429 |
 | `AGENT_FACTORY_LEASE_SECONDS` | `30` | How long a job is held before another worker may take it |
 | `AGENT_FACTORY_HEARTBEAT` | one third of the lease | How often a running job renews its lease |
 | `AGENT_FACTORY_SCHEDULER` | on | `0` turns off scheduled triggers and monitoring on this node |

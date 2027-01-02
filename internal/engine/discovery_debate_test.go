@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -78,6 +79,7 @@ func ruleOn(pick func(slice string) string) func(providers.Request) map[string]a
 func promoteAll(string) string { return "promote" }
 
 type debateSwarm struct {
+	path                               string
 	f                                  *Factory
 	d                                  model.Domain
 	explorer, critic, falsifier, judge *swarmModel
@@ -101,12 +103,13 @@ func newDebateSwarm(t *testing.T) *debateSwarm {
 		explorer: &swarmModel{id: "explorer-model", reply: lateSupplier}, critic: &swarmModel{id: "critic-model"},
 		falsifier: &swarmModel{id: "falsifier-model"}, judge: &swarmModel{id: "arbiter-model", reply: ruleOn(promoteAll)},
 	}
-	f, err := Open(filepath.Join(t.TempDir(), "debate.db"), s.explorer, clock.NewFrozen())
+	s.path = filepath.Join(t.TempDir(), "debate.db")
+	f, err := Open(s.path, s.explorer, clock.NewFrozen())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = f.Close() })
-	f.Roles = providers.RoleSet{Default: s.explorer, Worker: s.explorer, Steward: s.critic, Judge: s.falsifier, Arbiter: s.judge}
+	f.Roles = s.roles()
 	s.f, s.d = f, swarmSealDomain(t, f)
 	make := func(prefix, note string) []map[string]any {
 		out := []map[string]any{}
@@ -130,6 +133,10 @@ func newDebateSwarm(t *testing.T) *debateSwarm {
 		Swarm: true, Wait: true, MaxRounds: 2, Temperature: &zero,
 	}
 	return s
+}
+
+func (s *debateSwarm) roles() providers.RoleSet {
+	return providers.RoleSet{Default: s.explorer, Worker: s.explorer, Steward: s.critic, Judge: s.falsifier, Arbiter: s.judge}
 }
 
 func (s *debateSwarm) run(t *testing.T) model.InvestigationRun {
@@ -457,5 +464,77 @@ func TestSwarmKeepsTheRulingsWhenItStopsRightAfterTheDebate(t *testing.T) {
 	run := runs[0]
 	if run.FinishedAt != "" || len(run.HypothesisTree) != 2 || run.HypothesisTree[0].Ruling != model.RulingPromote || run.TokensUsed == 0 {
 		t.Fatalf("finished %q tokens %d tree %#v", run.FinishedAt, run.TokensUsed, run.HypothesisTree)
+	}
+}
+
+// waitingArbiter reaches its call and then answers only when the run stops.
+type waitingArbiter struct {
+	*swarmModel
+	entered chan struct{}
+}
+
+func (p *waitingArbiter) Complete(ctx context.Context, _ providers.Request) (providers.Response, error) {
+	p.entered <- struct{}{}
+	<-ctx.Done()
+	return providers.Response{}, ctx.Err()
+}
+
+func (s *debateSwarm) stopInTheDebate(t *testing.T) model.InvestigationRun {
+	t.Helper()
+	s.req.Wait, s.req.MaxRounds = false, 1
+	arbiter := &waitingArbiter{swarmModel: s.judge, entered: make(chan struct{}, 10)}
+	s.f.Roles.Arbiter = arbiter
+	run := startRun(t, s.f, s.req)
+	select {
+	case <-arbiter.entered:
+	case <-time.After(20 * time.Second):
+		t.Fatal("no debate started")
+	}
+	return run
+}
+
+func TestCancellingDuringTheDebateSticks(t *testing.T) {
+	s := newDebateSwarm(t)
+	run := s.stopInTheDebate(t)
+	if _, err := s.f.CancelInvestigation(run.ID); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the cancelled run kept its worker", func() bool {
+		raw, _ := s.f.Store.Get("work", investigationWorkID(run.ID))
+		return raw["status"] == "done"
+	})
+	if got, _ := s.f.getInvestigation(run.ID); got.Status != model.InvestigationCancelled {
+		t.Fatalf("cancelled run is %s", got.Status)
+	}
+}
+
+func TestAShutdownDuringTheDebateContinuesIt(t *testing.T) {
+	s := newDebateSwarm(t)
+	run := s.stopInTheDebate(t)
+	if err := s.f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	searched, criticized := len(s.explorer.seen), len(s.critic.seen)
+	f, err := Open(s.path, s.explorer, clock.NewFrozen())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	f.Roles = s.roles()
+	parked, err := f.getInvestigation(run.ID)
+	if err != nil || parked.Status != model.InvestigationQueued || len(parked.HypothesisTree) != 2 {
+		t.Fatalf("after shutdown: %s, %d ideas, %v", parked.Status, len(parked.HypothesisTree), err)
+	}
+	f.ResumeInvestigations()
+	eventually(t, "the investigation did not continue", func() bool {
+		got, _ := f.getInvestigation(run.ID)
+		return investigationEnded(got)
+	})
+	got, _ := f.getInvestigation(run.ID)
+	if got.Status != model.InvestigationCompleted || len(got.ConfirmedPatterns) != 2 || len(s.critic.seen) == criticized {
+		t.Fatalf("resumed run ended as %s with %d patterns: %s", got.Status, len(got.ConfirmedPatterns), got.Error)
+	}
+	if len(s.explorer.seen) != searched {
+		t.Fatal("the partitions were searched again")
 	}
 }

@@ -98,6 +98,9 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 		if cancelled, current := f.investigationCancelled(run.ID); cancelled {
 			return current, nil
 		}
+		if interrupted(ctx) {
+			return run, ctx.Err()
+		}
 		if ctx.Err() != nil {
 			stopReason = "max_wall_time"
 			run.Status, run.State = model.InvestigationBudget, model.InvestigationBudget
@@ -135,6 +138,12 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 		for _, item := range ranked {
 			part := partitionByKey(partitions, item.Key)
 			if partitionFinishedInRound(part, round) {
+				// This round was interrupted after it finished this partition.
+				for _, rec := range part.Findings {
+					if hit, ok := patternFromRecord(rec); ok {
+						roundFindings = append(roundFindings, hit)
+					}
+				}
 				continue
 			}
 			if searchCtx.Err() != nil && ctx.Err() == nil {
@@ -182,7 +191,13 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 			if req.Budget != nil {
 				run.CostUSD = req.Budget.SpentCost()
 				run.TokensUsed = req.Budget.SpentTokens()
-				_ = f.save("investigation_run", run.ID, run)
+				// Saving over a cancel request would lose it.
+				if cancelled, _ := f.investigationCancelled(run.ID); !cancelled {
+					_ = f.save("investigation_run", run.ID, run)
+				}
+			}
+			if execErr != nil && interrupted(ctx) {
+				break
 			}
 			claimed.Findings = patternsToMaps(found)
 			claimed.UpdatedAt = f.Clock.NowISO()
@@ -212,6 +227,10 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 			partitions = replacePartition(partitions, claimed)
 		}
 
+		if interrupted(ctx) {
+			// The round is not recorded, so it continues from its open partitions.
+			return f.leaveInterrupted(ctx, run)
+		}
 		// The search may have used up its share. What was held back is for the debate.
 		searchOver := req.Budget.ReleaseHoldBack()
 		merged := mergePatterns(roundFindings, rawDiscovery)
@@ -243,6 +262,10 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 		spent := req.Budget.SpentCost()
 		team.debate(ctx, &run, round, criticReason)
 		guard.Commit(0, req.Budget.SpentCost()-spent)
+		if interrupted(ctx) {
+			// What the debate settled is saved. The round goes on from there.
+			return f.leaveInterrupted(ctx, run)
+		}
 		// Without a ruling a stalled search widens. That is the coordinator's rule and
 		// not a verdict, so the round records none.
 		widen := team.direction == discovery.DirectionWiden || criticWoke && team.direction == ""
@@ -331,7 +354,7 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 	}
 
 	rounds.end()
-	if ctx.Err() != nil {
+	if ctx.Err() != nil && !interrupted(ctx) {
 		stopReason = "max_wall_time"
 		run.Status, run.State = model.InvestigationBudget, model.InvestigationBudget
 		if strings.TrimSpace(run.Error) == "" {
@@ -342,6 +365,9 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 	// A restart or an error can leave findings without a ruling.
 	if ctx.Err() == nil {
 		team.debate(ctx, &run, run.CurrentRound, "")
+	}
+	if interrupted(ctx) {
+		return f.leaveInterrupted(ctx, run)
 	}
 	candidates, held := team.promoted(mergePatterns(append(allFindings, f.restoreSwarmFindings(run.ID)...), rawDiscovery))
 	verdicts := f.confirmOnHoldout(ctx, d, run, snapHash, candidates, rawDiscovery, rawHoldout, snap, req)
@@ -396,6 +422,14 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 		"hypothesis_count": run.HypothesisCount, "status": run.Status, "error": run.Error,
 	})
 	return run, nil
+}
+
+// leaveInterrupted ends a run that was cancelled, or parks it for the next start.
+func (f *Factory) leaveInterrupted(ctx context.Context, run model.InvestigationRun) (model.InvestigationRun, error) {
+	if cancelled, current := f.investigationCancelled(run.ID); cancelled {
+		return current, nil
+	}
+	return run, ctx.Err()
 }
 
 func swarmDiscoveryFailed(partitions []model.InvestigationPartition, run model.InvestigationRun) bool {

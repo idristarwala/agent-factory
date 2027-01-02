@@ -22,6 +22,9 @@ func (s *Server) investigations(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
+		if in.IdempotencyKey == "" {
+			in.IdempotencyKey = r.Header.Get("Idempotency-Key")
+		}
 		run, err := s.fac(r).StartInvestigationContext(r.Context(), in)
 		writeResult(w, run, err)
 	default:
