@@ -48,6 +48,8 @@ WARNED=0
 
 record() {
   SUMMARY+=("$1")
+  # "PASS  name" becomes one row for scripts/attest.py.
+  printf '%s\t%s\n' "${1%%  *}" "${1#*  }" >>"$PRECHECK_TMP/results.tsv"
 }
 
 run_step() {
@@ -355,6 +357,7 @@ print_summary() {
   if [[ "$POSTGRES" -eq 0 ]]; then
     echo "SKIP  postgres (pass --postgres with DATABASE_URL to run required CI postgres tests)"
   fi
+  python3 scripts/attest.py write "$PRECHECK_TMP/results.tsv" || FAILED=1
   if [[ "$FAILED" -ne 0 ]]; then
     echo "precheck: FAIL"
     return 1
@@ -379,7 +382,6 @@ if [[ "$SELF_TEST" -eq 1 ]]; then
   exit $?
 fi
 
-# ci-step: docs/python3 scripts/check_agent_docs.py
 # The drift check itself is not a substitute for the named CI steps below.
 run_step "precheck covers required CI" python3 scripts/check_precheck.py
 
@@ -446,6 +448,14 @@ run_step "routedef table" routedef_check
 # ci-step: docs/python3 scripts/check_store_all.py
 run_step "store All list" python3 scripts/check_store_all.py
 
+# ci-step: go/guard files from main
+# ci-step: docs/guard files from main
+# CI replaces guard files with the version on main. Here they are only compared.
+run_step "guard files" python3 scripts/guard.py check
+
+# ci-step: docs/review gate tests
+run_step "review gate tests" python3 -m unittest discover -s scripts/tests
+
 # ci-step: docs/benchmark leak test
 run_step "benchmark leak test" leak_test
 
@@ -454,6 +464,7 @@ run_step "OpenAPI document" openapi_check
 
 # The first docs step is check_agent_docs.py; run it here as well so a later
 # edit cannot hide a docs failure behind the drift check.
+# ci-step: docs/python3 scripts/check_agent_docs.py
 run_step "agent docs" python3 scripts/check_agent_docs.py
 
 if [[ "$POSTGRES" -eq 1 ]]; then

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import pathlib
 import re
 import sys
@@ -100,6 +101,21 @@ def wave_or_version_go_files(root: pathlib.Path) -> list[str]:
     return found
 
 
+def hook_errors(path: pathlib.Path) -> list[str]:
+    """The Claude Code Stop hook has to ask for a precheck."""
+    name = ".claude/settings.json"
+    try:
+        groups = json.loads(path.read_text(encoding="utf-8"))["hooks"]["Stop"]
+        commands = [hook["command"] for group in groups for hook in group["hooks"] if hook["type"] == "command"]
+    except FileNotFoundError:
+        return [f"missing {name}"]
+    except (ValueError, KeyError, TypeError) as err:
+        return [f"{name} has no valid Stop hook: {err!r}"]
+    if not any("scripts/attest.py" in command and command.split()[-1] == "stop-hook" for command in commands):
+        return [f"{name} has no Stop hook that runs scripts/attest.py stop-hook"]
+    return []
+
+
 def main() -> int:
     errors: list[str] = []
     errors.extend(
@@ -162,6 +178,9 @@ def main() -> int:
         for skill in ["benchmark-integrity", "self-review"]:
             if f".agents/skills/{skill}/SKILL.md" not in text:
                 errors.append(f"{name} does not link .agents/skills/{skill}/SKILL.md")
+    errors.extend(hook_errors(ROOT / ".claude" / "settings.json"))
+    if "scripts/guard_files.txt" not in CANONICAL:
+        errors.append("AGENTS.md does not link scripts/guard_files.txt")
     sys.path.insert(0, str(ROOT / "scripts"))
     from check_prepared_scorecard import missing_prepared_scorecard
 
