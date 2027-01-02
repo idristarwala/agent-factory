@@ -45,7 +45,7 @@ Domains that declare `pattern_vocab` give agents these read-only tools. They are
 | `score_subsequences` | Find unusual stretches |
 | `slice_drilldown` | Compare one slice with the rest |
 | `localize_multidim_rca` | Find the smallest combination of dimensions behind a change |
-| `discover_causal_graph`, `estimate_causal_effect` | Suggest lagged causes and try to refute them |
+| `discover_causal_graph`, `estimate_causal_effect` | Suggest lagged causes and try to refute them. Pass `controls` to hold other series constant |
 | `correlate_logs_traces` | Line up logs and traces |
 
 ## Forecast a series
@@ -67,6 +67,8 @@ Agents call statistical tools for numbers and do not predict them directly.
 | `forecast_global_panel` | Fit one model across many series |
 | `forecast_tsfm` | Use a time-series foundation model |
 | `detect_regime_shifts` | Find changes in behavior. Use the default method for seasonal series; `bocpd` reports level changes only |
+
+To forecast as of a past date, pass `as_of` with `timestamps`, one for each value, or pass `cutoff_index`. Later values are left out. `as_of` without readable timestamps is an error.
 
 Pass `inventory` with the series when stock is known. One stock level per period is the usual shape. Weekly flows with a level at each end of every period are also accepted: eight flows with nine levels uses the opening level of each week, and the last level is the close after the last week. `forecast_series`, `backtest_forecast`, and the other tools that fit the series use that same pairing. `backtest_forecast` fills stockouts only in each training fold, and it scores the observed holdout rather than an imputed one. To forecast those nine levels, pass them as `values` and omit `inventory`. Any other length is refused, and the error names the expected shape. Periods with no stock and no sales are filled in before fitting.
 

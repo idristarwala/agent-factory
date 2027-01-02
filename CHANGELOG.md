@@ -27,6 +27,16 @@
 ### Forecasting
 
 - Online change-point detection (`method="bocpd"`) now reports changes. It compared a probability that always equals the hazard with the threshold, so `detect_regime_shifts` returned no regimes. It now works in any unit of measure, returns a score for each change, ignores single spikes, allows for correlated neighbors, and no longer loses track of quiet series longer than 256 points. Later points never change an earlier result. Forecasting tools refuse NaN and infinite values. Earlier `bocpd` regime results are empty by construction and do not measure the detector. See #904.
+- `mstl` forecasts add each season once and at the right point in its cycle. They added the combined seasons once per period, and lost their place when the history did not end on a full cycle. `CRPSFromQuantiles` now equals the absolute error for a point forecast. `reconcile_hierarchy` refuses cycles and repeated node ids instead of crashing. See #931.
+- `as_of` now needs a readable timestamp for every value. Series without them kept every later value. Forecast tools accept `timestamps` beside plain `values`, `as_of` and `cutoff_index` both apply when both are given, and `impute_stockouts` respects them. `backtest_forecast` detects the season of each fold from its training data only, and reports it. Earlier backtest scores may have been too good. See #996.
+
+### Statistics
+
+- Change-point and regime detection no longer depend on the unit of the series, so a return rate that moves from 2% to 20% is found. A steady season is no longer reported as a change, and a change of slope is judged against the noise around it. `score_subsequences` scores only stretches that are unlike the rest. `AUPRC` counts rows with the same score together. See #932.
+- Causal effect estimates no longer depend on the level of the treatment. Without controls, the standard error was too small for any series far from zero, which made noise look significant. `pattern.estimate_causal_effect` accepts `controls`. See #955.
+- A forecast that is as good as the naive one scores 0.5 under MASE at any scale. See #950.
+- Lesson assessment measures how much worse a case became from its replay scores. A lesson passes only when the 95% upper bound of its harm rate is within the limit, so a few bad cases need a larger sample. A pass with some worse cases has its own verdict, `passed_bounded_harm`. See #953.
+- A replication run whose score is not a finite number counts as failed, and so does a threshold that is not finite. See #993.
 
 ### Docs
 
