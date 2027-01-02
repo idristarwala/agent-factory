@@ -404,7 +404,7 @@ func TestAFallbackModelPaysFromTheBuildBudget(t *testing.T) {
 	t.Setenv("AGENT_FACTORY_FALLBACK_BASE_URL", os.Getenv("OPENAI_COMPATIBLE_BASE_URL"))
 	t.Setenv("AGENT_FACTORY_FALLBACK_API_KEY", "test")
 	t.Setenv("AGENT_FACTORY_FALLBACK_MODEL", "test-model-fallback")
-	alone := strings.Replace(goodDesign, `"agents":[{"id":"size-check","role":"size-check","prompt":"Read the size.","tools":["wire_money"],"owns":["answer"]}]`, `"agents":[]`, 1)
+	alone := strings.Replace(goodDesign, `"agents":[{"id":"size-check","role":"size-check","prompt":"Read the size.","tools":[],"owns":["answer"]}]`, `"agents":[]`, 1)
 	f := stewardFactory(t, &swarmModel{designs: []string{alone}, down: true})
 	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t)[20:40], SpendingLimit: 1})
 	if err != nil {

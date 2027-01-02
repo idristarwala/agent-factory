@@ -27,12 +27,14 @@ internal/forecast 74.5
 internal/governance 52.5
 internal/ids 74.5
 internal/images 49.5
+internal/investigate 72.9
 internal/learning 60.9
 internal/lessons 62.1
 internal/llm 66.8
 internal/mcp 65.3
 internal/model 28.7
 internal/obs 70.2
+internal/obs/obstest 95.0
 internal/observe 51.9
 internal/openapi 96.4
 internal/predicate 58.1
@@ -53,6 +55,7 @@ internal/streams 86.4
 internal/supply 72.2
 internal/target 93.5
 internal/timeseries 78.7
+internal/untrusted 88.5
 internal/webui 41.6
 internal/worker 82.4
 pkg/factory 74.5

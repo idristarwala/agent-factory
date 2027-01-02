@@ -14,6 +14,12 @@ import (
 	"github.com/idristarwala/agent-factory/internal/store"
 )
 
+// StartDatasetInvestigation starts an open investigation for a domain whose
+// dataset tables were saved by the steward or a previous investigation.
+func (r *Runner) StartDatasetInvestigation(ctx context.Context, domainID, question string) (model.InvestigationRun, error) {
+	return r.host.StartDatasetInvestigation(ctx, domainID, question)
+}
+
 // Runner executes work-queue claims, case advance, propose, the tool loop,
 // deferred tools, and specialists against a Host.
 type Runner struct {
@@ -167,6 +173,10 @@ type Host interface {
 	DomainForecastTools(d model.Domain) []RegisteredTool
 	WebSearchTools(d model.Domain) []RegisteredTool
 	NamedForecastTools(d model.Domain, names []string) []RegisteredTool
+	InvestigationBuiltinTools(d model.Domain) []RegisteredTool
+	NamedInvestigationTools(d model.Domain, names []string) []RegisteredTool
+	HandleInvestigationTool(ctx context.Context, c model.Case, d model.Domain, name string, args map[string]any) (any, bool, error)
+	StartDatasetInvestigation(ctx context.Context, domainID, question string) (model.InvestigationRun, error)
 	AdvertiseTools(tools []RegisteredTool) []providers.ToolDef
 	HandlePatternTool(name string, args map[string]any) (any, bool, error)
 	HandleForecastTool(name string, args map[string]any) (any, bool, error)
@@ -175,7 +185,7 @@ type Host interface {
 	RememberForecastModel(caseID string, result any)
 	SearchWeb(ctx context.Context, c model.Case, d model.Domain, query string) (string, model.TokenUsage, error)
 	HandleCompareRecordsTool(name string, args map[string]any) (any, bool, error)
-	HandleMCPResourceTool(d model.Domain, name string, args map[string]any) (any, bool, error)
+	HandleMCPResourceTool(ctx context.Context, d model.Domain, name string, args map[string]any) (any, bool, error)
 	HandleMemoryTool(c model.Case, d model.Domain, name string, args map[string]any) (any, bool, error)
 	HandleWikiTool(c model.Case, d model.Domain, name string, args map[string]any) (any, bool, error)
 	CallAddonHTTPTool(ctx context.Context, d model.Domain, name string, args map[string]any) (any, error)
@@ -185,6 +195,9 @@ type Host interface {
 	RefuseProtectedWrite(args map[string]any) error
 	EnforceNeverAndNotYet(d model.Domain, agentID, toolName string) error
 	DestructiveToolGate(ctx context.Context, c model.Case, d model.Domain, toolName string, args map[string]any) (map[string]any, error)
+	// ArbitrateDeferred answers a paused tool call with the arbiter. args are nil
+	// when the paused call could not be loaded, which is a refusal.
+	ArbitrateDeferred(ctx context.Context, c model.Case, d model.Domain, pause model.DeferredToolRequest, args map[string]any) model.ArbiterReceipt
 	GateCriticForTool(c model.Case, d model.Domain, toolName string, args map[string]any) (map[string]any, error)
 	TaintedWriteBlocked(c model.Case, d model.Domain, mutating bool) error
 	RequireDecideAuthority(actorID, op string) error

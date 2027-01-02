@@ -2,8 +2,8 @@ package lessons
 
 import (
 	"fmt"
+	"slices"
 	"strings"
-	"sync"
 
 	"github.com/idristarwala/agent-factory/internal/discovery"
 	"github.com/idristarwala/agent-factory/internal/ids"
@@ -23,9 +23,11 @@ type ReplicationEvidence struct {
 	Measure   string
 	SQLSchema discovery.SQLSchema
 	// Effect and LevelShift let a finding without a query repeat its own test.
-	Effect     float64
-	LevelShift bool
-	EventOver  bool
+	Effect      float64
+	LevelShift  bool
+	EventOver   bool
+	BeforeLevel float64
+	AfterLevel  float64
 }
 
 // PatternValidation is the stored holdout result a replication re-scores.
@@ -99,70 +101,82 @@ func (s *Service) RescorePromotedSubject(req ReplicationRequest) (bool, float64,
 		return false, 0, err
 	}
 	if raw == nil {
-		return s.RescoreDetectedPattern(req.SubjectID)
+		return s.RescoreDetectedPattern(req.DomainID, req.SubjectID)
 	}
 	pattern, err := decode[PatternValidation](raw)
 	if err != nil {
 		return false, 0, err
 	}
-	base := scoreMap(pattern.Holdout["baseline_scores"])
-	cand := scoreMap(pattern.Holdout["candidate_scores"])
-	if len(base) == 0 || len(cand) == 0 {
-		d, dErr := s.Host.GetDomain(pattern.DomainID)
-		if dErr != nil {
-			return false, 0, dErr
-		}
-		ids := stringSlice(pattern.Holdout["confirm_ids"])
-		if len(ids) == 0 {
-			return false, 0, fmt.Errorf("replication holdout is unavailable")
-		}
-		base, cand = s.Host.ReplayPatternScores(d, ids, pattern.Statement)
+	// The scores stored with the pattern are what is being checked, so every run
+	// answers the held-out cases again.
+	d, err := s.Host.GetDomain(pattern.DomainID)
+	if err != nil {
+		return false, 0, err
 	}
+	ids := stringSlice(pattern.Holdout["confirm_ids"])
+	if len(ids) == 0 {
+		return false, 0, fmt.Errorf("replication holdout is unavailable")
+	}
+	base, cand := s.Host.ReplayPatternScores(d, ids, pattern.Statement)
 	return s.PatternReplicationPassed(base, cand)
 }
 
-func scoreMap(raw any) map[string][]float64 {
-	out := map[string][]float64{}
-	switch typed := raw.(type) {
-	case map[string][]float64:
-		return typed
-	case map[string]any:
-		for key, value := range typed {
-			switch runs := value.(type) {
-			case []float64:
-				out[key] = append([]float64{}, runs...)
-			case []any:
-				for _, item := range runs {
-					out[key] = append(out[key], asFloat(item))
-				}
-			}
-		}
-	}
-	return out
+// maxReplicationHoldouts bounds the held-out datasets kept in memory for
+// replications that were prepared but never run.
+const maxReplicationHoldouts = 32
+
+// heldReplication is the evidence of a subject and how many gates still need it.
+type heldReplication struct {
+	evidence ReplicationEvidence
+	waiting  int
 }
 
-func (s *Service) RememberReplicationHoldout(subjectID string, evidence ReplicationEvidence) {
+// RememberReplicationHoldout keeps the evidence until the subject's next
+// replication gate has finished.
+func (s *Service) RememberReplicationHoldout(domainID, subjectID string, evidence ReplicationEvidence) {
+	key := stateKey{s.tenant(), domainID, subjectID}
 	st := s.shared()
-	if st.replicationMu == nil {
-		st.replicationMu = &sync.Mutex{}
-	}
 	st.replicationMu.Lock()
 	defer st.replicationMu.Unlock()
-	if st.replicationHoldout == nil {
-		st.replicationHoldout = map[string]ReplicationEvidence{}
+	held, ok := st.replicationHoldout[key]
+	if !ok {
+		st.replicationOrder = append(st.replicationOrder, key)
 	}
-	st.replicationHoldout[subjectID] = evidence
+	st.replicationHoldout[key] = heldReplication{evidence: evidence, waiting: held.waiting + 1}
+	for len(st.replicationOrder) > maxReplicationHoldouts {
+		st.dropReplication(st.replicationOrder[0])
+	}
 }
 
-func (s *Service) RescoreDetectedPattern(subjectID string) (bool, float64, error) {
+// releaseReplicationHoldout is called when a gate for the subject has finished.
+func (s *Service) releaseReplicationHoldout(domainID, subjectID string) {
+	key := stateKey{s.tenant(), domainID, subjectID}
 	st := s.shared()
-	if st.replicationMu == nil {
-		return false, 0, fmt.Errorf("replication holdout is unavailable")
-	}
 	st.replicationMu.Lock()
-	evidence, ok := st.replicationHoldout[subjectID]
+	defer st.replicationMu.Unlock()
+	held, ok := st.replicationHoldout[key]
+	if !ok {
+		return
+	}
+	if held.waiting--; held.waiting > 0 {
+		st.replicationHoldout[key] = held
+		return
+	}
+	st.dropReplication(key)
+}
+
+// dropReplication needs replicationMu.
+func (st *State) dropReplication(key stateKey) {
+	delete(st.replicationHoldout, key)
+	st.replicationOrder = slices.DeleteFunc(st.replicationOrder, func(item stateKey) bool { return item == key })
+}
+
+func (s *Service) RescoreDetectedPattern(domainID, subjectID string) (bool, float64, error) {
+	st := s.shared()
+	st.replicationMu.Lock()
+	evidence := st.replicationHoldout[stateKey{s.tenant(), domainID, subjectID}].evidence
 	st.replicationMu.Unlock()
-	if !ok || len(evidence.Holdout) == 0 {
+	if len(evidence.Holdout) == 0 {
 		return false, 0, fmt.Errorf("replication holdout is unavailable")
 	}
 	d := model.Domain{PatternVocab: evidence.Vocab}
@@ -175,12 +189,8 @@ func (s *Service) RescoreDetectedPattern(subjectID string) (bool, float64, error
 			keys = append(keys, key)
 		}
 	}
-	cand := detectedPattern{Slice: evidence.Slice, Mechanism: evidence.Mechanism, QueryKind: evidence.QueryKind, Query: evidence.Query, Measure: evidence.Measure, SliceKeys: keys, LevelShift: evidence.LevelShift, EventOver: evidence.EventOver, SQLSchema: evidence.SQLSchema}
+	cand := detectedPattern{Slice: evidence.Slice, Mechanism: evidence.Mechanism, QueryKind: evidence.QueryKind, Query: evidence.Query, Measure: evidence.Measure, SliceKeys: keys, LevelShift: evidence.LevelShift, EventOver: evidence.EventOver, SQLSchema: evidence.SQLSchema, Effect: evidence.Effect, BeforeLevel: evidence.BeforeLevel, AfterLevel: evidence.AfterLevel}
 	plan := candidateQueryPlan(cand, keys)
-	if !planHasQuery(plan) {
-		// Without a query to run again, the slice test needs the direction.
-		cand.Effect = evidence.Effect
-	}
 	ok, _, err := s.Host.ReplicateDiscoveryHoldout(plan, cand, evidence.Holdout, d, InvestigationRequest{GroupBy: keys, Measures: []string{evidence.Measure}})
 	if err != nil || !ok {
 		return false, 0, err
@@ -209,6 +219,7 @@ func (s *Service) PatternReplicationPassed(base, cand map[string][]float64) (boo
 
 // RunReplicationGate re-runs a candidate N times and judges the worst run.
 func (s *Service) RunReplicationGate(domainID, subjectKind, subjectID string, baseline float64, passed bool) (model.ReplicationGate, error) {
+	defer s.releaseReplicationHoldout(domainID, subjectID)
 	d, err := s.Host.GetDomain(domainID)
 	// Discovery also runs on data without a saved domain. Then there is no limit to
 	// keep. A saved domain with a limit of zero may spend nothing.
@@ -359,10 +370,10 @@ func (s *Service) ListReplicationGates(subjectKind, subjectID string) ([]model.R
 
 func passingVerdict(verdict string) bool {
 	switch strings.ToLower(strings.TrimSpace(verdict)) {
-	case "supports", "passed", "passed_no_regressions", "confirmed", "validated":
+	case "confirmed", "validated":
 		return true
 	default:
-		return false
+		return learning.PassingAssessment(verdict)
 	}
 }
 

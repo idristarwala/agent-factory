@@ -379,7 +379,12 @@ func (s *Server) protect(next http.Handler) http.Handler {
 				ctx = store.WithTenant(ctx, requestTenant(named))
 				unbind := store.BindRequestTenant(ctx)
 				defer unbind()
-				next.ServeHTTP(w, r.WithContext(ctx))
+				req := r.WithContext(ctx)
+				secured, ok := s.enforceRouteSecurity(w, req)
+				if !ok {
+					return
+				}
+				next.ServeHTTP(w, secured)
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -396,6 +401,7 @@ func (s *Server) protect(next http.Handler) http.Handler {
 		}
 		ctx := context.WithValue(r.Context(), principalKey, principal{Person: person, SessionID: sessionID, TokenID: named.ID, Token: named})
 		ctx = store.WithTenant(ctx, requestTenant(named))
+		obs.SpanFrom(ctx).Set("tenant_id", obs.Tenant(ctx))
 		unbind := store.BindRequestTenant(ctx)
 		defer unbind()
 		req := r.WithContext(ctx)
@@ -432,8 +438,8 @@ func (s *Server) authenticateFull(r *http.Request) (model.Person, string, model.
 		return person, "", named, err
 	}
 	if c, err := r.Cookie(auth.CookieName); err == nil && c.Value != "" {
-		person, sessionID, err := s.fac(r).AuthenticateSession(c.Value)
-		return person, sessionID, model.APIToken{}, err
+		person, sessionID, named, err := s.Factory.AuthenticateSessionFull(c.Value)
+		return person, sessionID, named, err
 	}
 	return model.Person{}, "", model.APIToken{}, errs.Refuse("unauthenticated")
 }
@@ -515,12 +521,16 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	person, _, err := s.fac(r).AuthenticateBearer(in.Token)
+	person, named, err := s.Factory.AuthenticateBearer(in.Token)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthenticated"})
 		return
 	}
-	cookie, err := s.fac(r).CreateSession(person.ID)
+	if named.ID == "" {
+		named = engine.FullAuthorityToken(person.ID, requestTenant(named))
+	}
+	ctx := store.WithTenant(r.Context(), requestTenant(named))
+	cookie, err := s.Factory.WithTenant(ctx).CreateSessionFromToken(person.ID, named)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -571,7 +581,7 @@ func (s *Server) sessionCookie(r *http.Request, value string, ttl time.Duration)
 }
 
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
-	domains, _ := s.fac(r).ListDomains()
+	domains, _ := s.publicDomains(r)
 	status := map[string]any{
 		"counts": s.fac(r).CaseCounts(""), "provider": s.fac(r).Provider.Name(),
 		"token_usage": s.fac(r).TokenUsage(), "targets": s.fac(r).ListTargetNames(),
@@ -754,7 +764,7 @@ func (s *Server) define(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"domain": d, "configuration": cfg})
+	writeJSON(w, 200, map[string]any{"domain": d.Public(), "configuration": cfg})
 }
 
 func (s *Server) admit(w http.ResponseWriter, r *http.Request) {
@@ -838,7 +848,16 @@ func (s *Server) loadDomain(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"domain": d, "configuration": cfg})
+	writeJSON(w, 200, map[string]any{"domain": d.Public(), "configuration": cfg})
+}
+
+// publicDomains lists domains without connector credentials.
+func (s *Server) publicDomains(r *http.Request) ([]model.Domain, error) {
+	rows, err := s.fac(r).ListDomains()
+	for i := range rows {
+		rows[i] = rows[i].Public()
+	}
+	return rows, err
 }
 
 func (s *Server) domains(w http.ResponseWriter, r *http.Request) {
@@ -846,7 +865,7 @@ func (s *Server) domains(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/domains")
 		return
 	}
-	rows, err := s.fac(r).ListDomains()
+	rows, err := s.publicDomains(r)
 	writeResult(w, rows, err)
 }
 
@@ -864,6 +883,30 @@ func (s *Server) domainByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.domainWave120(w, r, path) {
+		return
+	}
+	if strings.HasSuffix(path, "/discovery-memory") {
+		id := strings.Trim(strings.TrimSuffix(path, "/discovery-memory"), "/")
+		switch r.Method {
+		case http.MethodGet:
+			rows, err := s.fac(r).ListDiscoveryMemory(id, r.URL.Query().Get("kind"), r.URL.Query().Get("scope"))
+			writeResult(w, rows, err)
+		case http.MethodPost:
+			if err := s.requireOwnerOrPolicy(r, "discovery memory writes require owner or policy authority"); err != nil {
+				writeErr(w, err)
+				return
+			}
+			var in model.DiscoveryMemoryEntry
+			if err := readJSON(r, &in); err != nil {
+				writeErr(w, err)
+				return
+			}
+			in.DomainID = id
+			row, err := s.fac(r).WriteDiscoveryMemory(in)
+			writeResult(w, row, err)
+		default:
+			writeMethod(w, "GET or POST /api/domains/{id}/discovery-memory")
+		}
 		return
 	}
 	if strings.HasSuffix(path, "/tool-tiers") {
@@ -901,14 +944,14 @@ func (s *Server) domainByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d, err := s.fac(r).SetExecutionMode(id, actor(r).ID, in.Mode)
-		writeResult(w, d, err)
+		writeResult(w, d.Public(), err)
 		return
 	}
 	if r.Method != http.MethodGet {
 		writeMethod(w, "GET /api/domains/{id}")
 		return
 	}
-	d, err := s.fac(r).ListDomains()
+	d, err := s.publicDomains(r)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -1035,7 +1078,7 @@ func (s *Server) specialistsAction(w http.ResponseWriter, r *http.Request, path 
 			return
 		}
 		d, err := s.fac(r).PromoteSpecialists(in.DomainID, actor(r).ID, in.OverrideReason, in.Force)
-		writeResult(w, d, err)
+		writeResult(w, d.Public(), err)
 	case "disable":
 		if r.Method != http.MethodPost {
 			writeMethod(w, "POST /api/specialists/disable")
@@ -1049,7 +1092,7 @@ func (s *Server) specialistsAction(w http.ResponseWriter, r *http.Request, path 
 			return
 		}
 		d, err := s.fac(r).DisableSpecialists(in.DomainID, actor(r).ID)
-		writeResult(w, d, err)
+		writeResult(w, d.Public(), err)
 	default:
 		if r.Method != http.MethodGet {
 			writeMethod(w, "GET /api/specialists")

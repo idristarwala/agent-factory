@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/egress"
@@ -96,6 +97,30 @@ func TestCrossOriginRedirectStripsAuthHeaders(t *testing.T) {
 	_ = resp.Body.Close()
 	if sawAuth != "" || sawCookie != "" {
 		t.Fatalf("cross-origin redirect leaked auth=%q cookie=%q", sawAuth, sawCookie)
+	}
+}
+
+func TestFirstRequestIsValidated(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("a refused request reached the server")
+	}))
+	defer srv.Close()
+	t.Setenv("HTTP_PROXY", srv.URL)
+	for raw, want := range map[string]string{
+		"http://example.com":            "url must use https",
+		"https://user:pass@example.com": "url must not include credentials",
+	} {
+		req, err := http.NewRequest(http.MethodPost, raw, strings.NewReader("body"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := egress.Do(req); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want %q", raw, err, want)
+		}
+	}
+	withUser := strings.Replace(srv.URL, "http://", "http://user:pass@", 1)
+	if _, err := egress.LoopbackForTest().Client(0).Get(withUser); err == nil {
+		t.Error("an allowed host must still refuse credentials in the URL")
 	}
 }
 

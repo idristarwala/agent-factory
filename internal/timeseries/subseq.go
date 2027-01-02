@@ -29,8 +29,12 @@ func ScoreSubsequences(values []float64, window int) SubsequenceResult {
 	pointPCA := profileToPoints(pca, window, n)
 	medMP, madMP := Median(pointMP), MAD(pointMP)
 	medPCA, madPCA := Median(pointPCA), MAD(pointPCA)
+	// Only a stretch unlike the others is a discord. A low distance means the
+	// stretch repeats, so it scores 0. Differences at rounding size do too.
+	size := math.Sqrt(float64(window))
+	tolMP, tolPCA := 1e-6*size, 1e-6*size*math.Sqrt(Variance(values))
 	for i := 0; i < n; i++ {
-		scores[i] = round6(math.Max(RobustZ(pointMP[i], medMP, madMP), RobustZ(pointPCA[i], medPCA, madPCA)))
+		scores[i] = round6(math.Max(upperRobustZ(pointMP[i], medMP, madMP, tolMP), upperRobustZ(pointPCA[i], medPCA, madPCA, tolPCA)))
 	}
 	discords := topKIndices(scores, 5)
 	return SubsequenceResult{

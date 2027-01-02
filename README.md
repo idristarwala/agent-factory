@@ -17,10 +17,10 @@ Give it a goal and past cases with known answers, and the steward (`internal/ste
 - **Explains every answer.** Evidence, checks, decisions, and rules are recorded, so an explanation is read from the record and never invented by a model.
 - **Works in any field.** A domain is a folder of YAML, JSON Schema, and Markdown. No engine code changes.
 - **Uses the models you choose.** OpenAI, Anthropic, Gemini, xAI, and any OpenAI-compatible gateway, with a separate model for each role if you want one.
-- **Connects to your systems.** MCP servers, HTTP, GraphQL, and SQL sources, signed webhooks, and schedules.
-- **Forecasts with statistical models.** Agents call forecasting and change-point tools instead of guessing numbers. Pattern discovery across whole datasets is experimental. Detectors, profiling, and the discovery loop live in `internal/discovery`.
-- **Learns from realized outcomes.** When `outcome_autonomy` is enabled, the factory scores forecasts, findings, and actions against what happened, raises or lowers trust per finding type, canaries actions, applies learned calibration, and rolls back changes that make the target metric worse.
-- **Runs as one binary.** The CLI, HTTP API, workers, and web UI ship together, with SQLite for one machine and PostgreSQL for many. Both keep tenant rows isolated and migrate the schema in place. Case advance, propose, the tool loop, deferred tools, and specialists live in `internal/runtime`.
+- **Connects to your systems.** MCP servers, HTTP, GraphQL, and SQL sources, signed webhooks, and schedules. HTTP action targets use the same egress policy as other outbound calls.
+- **Forecasts with statistical models.** Agents call forecasting and change-point tools instead of guessing numbers. Pattern discovery across whole datasets is experimental. Swarm discovery searches only the discovery split, runs later rounds, and confirms on holdout after search ends. Detectors, profiling, and the discovery loop live in `internal/discovery`. Discovery model inputs mask personal data and fence untrusted dataset text. Holdout is chronological or entity-grouped, and a finding is checked against confounders and data-quality artifacts before it is kept. A discovery run stops at its cost and token caps, remembers verified findings across runs, and records a trace for each hypothesis. Investigations load typed named tables through the read-only SQL connector, so queries can join those tables. The steward can also build an investigation swarm that queries named tables with read-only SQL, runs sandboxed scripts, and calls pattern tools.
+- **Learns from realized outcomes.** In autonomous mode, or when `outcome_autonomy` is enabled, the factory scores forecasts, findings, and actions against what happened, raises or lowers trust per finding type, canaries actions, applies learned calibration, and rolls back changes that make the target metric worse.
+- **Runs as one binary.** The CLI, HTTP API, workers, and web UI ship together, with SQLite for one machine and PostgreSQL for many. Both keep tenant rows isolated and migrate the schema in place. A signed-in session keeps the tenant and scopes of the token that created it. Live writes use the store tenant; a `tenant_id` inside a JSON body cannot retarget another tenant. Case advance, propose, the tool loop, deferred tools, and specialists live in `internal/runtime`.
 
 ## Quickstart
 
@@ -108,6 +108,7 @@ The scorecard covers detection and dedup, attribution, and routing on the Heizen
 | [Getting started](docs/getting-started.md) | Install, run the demo, connect a model, load a domain |
 | [Domain authoring](docs/DOMAIN_AUTHORING.md) | Every file and field in a domain folder |
 | [Configuration](docs/configuration.md) | Providers, storage, workers, limits, and environment variables |
+| [Tracing](docs/tracing.md) | Follow a case in Langfuse, Jaeger, Grafana Tempo, or another OpenTelemetry backend. [Why it is vendor-neutral](DESIGN.md#vendor-neutral-agent-tracing) |
 | [CLI reference](docs/cli.md) | All commands |
 | [HTTP API](docs/api.md) | All routes, plus OpenAPI and SDKs |
 | [Security](docs/security.md) | Authentication, permissions, network rules, and secrets |

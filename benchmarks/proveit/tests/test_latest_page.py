@@ -27,7 +27,7 @@ class LatestPageTest(unittest.TestCase):
 
     def test_published_page_matches_the_generator(self) -> None:
         published = (REPO / "benchmarks" / "PROVEIT_SCORECARD.md").read_text(encoding="utf-8")
-        version = re.search(r"\[v(\d+\.\d+\.\d+)\]", published).group(1)
+        version = re.search(r"\[v(\d+\.\d+\.\d+(?:-corrected)?)\]", published).group(1)
         self.assertIn(published, [latest_page(version, mode) for mode in ("offline", "offline_plus_live")])
 
 

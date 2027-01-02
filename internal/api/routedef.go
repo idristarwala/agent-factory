@@ -105,6 +105,7 @@ func pathParam(template, path, name string) string {
 
 func pathRegistered(path string) bool {
 	loadRouteTable()
+	path = canonicalAPIPath(path)
 	for _, item := range routeByPath {
 		if item.Path == path || matchTemplate(item.Path, path) {
 			return true
@@ -146,9 +147,11 @@ func (d RouteDescriptor) scopeFor(method string) string {
 func (s *Server) enforceRouteSecurity(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
 	desc, ok := LookupRoute(r.Method, r.URL.Path)
 	if !ok {
-		if strings.HasPrefix(canonicalAPIPath(r.URL.Path), "/api/") {
-			if pathRegistered(canonicalAPIPath(r.URL.Path)) {
-				return r, true
+		path := canonicalAPIPath(r.URL.Path)
+		if strings.HasPrefix(path, "/api/") {
+			if pathRegistered(path) {
+				writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+				return r, false
 			}
 			writeJSON(w, http.StatusForbidden, map[string]any{"error": "unmapped route refused"})
 			return r, false
@@ -185,7 +188,7 @@ func (s *Server) enforceRouteSecurity(w http.ResponseWriter, r *http.Request) (*
 }
 
 func (s *Server) confineDeclaredPaths(r *http.Request, desc RouteDescriptor) (*http.Request, error) {
-	var body map[string]any
+	var body map[string]json.RawMessage
 	rewrote := false
 	for _, field := range desc.ConfinedPathFields {
 		switch field.Source {
@@ -206,15 +209,17 @@ func (s *Server) confineDeclaredPaths(r *http.Request, desc RouteDescriptor) (*h
 				}
 				r.Body = io.NopCloser(bytes.NewReader(raw))
 				if len(bytes.TrimSpace(raw)) == 0 {
-					body = map[string]any{}
-				} else if err := json.Unmarshal(raw, &body); err != nil {
-					return r, errs.Refuse("request body must be JSON")
+					body = map[string]json.RawMessage{}
+				} else if body, err = declaredPathBody(raw, desc.ConfinedPathFields); err != nil {
+					return r, err
 				}
 			}
 			if body == nil {
 				continue
 			}
-			raw, _ := body[field.Name].(string)
+			key := foldedKey(body, field.Name)
+			var raw string
+			_ = json.Unmarshal(body[key], &raw)
 			raw = strings.TrimSpace(raw)
 			if raw == "" {
 				continue
@@ -233,7 +238,11 @@ func (s *Server) confineDeclaredPaths(r *http.Request, desc RouteDescriptor) (*h
 				return r, err
 			}
 			if confined != raw {
-				body[field.Name] = confined
+				encoded, err := json.Marshal(confined)
+				if err != nil {
+					return r, err
+				}
+				body[key] = encoded
 				rewrote = true
 			}
 		}
@@ -248,6 +257,55 @@ func (s *Server) confineDeclaredPaths(r *http.Request, desc RouteDescriptor) (*h
 		r.Header.Set("Content-Type", "application/json")
 	}
 	return r, nil
+}
+
+// declaredPathBody reads the top level of a JSON body. Handlers match keys
+// without regard to case, and a repeated key can leave them with a value this
+// check never saw, so a confined field may appear only once in any casing.
+func declaredPathBody(raw []byte, fields []ConfinedPathField) (map[string]json.RawMessage, error) {
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return nil, errs.Refuse("request body must be JSON")
+	}
+	if body == nil {
+		return nil, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if _, err := dec.Token(); err != nil {
+		return nil, errs.Refuse("request body must be JSON")
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		token, err := dec.Token()
+		if err != nil {
+			return nil, errs.Refuse("request body must be JSON")
+		}
+		var skipped json.RawMessage
+		if err := dec.Decode(&skipped); err != nil {
+			return nil, errs.Refuse("request body must be JSON")
+		}
+		key, _ := token.(string)
+		for _, field := range fields {
+			if field.Source != "json" || !strings.EqualFold(key, field.Name) {
+				continue
+			}
+			if seen[field.Name] {
+				return nil, errs.Refuse("request body repeats " + field.Name)
+			}
+			seen[field.Name] = true
+		}
+	}
+	return body, nil
+}
+
+// foldedKey returns the key in body that a handler would read as name.
+func foldedKey(body map[string]json.RawMessage, name string) string {
+	for key := range body {
+		if strings.EqualFold(key, name) {
+			return key
+		}
+	}
+	return name
 }
 
 func (s *Server) applyRateLimit(w http.ResponseWriter, r *http.Request) bool {

@@ -11,14 +11,20 @@ import (
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/target"
 )
 
 func sendTarget(ctx context.Context, tgt target.Target, key string, content, reliedOn map[string]any) target.SendResult {
+	ctx, span := obs.Start(ctx, "target.send", obs.WithKind(obs.KindClient), obs.WithAttrs("agent_factory.target", tgt.Name()))
+	var result target.SendResult
 	if sender, ok := tgt.(target.ContextSender); ok {
-		return sender.SendContext(ctx, key, content, reliedOn)
+		result = sender.SendContext(ctx, key, content, reliedOn)
+	} else {
+		result = tgt.Send(key, content, reliedOn)
 	}
-	return tgt.Send(key, content, reliedOn)
+	endSend(span, result)
+	return result
 }
 
 func (s *Service) Preview(caseID, targetName string, content, reliedOn map[string]any, rev model.Reversibility, lessonIDs []string, undoOf string) (model.Action, model.Preview, error) {
@@ -45,7 +51,7 @@ func (s *Service) Preview(caseID, targetName string, content, reliedOn map[strin
 		return model.Action{}, model.Preview{}, s.Host.Refuse("Preview", "unknown target "+targetName)
 	}
 	warning := ""
-	if _, err := tgt.ReadState(); err != nil {
+	if _, err := target.ReadState(s.Host.CallContext(c.ID), tgt); err != nil {
 		if d.RequireTargetStateForPreview {
 			return model.Action{}, model.Preview{}, s.Host.Refuse("Preview", "the target's current state cannot be read and the domain requires it")
 		}
@@ -319,7 +325,7 @@ func (s *Service) Execute(actionID string, content map[string]any) (model.Receip
 	if err := s.Host.RefusePinOverwrite(c, d, dec.ConfirmedAnswer, nil, true); err != nil {
 		return model.Receipt{}, err
 	}
-	if c.Tainted && d.TaintPolicy.RequireApproval && dec.ID == "" {
+	if c.Tainted && d.TaintPolicy.RequireApproval && dec.ActorKind != "person" {
 		return model.Receipt{}, s.Host.Refuse("Execute", "tainted run requires a recorded human approval")
 	}
 	if d.Arbiter.ColdVerifier && dec.ActorKind == "standing_permission" {
@@ -366,7 +372,7 @@ func (s *Service) Execute(actionID string, content map[string]any) (model.Receip
 		tgt = missingPracticeTarget{name: action.Target}
 	}
 	current := map[string]any{}
-	if state, err := tgt.ReadState(); err == nil {
+	if state, err := target.ReadState(s.Host.CallContext(c.ID), tgt); err == nil {
 		current = state
 	}
 	action.PriorState = cloneMap(current)
@@ -617,8 +623,9 @@ func (s *Service) settleAction(actorID, actionID string, personOutcome *model.Re
 	if tgt == nil {
 		return model.Receipt{}, s.Host.Refuse("Settle", "unknown target")
 	}
-	if tgt.Capabilities().RemembersKey && tgt.Remembers(action.Key) {
-		result := tgt.Send(action.Key, action.Content, action.ReliedOn)
+	ctx := s.Host.CallContext(action.CaseID)
+	if tgt.Capabilities().RemembersKey && target.Remembers(ctx, tgt, action.Key) {
+		result := sendTarget(ctx, tgt, action.Key, action.Content, action.ReliedOn)
 		if result.Applied != nil && *result.Applied {
 			return s.confirmSettled(action, result.Proof)
 		}
@@ -628,7 +635,7 @@ func (s *Service) settleAction(actorID, actionID string, personOutcome *model.Re
 		return s.latestReceipt(action.ID)
 	}
 	if tgt.Capabilities().CanLookup {
-		found := tgt.Lookup(action.Key)
+		found := target.Lookup(ctx, tgt, action.Key)
 		if found != nil && found.Applied != nil && *found.Applied {
 			return s.confirmSettled(action, found.Proof)
 		}

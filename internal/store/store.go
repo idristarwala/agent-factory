@@ -56,6 +56,10 @@ func Open(dsn string) (*Store, error) {
 		_ = st.Close()
 		return nil, err
 	}
+	if err := st.vaultStoredDomainSecrets(); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
 	return st, nil
 }
 
@@ -450,7 +454,10 @@ func (s *Store) Put(kind, id string, body any) error {
 			return s.putRawTx(tx, kind, id, raw)
 		})
 	}
-	hot := extractHotColumns(kind, id, raw, s.currentTenantID())
+	hot, err := s.liveHotColumns(kind, id, raw)
+	if err != nil {
+		return err
+	}
 	return s.retryBusy(func() error {
 		storedID := s.recordKey(id)
 		if err := s.refuseForeignRecord(kind, storedID); err != nil {
@@ -476,12 +483,15 @@ func (s *Store) PutTx(tx *sql.Tx, kind, id string, body any) error {
 }
 
 func (s *Store) putRawTx(tx *sql.Tx, kind, id string, raw []byte) error {
-	hot := extractHotColumns(kind, id, raw, s.currentTenantID())
+	hot, err := s.liveHotColumns(kind, id, raw)
+	if err != nil {
+		return err
+	}
 	storedID := s.recordKey(id)
 	if err := s.refuseForeignRecordTx(tx, kind, storedID); err != nil {
 		return err
 	}
-	_, err := tx.Exec(s.q(`INSERT INTO records(kind, id, body, domain_id, state, case_id, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	_, err = tx.Exec(s.q(`INSERT INTO records(kind, id, body, domain_id, state, case_id, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(tenant_id, kind, id) DO UPDATE SET body = excluded.body, domain_id = excluded.domain_id, state = excluded.state, case_id = excluded.case_id, created_at = excluded.created_at`),
 		kind, storedID, string(raw), emptyToNil(hot.DomainID), emptyToNil(hot.State), emptyToNil(hot.CaseID), emptyToNil(hot.CreatedAt), hot.TenantID)
 	if err != nil {
@@ -915,7 +925,10 @@ func (s *Store) AppendEvent(at, kind string, body map[string]any) error {
 		return err
 	}
 	return s.retryBusy(func() error {
-		hot := extractHotColumns("event", "", raw, s.currentTenantID())
+		hot, err := s.liveHotColumns("event", "", raw)
+		if err != nil {
+			return err
+		}
 		var last error
 		for attempt := 0; attempt < 8; attempt++ {
 			var seq int64
@@ -1152,6 +1165,14 @@ func (s *Store) StorePersonal(id, payload string) error {
 	return err
 }
 
+// HasPersonal reports whether this tenant holds a personal record with the id,
+// including one whose payload was already removed.
+func (s *Store) HasPersonal(id string) (bool, error) {
+	var n int
+	err := s.reader().QueryRow(s.q(`SELECT COUNT(*) FROM personal WHERE id = ? AND COALESCE(tenant_id, '') = ?`), id, s.currentTenantID()).Scan(&n)
+	return n > 0, err
+}
+
 func (s *Store) DeletePersonal(id string) error {
 	_, err := s.db.Exec(s.q(`UPDATE personal SET payload = NULL, removed = 1 WHERE id = ? AND COALESCE(tenant_id, '') = ?`), id, s.currentTenantID())
 	return err
@@ -1244,9 +1265,10 @@ func (s *Store) HasCredential(actorID string) (bool, error) {
 }
 
 func (s *Store) PutSession(id, actorID, tokenHash, expiresAt, createdAt string) error {
-	_, err := s.db.Exec(s.q(`INSERT INTO sessions(id, actor_id, token_hash, expires_at, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT(tenant_id, id) DO UPDATE SET actor_id = excluded.actor_id, token_hash = excluded.token_hash, expires_at = excluded.expires_at`), id, actorID, tokenHash, expiresAt, createdAt, s.currentTenantID())
-	return err
+	return s.PutSessionAuth(SessionAuth{
+		ID: id, ActorID: actorID, TokenHash: tokenHash, ExpiresAt: expiresAt, CreatedAt: createdAt,
+		TenantID: s.currentTenantID(), FullAuthority: true,
+	})
 }
 
 func (s *Store) GetSession(id string) (actorID, tokenHash, expiresAt string, err error) {

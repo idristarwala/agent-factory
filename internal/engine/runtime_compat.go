@@ -56,6 +56,13 @@ func (f *Factory) FailWork(workID, token string) error {
 	return f.runtimeRunner().FailWork(workID, token)
 }
 
+func (f *Factory) RequeueWork(workID, token string) error {
+	if f == nil || f.Store == nil {
+		return nil
+	}
+	return f.Store.RequeueWork(workID, token)
+}
+
 func (f *Factory) RenewLease(workID, token string, leaseSeconds float64) (bool, error) {
 	return f.runtimeRunner().RenewLease(workID, token, leaseSeconds)
 }
@@ -80,12 +87,8 @@ func (f *Factory) UnbindWorkContext(caseID string) {
 	runtime.UnbindWorkContext(caseID)
 }
 
-func (f *Factory) callContext(caseID string) context.Context {
-	return runtime.CallContext(caseID)
-}
-
-func (f *Factory) CaseTraceContext(caseID string) (context.Context, error) {
-	return f.runtimeRunner().CaseTraceContext(caseID)
+func (f *Factory) CaseTraceContext(ctx context.Context, caseID string) (context.Context, error) {
+	return f.runtimeRunner().CaseTraceContext(ctx, caseID)
 }
 
 func StampTrace(ctx context.Context, metadata map[string]any) map[string]any {
@@ -306,7 +309,7 @@ func (h factoryRuntimeHost) CanAffordRetry(d model.Domain, c model.Case, cost fl
 }
 
 func (h factoryRuntimeHost) CallContext(caseID string) context.Context {
-	return runtime.CallContext(caseID)
+	return h.f.callContext(caseID)
 }
 
 func (h factoryRuntimeHost) Store() *store.Store {
@@ -548,6 +551,18 @@ func (h factoryRuntimeHost) WebSearchTools(d model.Domain) []runtime.RegisteredT
 func (h factoryRuntimeHost) NamedForecastTools(d model.Domain, names []string) []runtime.RegisteredTool {
 	return h.f.namedForecastTools(d, names)
 }
+func (h factoryRuntimeHost) InvestigationBuiltinTools(d model.Domain) []runtime.RegisteredTool {
+	return h.f.investigationBuiltinTools(d)
+}
+func (h factoryRuntimeHost) NamedInvestigationTools(d model.Domain, names []string) []runtime.RegisteredTool {
+	return h.f.namedInvestigationTools(d, names)
+}
+func (h factoryRuntimeHost) HandleInvestigationTool(ctx context.Context, c model.Case, d model.Domain, name string, args map[string]any) (any, bool, error) {
+	return h.f.handleInvestigationTool(ctx, c, d, name, args)
+}
+func (h factoryRuntimeHost) StartDatasetInvestigation(ctx context.Context, domainID, question string) (model.InvestigationRun, error) {
+	return h.f.StartRuntimeInvestigation(ctx, domainID, question)
+}
 func (h factoryRuntimeHost) AdvertiseTools(tools []runtime.RegisteredTool) []providers.ToolDef {
 	return h.f.advertiseTools(tools)
 }
@@ -572,8 +587,8 @@ func (h factoryRuntimeHost) SearchWeb(ctx context.Context, c model.Case, d model
 func (h factoryRuntimeHost) HandleCompareRecordsTool(name string, args map[string]any) (any, bool, error) {
 	return h.f.handleCompareRecordsTool(name, args)
 }
-func (h factoryRuntimeHost) HandleMCPResourceTool(d model.Domain, name string, args map[string]any) (any, bool, error) {
-	return h.f.handleMCPResourceTool(d, name, args)
+func (h factoryRuntimeHost) HandleMCPResourceTool(ctx context.Context, d model.Domain, name string, args map[string]any) (any, bool, error) {
+	return h.f.handleMCPResourceTool(ctx, d, name, args)
 }
 func (h factoryRuntimeHost) HandleMemoryTool(c model.Case, d model.Domain, name string, args map[string]any) (any, bool, error) {
 	return h.f.handleMemoryTool(c, d, name, args)
@@ -601,6 +616,9 @@ func (h factoryRuntimeHost) EnforceNeverAndNotYet(d model.Domain, agentID, toolN
 }
 func (h factoryRuntimeHost) DestructiveToolGate(ctx context.Context, c model.Case, d model.Domain, toolName string, args map[string]any) (map[string]any, error) {
 	return h.f.destructiveToolGate(ctx, c, d, toolName, args)
+}
+func (h factoryRuntimeHost) ArbitrateDeferred(ctx context.Context, c model.Case, d model.Domain, pause model.DeferredToolRequest, args map[string]any) model.ArbiterReceipt {
+	return h.f.gov().ArbitrateDeferred(ctx, c, d, pause, args)
 }
 func (h factoryRuntimeHost) GateCriticForTool(c model.Case, d model.Domain, toolName string, args map[string]any) (map[string]any, error) {
 	return h.f.gateCriticForTool(c, d, toolName, args)

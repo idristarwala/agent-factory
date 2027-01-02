@@ -184,7 +184,7 @@ func (s *Server) addonByID(w http.ResponseWriter, r *http.Request) {
 		writeResult(w, pin, err)
 	case "remove":
 		if r.Method != http.MethodPost && r.Method != http.MethodDelete {
-			writeMethod(w, "POST /api/addons/{name}/remove")
+			writeMethod(w, "POST or DELETE /api/addons/{name}/remove")
 			return
 		}
 		var in struct {
@@ -245,7 +245,7 @@ func (s *Server) domainPipelines(w http.ResponseWriter, r *http.Request, domainI
 			links = in.DownstreamDomains
 		}
 		d, err := s.fac(r).SetPipelineLinks(domainID, actor(r).ID, links)
-		writeResult(w, d, err)
+		writeResult(w, d.Public(), err)
 	default:
 		writeMethod(w, "GET or POST /api/domains/{id}/pipelines")
 	}

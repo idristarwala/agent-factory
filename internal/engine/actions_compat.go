@@ -7,6 +7,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/actions"
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/store"
 	"github.com/idristarwala/agent-factory/internal/target"
 )
@@ -107,35 +108,93 @@ func (f *Factory) actions() *actions.Service {
 }
 
 func (f *Factory) Preview(caseID, targetName string, content, reliedOn map[string]any, rev model.Reversibility, lessonIDs []string, undoOf string) (model.Action, model.Preview, error) {
-	return f.actions().Preview(caseID, targetName, content, reliedOn, rev, lessonIDs, undoOf)
+	_, span := f.step(caseID, "action.preview", obs.WithAttrs("agent_factory.target", targetName))
+	action, preview, err := f.actions().Preview(caseID, targetName, content, reliedOn, rev, lessonIDs, undoOf)
+	span.Set("agent_factory.action.id", action.ID)
+	endStep(span, err)
+	return action, preview, err
 }
 func (f *Factory) Authorize(previewID, actorID string, hours float64, standingID, secondActor string) (model.Authorization, error) {
-	return f.actions().Authorize(previewID, actorID, hours, standingID, secondActor)
+	return traced(f, f.caseOfPreview(previewID), "action.authorize", func(span *obs.Span) (model.Authorization, error) {
+		out, err := f.actions().Authorize(previewID, actorID, hours, standingID, secondActor)
+		if err == nil {
+			traceApproval(span, "human", standingID != "", out.Status)
+		}
+		return out, err
+	})
 }
 func (f *Factory) Cosign(authID, actorID string) (model.Authorization, error) {
-	return f.actions().Cosign(authID, actorID)
+	return traced(f, f.caseOfAuthorization(authID), "action.cosign", func(span *obs.Span) (model.Authorization, error) {
+		out, err := f.actions().Cosign(authID, actorID)
+		if err == nil {
+			traceApproval(span, "human", false, out.Status)
+		}
+		return out, err
+	})
 }
 func (f *Factory) Execute(actionID string, content map[string]any) (model.Receipt, error) {
-	return f.actions().Execute(actionID, content)
+	return traced(f, f.caseOfAction(actionID), "action.execute", func(span *obs.Span) (model.Receipt, error) {
+		out, err := f.actions().Execute(actionID, content)
+		if err == nil {
+			span.Set("agent_factory.action.outcome", string(out.Outcome))
+		}
+		return out, err
+	})
 }
 func (f *Factory) SettleAs(actorID, actionID string, personOutcome *model.ReceiptOutcome) (model.Receipt, error) {
-	return f.actions().SettleAs(actorID, actionID, personOutcome)
+	return traced(f, f.caseOfAction(actionID), "action.settle", func(span *obs.Span) (model.Receipt, error) {
+		out, err := f.actions().SettleAs(actorID, actionID, personOutcome)
+		if err == nil {
+			span.Set("agent_factory.action.outcome", string(out.Outcome))
+		}
+		return out, err
+	})
 }
 func (f *Factory) Settle(actionID string, personOutcome *model.ReceiptOutcome) (model.Receipt, error) {
-	return f.actions().Settle(actionID, personOutcome)
+	return traced(f, f.caseOfAction(actionID), "action.settle", func(span *obs.Span) (model.Receipt, error) {
+		out, err := f.actions().Settle(actionID, personOutcome)
+		if err == nil {
+			span.Set("agent_factory.action.outcome", string(out.Outcome))
+		}
+		return out, err
+	})
 }
 func (f *Factory) LateProof(actionID string, outcome model.ReceiptOutcome, proof string) (model.Receipt, error) {
-	return f.actions().LateProof(actionID, outcome, proof)
+	return traced(f, f.caseOfAction(actionID), "action.late_proof", func(span *obs.Span) (model.Receipt, error) {
+		out, err := f.actions().LateProof(actionID, outcome, proof)
+		if err == nil {
+			span.Set("agent_factory.action.outcome", string(out.Outcome))
+		}
+		return out, err
+	})
 }
 func (f *Factory) WithdrawAction(actionID string) map[string]any {
 	return f.actions().WithdrawAction(actionID)
 }
 func (f *Factory) VerifyDelivery(actionID string) (model.Action, error) {
-	return f.actions().VerifyDelivery(actionID)
+	return traced(f, f.caseOfAction(actionID), "action.verify", func(span *obs.Span) (model.Action, error) {
+		out, err := f.actions().VerifyDelivery(actionID)
+		if err == nil {
+			span.Set("agent_factory.action.state", string(out.State))
+		}
+		return out, err
+	})
 }
 func (f *Factory) UndoDelivery(actionID, actorID, reason string) (model.Action, error) {
-	return f.actions().UndoDelivery(actionID, actorID, reason)
+	return traced(f, f.caseOfAction(actionID), "action.undo", func(span *obs.Span) (model.Action, error) {
+		out, err := f.actions().UndoDelivery(actionID, actorID, reason)
+		if err == nil {
+			span.Set("agent_factory.action.state", string(out.State))
+		}
+		return out, err
+	})
 }
 func (f *Factory) reverseDelivery(actionID, actorID, reason string) (model.Action, error) {
-	return f.actions().ReverseDelivery(actionID, actorID, reason)
+	return traced(f, f.caseOfAction(actionID), "action.undo", func(span *obs.Span) (model.Action, error) {
+		out, err := f.actions().ReverseDelivery(actionID, actorID, reason)
+		if err == nil {
+			span.Set("agent_factory.action.state", string(out.State))
+		}
+		return out, err
+	})
 }

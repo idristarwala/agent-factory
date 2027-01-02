@@ -26,9 +26,9 @@ sys.path.insert(0, str(ROOT.parent))
 sys.path.insert(0, str(REPO / "benchmarks" / "phase13"))
 
 from proveit.catalog import catalog, holdout_manifest, missing_holdouts  # noqa: E402
-from proveit.fdr import evaluate_gate, run_offline_trials  # noqa: E402
+from proveit.fdr import NULL_SEEDS, PLANTED_SEEDS, evaluate_gate, run_sealed_trials  # noqa: E402
 from proveit.holdouts import coverage_errors  # noqa: E402
-from proveit.runner import run_offline_suite  # noqa: E402
+from proveit.runner import forecast_cases, run_offline_suite  # noqa: E402
 from proveit.scorecard import (  # noqa: E402
     DEFAULT_DIR,
     LATEST_MARKDOWN,
@@ -146,7 +146,10 @@ def _sanitize_curve(run: dict[str, Any]) -> dict[str, Any]:
             "learning": summary.get("learning"),
             "frozen": summary.get("frozen"),
             "baseline": summary.get("baseline"),
+            "release_test": summary.get("release_test"),
+            "period": summary.get("period"),
         },
+        "future_mutation_ok": bool(run.get("future_mutation_ok")),
     }
 
 
@@ -155,7 +158,7 @@ def collect_offline(binary: str) -> dict[str, Any]:
     errors = coverage_errors()
     missing = missing_holdouts()
     suite = run_offline_suite()
-    trials = run_offline_trials(null_seeds=list(range(100, 160)), planted_seeds=[7, 13])
+    trials, trials_audit = run_sealed_trials()
     gate = evaluate_gate(trials)
     env = os.environ.copy()
     env["AGENT_FACTORY_BIN"] = binary
@@ -167,7 +170,7 @@ def collect_offline(binary: str) -> dict[str, Any]:
     if generality_path.exists():
         generality = json.loads(generality_path.read_text(encoding="utf-8"))
     curves = []
-    for dataset, scenario in (("retail-inventory", "stable"), ("energy-gefcom", "regime")):
+    for dataset, scenario in (("online-retail", "stable"), ("household-power", "regime")):
         curves.append(
             _sanitize_curve(
                 _run_json(
@@ -187,7 +190,7 @@ def collect_offline(binary: str) -> dict[str, Any]:
         lift = (suite.get("lift") or {}).get(method) or {}
         datasets.append(
             {
-                "dataset_id": "offline-forecast-fixture",
+                "dataset_id": "offline-forecast-series",
                 "domain_id": "forecast-regime",
                 "split": "development",
                 "mode": "offline",
@@ -197,12 +200,12 @@ def collect_offline(binary: str) -> dict[str, Any]:
                 "best_baseline_method": method,
                 "higher_is_better": False,
                 "comparison": "",
-                "notes": "offline provider via agent-factory eval; lower MAE is better",
+                "notes": "60 independent seeded hourly series forecast by agent-factory forecast; lower MAE is better",
             }
         )
         lifts.append(
             {
-                "dataset_id": "offline-forecast-fixture",
+                "dataset_id": "offline-forecast-series",
                 "method": method,
                 "metric": "mae",
                 "higher_is_better": False,
@@ -265,11 +268,12 @@ def collect_offline(binary: str) -> dict[str, Any]:
         "generality": _sanitize_generality(generality),
         "business_value": suite.get("business_value") or {},
         "learning_curves": curves,
+        "integrity": {"false_discoveries": trials_audit, "forecast": suite["integrity"], "generality": generality.get("integrity")},
         "dataset_versions": versions,
         "dataset_checksums": checksums,
         "domain_pack_hashes": pack_hashes,
         "models": {"provider": "offline", "single_llm": "scripted", "agent_factory": "offline", "binary_invoked": True},
-        "configuration": {"provider": "offline", "seeds": [7, 13], "months": 6, "null_trials": 60},
+        "configuration": {"provider": "offline", "null_seeds": list(NULL_SEEDS), "planted_seeds": list(PLANTED_SEEDS), "forecast_seeds": [case["seed"] for case in forecast_cases()], "months": 6},
         "public_seeds": [7, 13, 21, 99],
         "retired_seeds": [],
         "spend_cap_usd": None,

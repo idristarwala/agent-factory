@@ -54,5 +54,5 @@ func (f *Factory) ListTargetNames() []string {
 
 // RegisterConfiguredTargets opens HTTP, webhook, and MCP targets from specs.
 func (f *Factory) RegisterConfiguredTargets(specs []target.Spec) error {
-	return target.Register(specs, f.RegisterTarget)
+	return target.RegisterWith(specs, f.inner.TargetOptions(), f.RegisterTarget)
 }

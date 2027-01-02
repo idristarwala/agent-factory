@@ -17,8 +17,8 @@ import (
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
-const forecastDesign = `{"id":"weekly-demand","case_definition":"product","skill":"Forecast the next four weeks.","allowed_answers":[],"tools":["forecast_series","delete_everything","forecast_tsfm"],
-"agents":[{"id":"forecaster","role":"forecaster","prompt":"Forecast.","tools":["forecast_series","wire_money","forecast_tsfm"]}],"assumptions":[],"questions":[],"change":""}`
+const forecastDesign = `{"id":"weekly-demand","case_definition":"product","skill":"Forecast the next four weeks.","allowed_answers":[],"tools":["forecast_series"],
+"agents":[{"id":"forecaster","role":"forecaster","prompt":"Forecast.","tools":["forecast_series"]}],"assumptions":[],"questions":[],"change":""}`
 
 // One agent guesses. The team's forecaster calls its tool on every turn that
 // still offers one, so it reports only because its last turn is kept for that.

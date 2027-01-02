@@ -1,6 +1,7 @@
 package source
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	_ "modernc.org/sqlite"
 )
 
@@ -127,6 +129,23 @@ func TestHTTPHeaderDoesNotExfiltrateProcessSecret(t *testing.T) {
 	}
 	if saw != "${OPENAI_API_KEY}" {
 		t.Fatalf("header=%q", saw)
+	}
+}
+
+func TestHTTPSourceCarriesTheTraceAndNoBaggage(t *testing.T) {
+	var got http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	}))
+	defer srv.Close()
+	decl := NewDeclarative([]Spec{{Name: "item", Kind: KindHTTP, URL: srv.URL, Method: "GET"}})
+	decl.Policy = egress.LoopbackForTest()
+	ctx, span := obs.Start(obs.WithCaseID(context.Background(), "case-1"), "source.lookup")
+	defer span.End()
+	_ = decl.LookupRequest(Request{Fact: "item", Context: ctx})
+	if got.Get("traceparent") != span.Traceparent() || got.Get("baggage") != "" {
+		t.Fatalf("traceparent %q, baggage %q", got.Get("traceparent"), got.Get("baggage"))
 	}
 }
 

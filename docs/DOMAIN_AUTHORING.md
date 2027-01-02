@@ -131,7 +131,7 @@ approval: a person with decide authority must accept a proposal before any catal
 offline_rules: []           # optional; same shape as domain.yaml offline_rules
 ```
 
-The loader reads `offline_rules` and `h_max` from `rules.yaml`, `rules.json`, `policies.yaml`, or `policies.json`, in that order.
+The loader reads `rules.yaml`, `rules.json`, `policies.yaml`, and `policies.json`, in that order. `offline_rules` from every file apply. For `h_max`, `spending_limit`, `expert_time_limit`, and `high_risk_requires_two_people`, the last file wins. Loading fails when one of these files cannot be read or parsed, or when a limit is not a number.
 
 ## Annotated `SKILL.md`
 
@@ -288,9 +288,16 @@ outcome_autonomy:
   measure_after_hours: 1
   metric_field: metric
   higher_is_better: false
+  control_field: untouched_stores_metric
+  guardrails:
+    - field: gross_margin
+      higher_is_better: true
+      max_degrade: 0.05
 ```
 
-`outcome_autonomy` stays opt-in. New finding types start as canaries. After `min_scored_outcomes` at or above `promote_score`, trust expands. Drift or a recent mean below `demote_score` demotes the type. Execute then requires a target that can undo. A canary slot is held only while the action is waiting for an outcome, and the cost cap counts spend inside `cost_window_hours`. The scheduler reads `metric_field` after `measure_after_hours` (default 1) and records the action outcome. Set `higher_is_better` on the domain; Execute refuses an action when the direction or the metric cannot be read. An `action_id` or `finding_id` from another domain is refused. Learned calibration and model choice apply to later forecasts. When a finding type's recent scores fall below the verification floor, that type is held to canary caps. A change that worsens holdout error is discarded.
+Outcome autonomy is on by default in an `autonomous` domain; set `disabled: true` to turn it off. In `hybrid` and `human_governed` domains it runs only with `enabled: true`. New finding types start as canaries. After `min_scored_outcomes` at or above `promote_score`, trust expands. Drift or a recent mean below `demote_score` demotes the type. Execute then requires a target that can undo. A canary slot is held only while the action is waiting for an outcome, and the cost cap counts spend inside `cost_window_hours`. The scheduler reads `metric_field` after `measure_after_hours` (default 1) and records the action outcome. Set `higher_is_better` on the domain; Execute refuses an action when the direction or the metric cannot be read. An autonomous domain that sets no direction still runs the actions a person authorizes, and does not score them as canaries. An `action_id` or `finding_id` from another domain is refused. Learned calibration and model choice apply to later forecasts. When a finding type's recent scores fall below the verification floor, that type is held to canary caps. A learned change is kept only when it does better on newer outcomes that no earlier decision used.
+
+`control_field` is the same metric for a group the actions do not touch. With it, a seasonal rise or fall that both groups share is not counted as the action's effect. `guardrails` are metrics that must not get worse while the main one improves: a breach rolls the action back, and a breach or a missing reading blocks promotion. `max_degrade` is a share of the earlier value and defaults to `rollback_degrade`. When a rollback fails it is retried up to six times, its finding type takes no new actions until it is settled, and an alert shows on `GET /api/outcome-autonomy`.
 
 ## Governance and tool permissions
 
@@ -299,7 +306,7 @@ outcome_autonomy:
 | Mode | Behavior |
 | --- | --- |
 | `autonomous` | Never waits for a person. A separate agent approves or refuses new rules. Destructive actions follow `destructive_policy`. Unset policy is `deny`. `allow` and `approve` are explicit grants. `approve` means the owner already approved that class of action. `arbitrate` requires a real arbiter model verdict and fails closed |
-| `hybrid` (default) | Waits for a person until `deferred_policy.timeout_seconds`, then applies `deferred_policy.fallback`: `deny`, `escalate`, or `auto_arbitrate` |
+| `hybrid` (default) | Waits for a person until `deferred_policy.timeout_seconds`, then applies `deferred_policy.fallback`: `deny`, `escalate`, or `auto_arbitrate`. With `auto_arbitrate` the arbiter model decides, and a missing or failed arbiter means no |
 | `human_governed` | Waits for a person |
 
 These optional blocks add control. [Optional runtime fields](#optional-runtime-fields) shows their syntax.
@@ -307,14 +314,14 @@ These optional blocks add control. [Optional runtime fields](#optional-runtime-f
 | Block | Purpose |
 | --- | --- |
 | `intake` | Restates the goal and asks up to five questions before work starts. On by default for cases opened through the API in `hybrid` and `human_governed` mode. Skip it per case with `intake: false`, or for the domain with `intake.enabled: false` |
-| `done_criteria` | Checks that must pass before a case is complete: `metric_threshold`, `passing_test`, or `artifact` |
+| `done_criteria` | Checks that must pass before a case is complete: `metric_threshold`, `passing_test`, or `artifact`. An `artifact` path is read from `<root>/default/case/<case id>/`, or `<root>/tenants/<tenant>/case/<case id>/` for a named tenant (`investigation/<id>` for investigations). `AGENT_FACTORY_ARTIFACT_ROOT` sets the root. Files over 16 MB and links that leave the folder fail the check |
 | `trust_ladder` | Sets each tool to `allowed`, `not_yet`, or `never`. A `not_yet` tool is promoted after enough clean calls. A violation or leaked secret demotes a tool |
-| `tool_guardrail` | Scans tool results for prompt injection, then applies `redact` (default), `warn`, or `block`. `judge: true` adds a model check that fails closed |
-| `command_policy` | Allows, asks about, or denies commands that start MCP servers, including commands inside pipes and subshells |
+| `tool_guardrail` | Scans tool results for prompt injection, then applies `redact` (default), `warn`, or `block`. `judge: true` adds a model check that fails closed. In a long result the model reads every match with the text around it, up to `max_judge_chars` (default 4000). When the matches do not fit, the result is handled as an injection |
+| `command_policy` | Allows or denies commands that start MCP servers, including commands inside pipes, subshells, and `sh -c` scripts. `default` applies to a command that no rule matches, so `default: deny` with `allow` rules is an allowlist. List the shell or wrapper too, such as `sh` or `env`. `ask` does not start a server, because nobody can answer at that point. A command whose name is a variable or substitution is denied |
 | `critic` | Reviews costly or irreversible actions with a fresh context. Each objection is a sourced fact or is labeled a guess |
-| `triage_cascade` | Filters items with rules, then a cheap model, then a strong model. A sample of discarded items is kept for audit |
+| `triage_cascade` | Filters items with rules, then a cheap model, then a strong model. A sample of discarded items is kept for audit. `cheap_model`, `strong_model` and a stage's `model` name models of the configured provider; without them the provider's own model is used. Stage `sql` is one `SELECT` on a table named `items`. Number fields compare as numbers, text fields as text |
 | `replication` | Number of fresh runs that must reproduce a lesson or pattern before promotion. The worst run counts. Default 3 |
-| `pattern_monitor` | Rechecks confirmed patterns and can pause or expire them |
+| `pattern_monitor` | Rechecks confirmed patterns and can pause or expire them. Its `webhook` must be a public `https` address, unless the operator lists the host in `AGENT_FACTORY_EGRESS_ALLOWLIST` |
 | `edge_compress` | Shortens large tool outputs in the prompt. Stored history is unchanged |
 | `web_search` | With `enabled: true`, agents can search the web and cite the pages they rely on. Needs a worker model that can search. Off by default. See [Web search](#web-search) |
 
@@ -360,7 +367,7 @@ Agents get a `web_search` tool that uses the search of the worker model's provid
 - **Privacy:** the question goes to the provider and its search engine. Agents are told to leave out names and private details, and secrets are removed.
 - **Google's terms:** they limit how long results may be stored, forbid learning from them, and require the search suggestions to be shown with an answer. The review screens show them, and the API returns them in `web_suggestions`. With every provider, the factory does not learn from a case that searched the web: it never becomes a rule, a precedent, a memory, or a practice case, and rules are tested with web search off. What a person says about the answer can still become a rule. Read the [Gemini API terms](https://ai.google.dev/gemini-api/terms) before you turn this on.
 
-Web pages are untrusted, so a case that used them is marked `tainted`. Point-in-time backtests cannot search the web.
+Web pages are untrusted, so a case that used them is marked `tainted`. Point-in-time backtests cannot search the web. When `taint_policy.require_approval` is set, a tainted case waits for a person: a standing permission cannot decide it, and Execute refuses unless the stored decision was made by a person.
 
 ## Practice mode and specialist teams
 
@@ -494,7 +501,7 @@ Registered sources:
 {"case_id": "case_...", "facts": ["listings"]}
 ```
 
-If `facts` is empty, Observe uses the domain `sources` names, or `status` when the domain lists none. A source with `kind: http`, `graphql`, `sql`, or `mcp` is looked up through that connector. `200` or a SQL row is `present`. `404` or no row is `absent`. Timeout, `5xx`, or schema mismatch is `failed`. A name-only or skipped source stays `unknown` unless a registered `source.Source` supplies the fact. HTTP(S) calls use the SSRF-safe client. SQL queries must be parameterized `SELECT`/`WITH` statements and read the DSN from `dsn_env` named `AGENT_FACTORY_SOURCE_DSN_*`. Optional `page_size`, `max_rows`, `max_bytes`, `cursor_keys`, and `order_by` control pagination. A truncated read stays `present` when rows exist and records `truncated`, `complete`, `row_count`, `next_cursor`, and `warning` on the evidence. Header `${}` expansion accepts only `AGENT_FACTORY_SOURCE_SECRET_*` on static config. MCP sources may call only operator-marked `read_only` tools.
+If `facts` is empty, Observe uses the domain `sources` names, or `status` when the domain lists none. A source with `kind: http`, `graphql`, `sql`, or `mcp` is looked up through that connector. `200` or a SQL row is `present`. `404` or no row is `absent`. Timeout, `5xx`, or schema mismatch is `failed`. A name-only or skipped source stays `unknown` unless a registered `source.Source` supplies the fact. HTTP(S) calls use the SSRF-safe client. SQL queries must be parameterized `SELECT`/`WITH` statements and read the DSN from `dsn_env` named `AGENT_FACTORY_SOURCE_DSN_*`. Optional `page_size`, `max_rows`, `max_bytes`, `cursor_keys`, and `order_by` control pagination. A sort key is a column name with an optional `ASC` or `DESC`, and anything else is refused. `cursor_keys` must together identify one row, or rows with equal keys at a page boundary are skipped. A truncated read stays `present` when rows exist and records `truncated`, `complete`, `row_count`, `next_cursor`, and `warning` on the evidence. Header `${}` expansion accepts only `AGENT_FACTORY_SOURCE_SECRET_*` on static config. MCP sources may call only operator-marked `read_only` tools.
 
 Inline evidence, also accepted as `records`:
 
@@ -524,7 +531,7 @@ Inline evidence, also accepted as `records`:
 | `unknown` | The source did not know | Value must be empty |
 | `failed` | The lookup failed | Value must be empty |
 
-An empty inline status becomes `unknown`. A missing name is refused. Non-present evidence that carries a value is refused. `unknown` and `failed` are never treated as `absent`. Secret facts stay out of model input.
+An empty inline status becomes `unknown`. A missing name is refused. Non-present evidence that carries a value is refused. `unknown` and `failed` are never treated as `absent`. Secret facts stay out of model input. A check can test whether a secret fact is present, but a check that needs its value reports `could_not_tell`.
 
 Observe writes evidence rows and an immutable snapshot. Propose freezes that snapshot.
 
@@ -560,6 +567,8 @@ mcp:
 Stdio servers do not inherit the factory process environment. The child receives `PATH`, `HOME`, `TMPDIR`/`TEMP`, `LANG`, and on Windows `SystemRoot` and related runtime names, plus the keys in `env`. `${secret:NAME}` copies that process environment variable into the child; HTTP-loaded domains may name only `AGENT_FACTORY_SOURCE_SECRET_*` and cannot set loader, search-path, or interpreter-startup names such as `LD_PRELOAD`, `PATH`, or `PYTHONPATH`. Set `inherit_env: true` only for a trusted local server; the factory logs a warning and passes the host environment, except the server's configured `token_env` and OAuth env names stay withheld. The HTTP API refuses `inherit_env`.
 
 Loading a domain from disk through the CLI or process connects the declared servers, discovers tools, and keeps the sessions until `Factory.Close`. The HTTP API refuses a stdio MCP `command`; only the local operator may start those processes. Worker Propose and `POST /api/cases/{id}/turns` may call only tools named in `read_only_tools`. Other tools such as `delete_listing` or `send_price_change` are treated as mutating and blocked during proposal. Mutating changes go through Preview, Authorize, Execute, and Settle. `max_tool_steps` defaults to 15. Optional `max_turns` and `tool_timeout_seconds` bound the loop. Tool errors return as tool-role messages so the model can recover.
+
+The tools a server offers on first connection are approved. The list is read again when the server sends `notifications/tools/list_changed`. If one changes later, or a new one appears, the worker cannot use it until you review it with `agent-factory mcp tools --domain ID` and run `agent-factory mcp approve`. Secrets and personal data in MCP results, such as email addresses, phone numbers, and card numbers, are masked before they become evidence or reach a model.
 
 Outside actions that change a registered target still go through Preview, Authorize, Execute, and Settle. A lost reply is `unknown`. Recovery never resends blindly. Domains without `mcp` servers keep the single-turn Propose path.
 
@@ -617,7 +626,7 @@ done_criteria:
     - id: report
       kind: artifact
       path: report.json
-      schema: json
+      schema: json          # read from the case's own artifact folder, see below
 trust_ladder:
   enabled: true
   default_tier: allowed
@@ -703,7 +712,7 @@ Package shared checks and read-only HTTP/MCP tools in `addon.yaml` with `name`, 
 
 ## Pattern-finding domains
 
-A domain that looks for patterns across a dataset declares `pattern_vocab`, with its `slice_keys`, `mechanisms`, `time_fields`, `data_mappings`, `tasks`, `tools`, and generic `detectors`. The available detectors are `mean_shift`, `zero_run`, `threshold_cross`, `cluster_count`, `residual_bias`, `pelt_level`, `pelt_slope`, `pelt_seasonality`, `pelt_variance`, and `pelt_intermittency`. The task `forecasting` gives the agents the forecasting tools, and `tools` limits them to the ones it names.
+A domain that looks for patterns across a dataset declares `pattern_vocab`, with its `slice_keys`, `mechanisms`, `time_fields`, `data_mappings`, `tasks`, `tools`, and generic `detectors`. The available detectors are `mean_shift`, `zero_run`, `threshold_cross`, `cluster_count`, `residual_bias`, `pelt_level`, `pelt_slope`, `pelt_seasonality`, `pelt_variance`, and `pelt_intermittency`. The task `forecasting` gives the agents the forecasting tools, and `tools` limits them to the ones it names. The task `investigation` marks a discovery domain. It may omit `allowed_answers`, `case_definition`, `h_max`, and `expert_time_limit`, and `tools` may name investigation tools such as `query_sql`, `run_script`, `compare_records`, `score_anomalies`, `detect_changepoints`, `discover_causal_graph`, `estimate_causal_effect`, and `localize_multidim_rca`.
 
 These domains receive the [analysis tools](patterns-and-forecasting.md#analysis-tools). In a forecasting domain, tell the agent in `SKILL.md` to call `forecast_series` and related tools for numbers. Examples are in [`benchmarks/phase13/domains`](../benchmarks/phase13/domains).
 

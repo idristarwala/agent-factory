@@ -13,10 +13,10 @@
 | --- | --- | --- |
 | GET | `/healthz` | Liveness |
 | GET | `/readyz` | Deep readiness: database, schema version, MCP health |
-| GET | `/metrics` | Prometheus scrape (`text/plain; version=0.0.4`); operator auth when credentials exist |
+| GET | `/metrics` | Prometheus scrape (`text/plain; version=0.0.4`); operator auth when credentials exist, and owner scope |
 | GET | `/api/v1/openapi.json` | Embedded OpenAPI 3.1 document covering every registered HTTP route |
 | GET | `/api/auth/oidc` | Public OIDC SSO configuration without secrets |
-| POST | `/api/auth/login` | Exchange an API token for an `HttpOnly` `SameSite=Strict` session cookie |
+| POST | `/api/auth/login` | Exchange an API token for an `HttpOnly` `SameSite=Strict` session cookie bound to that token's tenant and scopes |
 | GET | `/api/auth/me` | Authenticated principal and role |
 | POST | `/api/auth/logout` | End the session |
 | GET | `/api/auth/oidc/login` `/api/auth/oidc/callback` | Optional OIDC/SSO browser login mapped onto domain authorities |
@@ -39,8 +39,8 @@
 | Method | Path | Purpose |
 | --- | --- | --- |
 | POST | `/api/domains/load` | Load a folder path under `AGENT_FACTORY_ALLOWED_ROOT` or an inline domain definition. Resolves `extends` for a folder path. Inline `extends` is refused. |
-| GET/POST | `/api/swarms/builds` `/api/swarms/builds/{id}` | Start, list, or read a build: the steward designs, tests, and corrects the agents a goal needs. POST accepts `min_skill` for numeric goals, and may send `spending_limit` (USD, greater than zero) and `max_tokens` (a whole number greater than zero). Omitted spending uses `AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD`, or $25. `unlimited_spending: true` means no spending limit; the token limit still applies. Omitted tokens use `AGENT_FACTORY_DEFAULT_BUILD_TOKENS`, or 3,000,000, scaled up when the spending limit is above the factory default. The spending limit remains the hard stop on money. The build record shows `design_rate`, `baseline_rate`, `skill`, `spending_limit`, `unlimited_spending`, and `max_tokens` |
-| GET/POST | `/api/domains/{id}/past-answers` | List past answers the evidence contradicts, or settle one with `case_id` and `choice`: `restore`, `accept`, or `set` with an `answer` |
+| GET/POST | `/api/swarms/builds` `/api/swarms/builds/{id}` | Start, list, or read a build: the steward designs, tests, and corrects the agents a goal needs. POST accepts `min_skill` for numeric goals, `time_field` and `split_by` to choose how cases are held back, and may send `spending_limit` (USD, greater than zero) and `max_tokens` (a whole number greater than zero). Omitted spending uses `AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD`, or $25. `unlimited_spending: true` means no spending limit; the token limit still applies. Omitted tokens use `AGENT_FACTORY_DEFAULT_BUILD_TOKENS`, or 3,000,000, scaled up when the spending limit is above the factory default. The spending limit remains the hard stop on money. The build record shows `design_rate`, `baseline_rate`, `skill`, `spending_limit`, `unlimited_spending`, and `max_tokens` |
+| GET/POST | `/api/domains/{id}/past-answers` | List past answers the evidence contradicts, including `suspected` ones on held-back cases (`held_out`), or settle one with `case_id` and `choice`: `restore`, `accept`, or `set` with an `answer` |
 | GET/POST | `/api/domains/{id}/spending` | Read what a domain has spent, or let an owner set `spending_limit` or `unlimited_spending: true` |
 | GET/POST | `/api/domains/{id}/rules` | List the rules that govern a domain, with source, state, and score, or add one |
 | POST | `/api/domains/{id}/rules/learn` | Read new feedback, look for new rules, and test them |
@@ -64,11 +64,12 @@
 | GET | `/api/wiki/lint` | List persisted wiki citation lint results, including flagged claims |
 | POST | `/api/wiki/answer` | Answer from wiki pages, pull cited sources, and mark flagged claims unverified |
 | POST | `/api/mcp` | JSON-RPC `resources/list` and `resources/read` for `memory://` URIs |
-| GET/POST | `/api/domains/{id}/triggers` | List or save schedule and webhook triggers |
+| GET/POST | `/api/domains/{id}/triggers` | List or save schedule and webhook triggers. Responses show `has_secret`, never the secret |
 | GET | `/api/trigger-runs` `/api/domains/{id}/triggers/runs` | List trigger runs |
 | GET/POST | `/api/domains/{id}/pipelines` | Read or replace downstream pipeline links |
 | GET/POST | `/api/addons` `/api/addons/{name}` | List, install, or inspect versioned add-ons |
 | POST | `/api/addons/{name}/review` `/pin` `/remove` | Review, pin, or remove an add-on |
+| DELETE | `/api/addons/{name}/remove` | Remove an add-on. Same owner or policy gate as POST |
 | GET/POST | `/api/domains/{id}/addons` | List or pin/unpin add-ons for one domain |
 | DELETE | `/api/domains/{id}/pins/{pin}` | Release a pin in one domain |
 
@@ -79,7 +80,7 @@
 | POST | `/api/admit` | Open a case; optional inline `evidence`/`observations`, `images`, `input`, `metadata`, and `auto_advance` |
 | POST | `/api/cases` | Alias. Same admit handler as `POST /api/admit` |
 | GET | `/api/cases` | List cases |
-| GET | `/api/cases/{id}` | One case, including conversation messages and tool-call traces |
+| GET | `/api/cases/{id}` | One case, including conversation messages, tool-call traces, and `trace_id`. `trace_url` is there when `AGENT_FACTORY_TRACE_URL_TEMPLATE` is set |
 | GET | `/api/cases/{id}/lineage` | End-to-end case lineage across linked domains |
 | GET/POST | `/api/cases/{id}/board` | Append-only case board with `@mentions`. POST requires decide, policy, or owner authority |
 | GET | `/api/cases/{id}/board/stream` | Server-sent board updates |
@@ -176,9 +177,9 @@
 | POST | `/api/check-drafts/{id}/confirm` | Backtest the draft against historical decisions, then confirm it into a new domain configuration |
 | GET | `/api/check-drafts/{id}/backtest` | Alias. Same handler as the POST route |
 | POST | `/api/check-drafts/{id}/backtest` `/api/checks/backtest` | Score a candidate check: precision, recall, false-positive/false-negative rates, and decision flips. These reports set `historical_cutoff_enforced: false` |
-| GET/POST | `/api/outcomes` `/api/outcomes/batch` `/api/outcomes/pull` | Ingest realized actuals, batches, or a scheduled source pull and join them to live predictions |
+| GET/POST | `/api/outcomes` `/api/outcomes/batch` `/api/outcomes/pull` | Ingest realized actuals, batches, or a scheduled source pull and join them to live predictions. An action outcome may carry `control_pre` and `control_post`, `counterfactual`, and `guardrails`. `loop_errors` in the reply lists learning steps that failed after the outcome was saved |
 | GET | `/api/predictions` `/api/calibration` | List persisted live predictions and forecast calibration, including censored and unmatched counts |
-| GET | `/api/outcome-autonomy` `/trust` `/audit` | Finding-type trust, live calibration policy, and the tamper-evident outcome audit trail |
+| GET | `/api/outcome-autonomy` `/trust` `/audit` | Finding-type trust, live calibration policy, open rollback alerts, and the tamper-evident outcome audit trail |
 | POST | `/api/outcome-autonomy/tick` `/confirm` | Run the closed outcome loop, or confirm a pending trust promotion in hybrid or human-governed mode |
 | GET/POST | `/api/backtests` `/api/backtests/{id}` `/api/backtests/rolling` | Point-in-time and rolling-origin forecast backtests with an as-of cutoff |
 | GET/POST | `/api/generality` `/api/generality/{id}` | Cross-field generality index and per-pack results |
@@ -192,7 +193,8 @@
 | GET | `/api/investigations` `/api/investigations/{id}` `/api/investigations/{id}/results` | List investigations, read status, and fetch ranked patterns, `no_pattern`, or a discovery execution failure |
 | POST | `/api/investigations/{id}/cancel` | Cancel a queued or running investigation |
 | GET/POST | `/api/investigations/{id}/findings` | Read or challenge the shared discovery blackboard |
-| GET | `/api/investigations/{id}/hypotheses` `/rounds` `/partitions` | Read the tried-hypothesis ledger, coordinator rounds, and search partitions |
+| GET | `/api/investigations/{id}/hypotheses` `/rounds` `/partitions` `/traces` | Read the tried-hypothesis ledger, coordinator rounds, search partitions, and per-hypothesis traces |
+| GET/POST | `/api/domains/{id}/discovery-memory` | Read or write cross-run discovery memory. Validated writes need verification |
 | GET | `/api/hypotheses` | List durable hypotheses for a domain or investigation |
 | GET | `/api/proveit/catalog` | List Prove It domains and sealed-holdout commitments |
 | GET/POST | `/api/proveit/baselines` | List or record baseline comparison runs |
@@ -229,7 +231,7 @@
 | GET | `/api/metrics` | Alias. Same payload as `GET /api/status` |
 | GET | `/metrics` | Prometheus process metrics |
 | GET | `/api/shadow` `/api/shadow/{id}` `/api/shadow/summary` | Practice-mode records and comparison summary |
-| POST | `/api/shadow` | Alias. Same handler as `/api/shadow/outcomes` |
+| POST | `/api/shadow` `/api/shadow/{id}` | Alias. Same handler as `/api/shadow/outcomes` |
 | POST | `/api/shadow/outcomes` | Record real outcomes for shadow comparison |
 | GET | `/api/specialists` | Specialist-team status |
 | POST | `/api/specialists/baseline` | Replay recorded cases against the single-agent baseline |

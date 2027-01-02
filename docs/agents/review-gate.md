@@ -13,7 +13,7 @@ Two checks decide whether a pull request may be reviewed and merged. `.github/wo
 The check fails when a `Ready for review` comment names the latest commit and there is no passing summary for that commit. The summary must:
 
 - name the same commit, and come from a run with no uncommitted changes;
-- cover exactly the required steps in `.github/workflows/ci.yml`, all passed. Only the PostgreSQL steps may be left to CI;
+- cover exactly the required steps in `.github/workflows/ci.yml`, all passed. Only the PostgreSQL steps and the trace smoke, which needs Docker, may be left to CI;
 - have an unchanged digest;
 - come from an account with write access.
 

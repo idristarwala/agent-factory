@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/idristarwala/agent-factory/internal/forecast"
+	"github.com/idristarwala/agent-factory/internal/investigate"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
@@ -20,6 +21,8 @@ func (f *Factory) forecastBuiltinTools() []registeredTool {
 	numberSeries := func() map[string]any {
 		return map[string]any{"type": "array", "items": map[string]any{"type": "number"}}
 	}
+	timestamps := map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "The time of each value, such as 2026-01-31. Required with as_of."}
+	asOf := map[string]any{"type": "string", "description": "Use only values at or before this time. Needs timestamps."}
 	schemaValues := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
@@ -30,14 +33,26 @@ func (f *Factory) forecastBuiltinTools() []registeredTool {
 			"period":        map[string]any{"type": "integer"},
 			"model":         map[string]any{"type": "string"},
 			"backend":       map[string]any{"type": "string"},
-			"as_of":         map[string]any{"type": "string"},
+			"timestamps":    timestamps,
+			"as_of":         asOf,
 			"cutoff_index":  map[string]any{"type": "integer"},
 			"refuse_future": map[string]any{"type": "boolean"},
-			"quantiles":     numberSeries(),
+			"quantiles":     map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "description": "Shares between 0 and 1. For a service level of 95%, ask for 0.95 and order up to it."},
 		},
 	}
+	seriesProps := map[string]any{}
+	for name, prop := range schemaValues["properties"].(map[string]any) {
+		seriesProps[name] = prop
+	}
+	byName := "One list of numbers per name, such as promo, price, or holiday. "
+	// Gemini refuses an object without named properties, so the usual ones are listed.
+	usual := map[string]any{"promo": numberSeries(), "price": numberSeries(), "holiday": numberSeries()}
+	seriesProps["covariates"] = map[string]any{"type": "object", "properties": usual, "description": byName + "Same length as values."}
+	seriesProps["future_covariates"] = map[string]any{"type": "object", "properties": usual, "description": byName + "The planned values for each step of the horizon, as known when the forecast is made. Never outcomes."}
+	schemaSeries := map[string]any{"type": "object", "properties": seriesProps}
+	features := map[string]any{"type": "object", "properties": map[string]any{"temperature": map[string]any{"type": "number"}}, "description": "Further numbers by name, such as a temperature forecast. Every row needs the same names."}
 	tools := []registeredTool{
-		builtinTool(forecast.ToolForecastSeries, "Forecast a series with a labeled engine. Agents must call this instead of inventing numbers. Go fallbacks are named go-fallback and are never reported as statsforecast.", schemaValues),
+		builtinTool(forecast.ToolForecastSeries, "Forecast a series with a labeled engine. Agents must call this instead of inventing numbers. Go fallbacks are named go-fallback and are never reported as statsforecast.", schemaSeries),
 		builtinTool(forecast.ToolBacktestForecast, "Rolling-origin forecast backtest with point-in-time cutoffs and zero future leakage.", schemaValues),
 		builtinTool(forecast.ToolSelectForecastModel, "Select a forecast model by rolling-origin error and return ensemble weights.", schemaValues),
 		builtinTool(forecast.ToolForecastTSFM, "Call a time-series foundation model adapter. Fails explicitly when weights or the HTTP adapter are missing.", schemaValues),
@@ -46,9 +61,12 @@ func (f *Factory) forecastBuiltinTools() []registeredTool {
 		builtinTool(forecast.ToolImputeStockouts, "Flag zero-sales with zero-inventory windows and impute censored demand before fitting.", map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"sales":     map[string]any{"type": "array", "items": map[string]any{"type": "number"}},
-				"values":    map[string]any{"type": "array", "items": map[string]any{"type": "number"}},
-				"inventory": map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "description": "Stock for the same periods, or one more level than sales when a level is recorded at each end of a period."},
+				"sales":      map[string]any{"type": "array", "items": map[string]any{"type": "number"}},
+				"values":     map[string]any{"type": "array", "items": map[string]any{"type": "number"}},
+				"inventory":  map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "description": "Stock for the same periods, or one more level than sales when a level is recorded at each end of a period."},
+				"timestamps": timestamps, "as_of": asOf,
+				"cutoff_index": map[string]any{"type": "integer"}, "refuse_future": map[string]any{"type": "boolean"},
+				"past_only": map[string]any{"type": "boolean", "description": "Fill a stockout only from the periods before it."},
 			},
 		}),
 		builtinTool(forecast.ToolReconcileHierarchy, "Reconcile hierarchical forecasts with MinT OLS and optional non-negativity so children sum to parents.", map[string]any{
@@ -80,7 +98,7 @@ func (f *Factory) forecastBuiltinTools() []registeredTool {
 				"horizon":      map[string]any{"type": "integer"},
 			},
 		}),
-		builtinTool(forecast.ToolForecastGlobalPanel, "Fit a global panel forecaster with lag, calendar, price, and promotion features. The Go path is labeled go-fallback-panel, never LightGBM.", map[string]any{
+		builtinTool(forecast.ToolForecastGlobalPanel, "Fit a global panel forecaster with lag, weekday, price, promotion, and holiday features. Pass planned promotions, prices, and holidays in future. New series are forecast from similar ones. The Go path is labeled go-fallback-panel, never LightGBM.", map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"rows": map[string]any{"type": "array", "items": map[string]any{
@@ -92,8 +110,30 @@ func (f *Factory) forecastBuiltinTools() []registeredTool {
 						"price":     map[string]any{"type": "number"},
 						"promo":     map[string]any{"type": "number"},
 						"holiday":   map[string]any{"type": "number"},
+						"features":  features,
 					},
 				}},
+				"future": map[string]any{"type": "array", "description": "What is already planned after the last row. Never outcomes. Leave out series_id when a row applies to every series.", "items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"series_id": map[string]any{"type": "string"},
+						"t":         map[string]any{"type": "integer"},
+						"price":     map[string]any{"type": "number"},
+						"promo":     map[string]any{"type": "number"},
+						"holiday":   map[string]any{"type": "number"},
+						"features":  features,
+					},
+					"required": []any{"t"},
+				}},
+				"series": map[string]any{"type": "array", "description": "Attributes of each series, such as category or region. A new series needs them to find similar ones.", "items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"series_id":  map[string]any{"type": "string"},
+						"attributes": map[string]any{"type": "object", "properties": map[string]any{"category": map[string]any{"type": "string"}, "region": map[string]any{"type": "string"}}},
+					},
+					"required": []any{"series_id"},
+				}},
+				"quantiles":   numberSeries(),
 				"horizon":     map[string]any{"type": "integer"},
 				"cutoff_time": map[string]any{"type": "integer"},
 				"backend":     map[string]any{"type": "string"},
@@ -255,20 +295,35 @@ func forecastToolsEnabled(d model.Domain) bool {
 }
 
 // stewardGrants are the calculating tools a steward may give its agents. They
-// read nothing, reach no network, and change nothing. grantsFor adds web search.
-var stewardGrants = []string{
-	forecast.ToolForecastSeries, forecast.ToolBacktestForecast, forecast.ToolSelectForecastModel,
-	forecast.ToolClassifyDemand, forecast.ToolForecastIntermittent, forecast.ToolImputeStockouts,
-	forecast.ToolDetectRegimes,
+// read nothing, reach no network, and change nothing. calculatingGrants adds the
+// foundation model, and grantsFor adds web search
+// and the investigation tools.
+var stewardGrants = slices.DeleteFunc(forecast.ToolNames(), func(name string) bool {
+	return name == forecast.ToolForecastTSFM
+})
+
+// calculatingGrants adds the foundation model when the owner has set one up. It
+// sends the series to that address, and without one every call fails.
+func calculatingGrants() []string {
+	if !forecast.TSFMConfigured() {
+		return stewardGrants
+	}
+	return append(slices.Clone(stewardGrants), forecast.ToolForecastTSFM)
 }
+
+// investigationGrants are the read-only investigation tools a steward may give.
+// They read only the dataset tables of the run, stay inside the sandbox, and
+// reach no network.
+var investigationGrants = investigate.ToolNames()
 
 // grantsFor lists the tools the steward may give in this build. Web search is one
 // when the worker model can search and the owner has not switched it off.
 func (f *Factory) grantsFor(in BuildSwarmInput) []string {
+	grants := append(slices.Clone(calculatingGrants()), investigationGrants...)
 	if (in.WebSearch() != nil && !*in.WebSearch()) || !providers.SupportsWebSearch(f.workerProvider()) {
-		return stewardGrants
+		return grants
 	}
-	return append(slices.Clone(stewardGrants), toolWebSearch)
+	return append(grants, toolWebSearch)
 }
 
 func grantable(names, grants []string) []string {
@@ -284,6 +339,11 @@ func grantable(names, grants []string) []string {
 func stewardTools(grants []string) []map[string]any {
 	var out []map[string]any
 	for _, tool := range append((&Factory{}).forecastBuiltinTools(), webSearchTool()) {
+		if contains(grants, tool.Name) {
+			out = append(out, map[string]any{"name": tool.Name, "purpose": tool.Description})
+		}
+	}
+	for _, tool := range investigate.Tools() {
 		if contains(grants, tool.Name) {
 			out = append(out, map[string]any{"name": tool.Name, "purpose": tool.Description})
 		}

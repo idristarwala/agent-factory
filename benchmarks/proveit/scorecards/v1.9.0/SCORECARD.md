@@ -1,5 +1,7 @@
 # Prove It scorecard v1.9.0
 
+> **Invalid results:** The forecast, false discovery, generality, and learning curve sections of the v1.3.3 to v1.9.0 Prove It scorecards are not valid measurements. The forecast rows repeated the last value and did not run the forecasting engine. Every domain was scored on the same rows. Generality did not run Agent Factory. The learning curves used made-up constant data. The corrected results are in `benchmarks/proveit/scorecards/v1.9.0-corrected`.
+
 This scorecard is generated from recorded run output. Offline fixture results and live results stay in separate sections. Modeled retail dollars are estimates, not measured production savings.
 
 - Mode: `offline`

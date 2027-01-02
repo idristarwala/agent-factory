@@ -56,6 +56,13 @@ class Attest(unittest.TestCase):
             self.assertFalse(ok)
             self.assertIn("no precheck summary", why)
 
+    def test_the_docker_step_may_be_left_to_ci(self):
+        rows = results(**{"trace smoke": "", "trace smoke (Docker is not running)": "SKIP"})
+        skipped = summary(rows)
+        self.assertTrue(skipped["passed"])
+        self.assertIn("skip", skipped["steps"].values())
+        self.assertTrue(self.verdict(READY, comment(attest.render(skipped)))[0])
+
     def test_a_stranger_cannot_attest(self):
         self.assertFalse(self.verdict(READY, comment(attest.render(summary()), "CONTRIBUTOR"))[0])
 

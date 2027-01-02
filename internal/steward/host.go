@@ -28,6 +28,8 @@ type Host interface {
 	RequireBuilder(actorID, op string) error
 	Person(id string) (model.Person, error)
 	StewardProvider() providers.Provider
+	// TraceContext carries the trace of the request behind a background build.
+	TraceContext() context.Context
 	GetDomain(id string) (model.Domain, error)
 	Save(kind, id string, value any) error
 	Get(kind, id string) (map[string]any, error)
@@ -63,4 +65,5 @@ type Host interface {
 	AgentsCreatedDuringRuns(domainID string, team []model.SpecialistTemplate) []map[string]any
 	RequireRuleAuthority(actorID string, d model.Domain) error
 	CallCost(usage providers.Usage, modelID string) float64
+	StartDatasetInvestigation(ctx context.Context, domainID, question string, datasets map[string][]map[string]any) (model.InvestigationRun, error)
 }

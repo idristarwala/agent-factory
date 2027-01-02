@@ -2,11 +2,12 @@ package runtime
 
 import (
 	"context"
-	"net/http"
 	"sync"
 	"time"
 
+	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/obs"
+	"github.com/idristarwala/agent-factory/internal/store"
 )
 
 type claimNote struct {
@@ -24,63 +25,59 @@ const (
 var (
 	claimMu sync.Mutex
 	claims  = map[string]claimNote{}
-	workMu  sync.Mutex
-	workCtx = map[string]context.Context{}
 )
 
 // BindWorkContext stores the worker/request context for a case.
-func BindWorkContext(caseID string, ctx context.Context) {
-	if caseID == "" || ctx == nil {
-		return
-	}
-	workMu.Lock()
-	workCtx[caseID] = ctx
-	workMu.Unlock()
-}
+func BindWorkContext(caseID string, ctx context.Context) { obs.BindCase(caseID, ctx) }
 
 // UnbindWorkContext drops what was stored for a case when its work finishes,
 // fails or pauses: the context, and a claim that never led to a proposal.
 func UnbindWorkContext(caseID string) {
-	workMu.Lock()
-	delete(workCtx, caseID)
-	workMu.Unlock()
+	obs.UnbindCase(caseID)
 	claimMu.Lock()
 	delete(claims, caseID)
 	claimMu.Unlock()
 }
 
-// CallContext returns the bound worker context, or a background context tagged with the case.
+// CallContext returns the bound worker context with the running step as its
+// span, or a background context tagged with the case.
 func CallContext(caseID string) context.Context {
-	workMu.Lock()
-	ctx := workCtx[caseID]
-	workMu.Unlock()
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if caseID != "" {
-		ctx = obs.WithCaseID(ctx, caseID)
-	}
-	return ctx
+	return obs.WithCaseID(obs.CaseContext(caseID), caseID)
 }
 
-// CaseTraceContext rebuilds a worker context from stored case metadata.
-func (r *Runner) CaseTraceContext(caseID string) (context.Context, error) {
-	ctx := obs.WithCaseID(context.Background(), caseID)
+// CaseTraceContext rebuilds a context from a stored case, so work that starts
+// without a parent still joins the case's one trace. parent is the job context
+// so lease loss and shutdown cancel in-flight work.
+func (r *Runner) CaseTraceContext(parent context.Context, caseID string) (context.Context, error) {
+	ctx := obs.WithCaseID(store.WithTenant(parent, r.host.Store().CurrentTenant()), caseID)
 	c, err := r.host.GetCase(caseID)
 	if err != nil {
 		return ctx, err
 	}
-	if c.Metadata != nil {
-		if tp, ok := c.Metadata["traceparent"].(string); ok && tp != "" {
-			header := http.Header{}
-			header.Set("traceparent", tp)
-			ctx = obs.Extract(ctx, header)
-		}
-		if rid, ok := c.Metadata["request_id"].(string); ok && rid != "" {
-			ctx = obs.WithRequestID(ctx, rid)
-		}
+	ctx = obs.WithDomain(ctx, c.DomainID)
+	traceparent := storedTraceparent(c)
+	if rid, _ := c.Metadata["request_id"].(string); rid != "" {
+		ctx = obs.WithRequestID(ctx, rid)
 	}
-	return ctx, nil
+	if _, _, ok := obs.ParseTraceparent(traceparent); ok {
+		return obs.ExtractTraceparent(ctx, traceparent), nil
+	}
+	return obs.NewRoot(ctx, obs.CaseTraceID(r.host.Store().CurrentTenant(), caseID, "")), nil
+}
+
+// storedTraceparent is the trace context that a case was admitted with. Older
+// cases keep it in their metadata.
+func storedTraceparent(c model.Case) string {
+	if c.Traceparent != "" {
+		return c.Traceparent
+	}
+	traceparent, _ := c.Metadata["traceparent"].(string)
+	return traceparent
+}
+
+// CaseTraceID is the trace ID that the spans of a case carry.
+func (r *Runner) CaseTraceID(c model.Case) string {
+	return obs.CaseTraceID(r.host.Store().CurrentTenant(), c.ID, storedTraceparent(c))
 }
 
 // StampTrace copies the current W3C traceparent onto case metadata.
@@ -90,7 +87,7 @@ func StampTrace(ctx context.Context, metadata map[string]any) map[string]any {
 	}
 	span := obs.SpanFrom(ctx)
 	if span != nil && span.TraceID != "" {
-		metadata["traceparent"] = obs.FormatTraceparent(span.TraceID, span.SpanID)
+		metadata["traceparent"] = span.Traceparent()
 		if id := obs.RequestID(ctx); id != "" {
 			metadata["request_id"] = id
 		}

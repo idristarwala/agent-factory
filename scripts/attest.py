@@ -32,8 +32,8 @@ MARK = "<!-- precheck-summary -->"
 SUMMARY = re.compile(re.escape(MARK) + r".*?```json\s*\n(.*?)\n\s*```", re.S)
 READY = re.compile(r"^\s*(?:[*_`]*)Ready for review:?[*_`]*:?\s*`?([0-9a-f]{40})\b", re.M | re.I)
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
-# CI always runs these. A builder without PostgreSQL may leave them to CI.
-MAY_SKIP = "postgres/"
+# CI always runs these. A builder without PostgreSQL or Docker may leave them to CI.
+MAY_SKIP = ("postgres/", "binary/a case reaches an OpenTelemetry Collector")
 STEP = re.compile(r'^\s*(?:run_step "([^"]+)"|record "PASS  ([^"]+)")')
 
 

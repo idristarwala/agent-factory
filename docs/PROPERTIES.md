@@ -15,6 +15,7 @@ The tests follow the case and action flow in [Architecture](ARCHITECTURE.md#case
 | `TestP01NoAuthorization` | A change is attempted without an authorization |
 | `TestP02FieldChangesAfterApproval` | The content changes after approval |
 | `TestP03SameApprovalTwice` | One approval is used twice |
+| `TestConcurrentAuthorizeExecuteAndWithdrawSendAtMostOnce` | Approvals, sends, and withdrawals of one change race |
 | `TestP04RestartAroundSending` | The process restarts while sending |
 | `TestP05LostReply` | The target's reply is lost |
 | `TestP06NotFoundThenLate` | A change looks missing, then arrives late |

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	pathpkg "path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -18,9 +19,10 @@ const Tampered = "evaluator_tampered"
 
 // NormalizePath converts separators to slash and cleans the path.
 func NormalizePath(path string) string {
-	path = strings.ReplaceAll(path, "\\", "/")
-	path = strings.TrimPrefix(path, "./")
-	return path
+	if path == "" {
+		return ""
+	}
+	return pathpkg.Clean(strings.ReplaceAll(path, "\\", "/"))
 }
 
 // NormalizeBytes converts CRLF to LF so hashes match across platforms.
@@ -113,10 +115,14 @@ func Diff(before, after Manifest) []string {
 
 // ProtectedPath reports whether an agent write must be refused.
 func ProtectedPath(path string) bool {
-	norm := strings.ToLower(NormalizePath(path))
-	if norm == "" {
+	if path == "" {
 		return false
 	}
+	norm := strings.ToLower(NormalizePath(path))
+	// The path as written is checked too, because "link/../x" can point elsewhere than "x".
+	written := strings.ToLower(strings.ReplaceAll(path, "\\", "/"))
+	// The added slashes let a marker match the first and the last part of a relative path.
+	candidates := []string{"/" + norm + "/", "/" + written + "/"}
 	markers := []string{
 		"/holdout", "/heldout", "/sealed", "holdout-manifest", "holdouts.json",
 		"/grader", "/graders/", "scoring", "/checks/", "done_criteria",
@@ -124,8 +130,10 @@ func ProtectedPath(path string) bool {
 		"labels/ground_truth", "release_test",
 	}
 	for _, marker := range markers {
-		if strings.Contains(norm, marker) {
-			return true
+		for _, candidate := range candidates {
+			if strings.Contains(candidate, marker) {
+				return true
+			}
 		}
 	}
 	base := filepath.Base(norm)
