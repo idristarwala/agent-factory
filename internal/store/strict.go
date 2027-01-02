@@ -323,9 +323,20 @@ func (s *Store) EnqueueWork(tx *sql.Tx, item model.WorkItem) error {
 	return s.PutTx(tx, "work", item.ID, item)
 }
 
+// ClaimWork leases the oldest waiting item. It never takes an investigation;
+// ClaimWorkWhere does, within its limits.
 func (s *Store) ClaimWork(workerID, token, now, leaseUntil string) (*model.WorkItem, error) {
+	return s.ClaimWorkWhere(workerID, token, now, leaseUntil, WorkFilter{})
+}
+
+// ClaimWorkWhere leases the oldest waiting item that filter allows.
+func (s *Store) ClaimWorkWhere(workerID, token, now, leaseUntil string, filter WorkFilter) (*model.WorkItem, error) {
 	var claimed *model.WorkItem
 	err := s.Tx(func(tx *sql.Tx) error {
+		claimed = nil
+		if err := s.lockInvestigationClaims(tx, filter); err != nil {
+			return err
+		}
 		query := `SELECT id, case_id, kind, status, fencing_token, worker_id, lease_until, attempts, next_attempt_at, created_at, COALESCE(tenant_id, '')
 			FROM work_queue
 			WHERE (status = 'ready' OR (status = 'leased' AND lease_until IS NOT NULL AND lease_until < ?))
@@ -340,6 +351,9 @@ func (s *Store) ClaimWork(workerID, token, now, leaseUntil string) (*model.WorkI
 				args = append(args, extra...)
 			}
 		}
+		allowed, extra := filter.clause(now)
+		query += allowed
+		args = append(args, extra...)
 		query += `
 			ORDER BY created_at, id`
 		query += workClaimSuffix(s.dialect)
@@ -351,7 +365,12 @@ func (s *Store) ClaimWork(workerID, token, now, leaseUntil string) (*model.WorkI
 		if err != nil {
 			return err
 		}
-		raw, err := s.GetTx(tx, "work", item.ID)
+		// A worker for every tenant still reads and writes the item as its own tenant.
+		owner := s
+		if !s.tenantBound {
+			owner = s.For(WithTenant(context.Background(), item.TenantID))
+		}
+		raw, err := owner.GetTx(tx, "work", item.ID)
 		if err != nil {
 			return err
 		}
@@ -368,11 +387,7 @@ func (s *Store) ClaimWork(workerID, token, now, leaseUntil string) (*model.WorkI
 			item.Status, item.WorkerID, item.FencingToken, item.LeaseUntil, item.Attempts, item.ID, item.TenantID); err != nil {
 			return err
 		}
-		writer := s
-		if !s.tenantBound {
-			writer = s.For(WithTenant(context.Background(), item.TenantID))
-		}
-		if err := writer.PutTx(tx, "work", item.ID, item); err != nil {
+		if err := owner.PutTx(tx, "work", item.ID, item); err != nil {
 			return err
 		}
 		claimed = &item
