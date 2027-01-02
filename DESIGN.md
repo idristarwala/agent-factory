@@ -227,6 +227,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Why:** Agents cannot find unlabeled problems if they can only forecast or classify one labeled case. Binding the tools to an interface keeps this work independent of the data-layer rewrite.
 
+### Discovery agents read live systems and never change them
+
+**Decision:** A domain pack with `mode: investigation` gives discovery agents its `SKILL.md` and the MCP tools its author marked read-only. The steward may grant those tools. Calls go through the same gates as in a case: pinned manifests, trust tiers, secret scans, and rules that forbid a tool. Answers are fenced as untrusted text and never become findings by themselves. Dataset records are not sent to a server automatically. A tool that is not marked read-only is refused in discovery. A change to a live system is a proposed action that the arbiter or a person approves.
+
+**Why:** New fields of work should need a folder, not Go code. An agent that explores freely must not be able to change a price or an order on the way.
+
 ### Governance stays ordinary code
 
 **Decision:** The trust ladder, arbiter, approvals, rules, critic, quorum, and standing permissions live in `internal/governance`. The engine still runs cases, scores rules in throwaway factories, and supplies store, clock, and model routing. Lesson changes still go through `ruleMu`. Money is still compared with `Domain.LimitUSD()`. The arbiter still calls a model and fails closed.

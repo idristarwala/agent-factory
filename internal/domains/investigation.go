@@ -1,11 +1,27 @@
 package domains
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
+
+// ModeInvestigation is the mode of a pack whose agents explore datasets.
+const ModeInvestigation = "investigation"
 
 // FillInvestigationDefaults lets a discovery pack omit case_definition, h_max,
-// and expert_time_limit. Other domains still need those fields.
+// and expert_time_limit. Other domains still need those fields. A pack says it is
+// one with mode: investigation or with a pattern_vocab task of that name.
 func FillInvestigationDefaults(d *Domain) {
-	if d == nil || !investigationTask(d.PatternVocab.Tasks) {
+	if d == nil {
+		return
+	}
+	if investigationTask([]string{d.Mode}) {
+		d.Mode = ModeInvestigation
+		if !investigationTask(d.PatternVocab.Tasks) {
+			d.PatternVocab.Tasks = append(d.PatternVocab.Tasks, ModeInvestigation)
+		}
+	}
+	if !investigationTask(d.PatternVocab.Tasks) {
 		return
 	}
 	if strings.TrimSpace(d.CaseDefinition) == "" {
@@ -17,6 +33,13 @@ func FillInvestigationDefaults(d *Domain) {
 	if d.ExpertTimeLimit <= 0 {
 		d.ExpertTimeLimit = 40
 	}
+}
+
+func validateMode(d *Domain) error {
+	if d.Mode != "" && !investigationTask([]string{d.Mode}) {
+		return fmt.Errorf("mode %q is unknown; use investigation, or leave it out for a pack that answers cases", d.Mode)
+	}
+	return nil
 }
 
 func investigationTask(tasks []string) bool {

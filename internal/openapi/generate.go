@@ -63,7 +63,7 @@ func Generate(routes []Route) ([]byte, error) {
 	})
 	components["TurnRequest"] = objectSchema(nil, schemaDoc{"message": schemaDoc{"type": "string"}, "content": schemaDoc{"type": "string"}})
 	components["SwarmBuildRequest"] = objectSchema([]string{"goal"}, schemaDoc{
-		"goal": schemaDoc{"type": "string"}, "domain_id": schemaDoc{"type": "string"},
+		"goal": schemaDoc{"type": "string"}, "domain_id": schemaDoc{"type": "string", "description": "Name for the new domain. In an investigation build it may name a loaded investigation pack, which then gets the agents."},
 		"cases":         schemaDoc{"type": "array", "items": schemaDoc{"type": "object", "additionalProperties": true}},
 		"answer_column": schemaDoc{"type": "string"}, "rules": schemaDoc{"type": "array", "items": schemaDoc{"type": "string"}},
 		"answers":    schemaDoc{"type": "object", "additionalProperties": schemaDoc{"type": "string"}},
