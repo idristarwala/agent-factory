@@ -1,5 +1,5 @@
 {
-  "commit": "00b4b0a0ec3d00a09f55a846b5ce385483c678d7",
+  "commit": "5399372095d584bf97a434106f60bf752aa60c54",
   "configuration": {
     "forecast_seeds": [
       3000,
@@ -211,7 +211,7 @@
     "inventory-anomaly": "8fcd59e957b9b63bc110decd1f005a360e2d08f0af4d55c05824c3609f03d497",
     "pattern-discovery": "64522c9af899e8f5aec83c5cb20d2ff9df4a4824da4e87ddf9f605b6c99967ee"
   },
-  "inputs_sha256": "6dd944255e5e15374190bc37c71b4de43b8008c09b4731d6c0c29d9780944fb5",
+  "inputs_sha256": "7572adf6aa1be46f7fb72e32917f280890ea54938dee80f944f387dce1aa5505",
   "markdown_sha256": "f7135f3398ae2c7fbdc92fe9eae6e7c716103a7cf3db0050bd2cd767d5a15c38",
   "mode": "offline",
   "models": {
