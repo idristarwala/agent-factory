@@ -328,7 +328,7 @@ func (s *Service) Execute(actionID string, content map[string]any) (model.Receip
 	if c.Tainted && d.TaintPolicy.RequireApproval && dec.ActorKind != "person" {
 		return model.Receipt{}, s.Host.Refuse("Execute", "tainted run requires a recorded human approval")
 	}
-	if d.Arbiter.ColdVerifier && dec.ActorKind == "standing_permission" {
+	if d.Arbiter.ColdVerifier && (dec.ActorKind == "standing_permission" || dec.ByAgent()) {
 		prop, propErr := s.Host.LatestProposal(c.ID)
 		if propErr != nil {
 			return model.Receipt{}, propErr

@@ -11,11 +11,10 @@ type HumanWait struct {
 }
 
 // HumanWaits lists what can wait for a person in a domain, in its own mode.
-// reviewer says whether a live model can review rules here.
-func HumanWaits(d model.Domain, reviewer bool) []HumanWait {
+// reviewer says whether a live model can review rules here, and arbiter whether
+// an arbiter can settle answers.
+func HumanWaits(d model.Domain, reviewer, arbiter bool) []HumanWait {
 	waits := []HumanWait{
-		{"answer", "no standing permission to decide covers the case, or the answer is uncertain, high risk, or sampled for random review", "grant a standing permission for decide"},
-		{"answer", "a check fails or cannot tell, or the attempt limit is reached without an answer", ""},
 		{"answer", "a pinned value or an open proposal set holds it", "release the pin or decide the set"},
 		{"outside action", "no standing permission to act covers it", "grant a standing permission for act"},
 		{"changed outside tool", "several domains share the tool", ""},
@@ -27,6 +26,15 @@ func HumanWaits(d model.Domain, reviewer bool) []HumanWait {
 	}
 	mode := DomainGovernanceMode(d)
 	autonomous := mode == model.GovernanceAutonomous
+	settles := autonomous && arbiter
+	configure := "set governance_mode to autonomous"
+	if autonomous {
+		configure = "configure a model for the arbiter role"
+	}
+	add(!settles, "answer", "no standing permission to decide covers the case, or the answer is uncertain, high risk, or sampled for random review", "grant a standing permission for decide, or "+configure)
+	add(!settles, "answer", "a check fails or cannot tell", configure)
+	add(!autonomous, "answer", "the attempt limit is reached without an answer", configure)
+	add(settles, "answer", "the arbiter could not be reached in repeated tries, or the budget is spent", "")
 	add(d.PersonRequired != nil && personRequiredIn(*d.PersonRequired, mode), "answer", "it matches person_required", "remove "+mode+" from person_required.modes")
 	add(d.TaintPolicy.RequireApproval, "answer and outside action", "the case read untrusted content", "unset taint_policy.require_approval")
 	add(d.Arbiter.ColdVerifier, "answer", "the cold verifier does not confirm it", "unset arbiter.cold_verifier")

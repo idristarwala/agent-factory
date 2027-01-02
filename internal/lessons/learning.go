@@ -98,8 +98,8 @@ func (s *Service) ApplyHumanCorrection(c model.Case, d model.Domain, speaker, wo
 		}
 		answer = text
 	}
-	if c.Condition == model.CaseCompleted || (c.DecisionID != "" && c.Condition != model.CaseInProgress) {
-		if c.Condition == model.CaseCompleted {
+	if c.Condition == model.CaseCompleted || c.Condition == model.CaseFailed || (c.DecisionID != "" && c.Condition != model.CaseInProgress) {
+		if !c.Condition.Open() {
 			if _, err := s.Host.Reopen(c.ID, "authorized correction"); err != nil {
 				return err
 			}
@@ -934,7 +934,7 @@ func (s *Service) HeldOutCaseEligible(c model.Case, opts AssessOptions) bool {
 		if err != nil {
 			return false
 		}
-		if dec.Verdict == "accept" {
+		if dec.Verdict == "accept" && !dec.ByAgent() {
 			return true
 		}
 		return explicit || opts.IncludeProposed

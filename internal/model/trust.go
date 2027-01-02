@@ -38,17 +38,23 @@ const (
 	ArbiterVerdictReject  = "reject"
 )
 
-// ArbiterReceipt is the durable record of one autonomous destructive-action decision.
+// ArbiterPolicyAnswer marks a receipt about a proposed answer.
+const ArbiterPolicyAnswer = "settle_answer"
+
+// ArbiterReceipt is the durable record of one decision by the arbiter.
 type ArbiterReceipt struct {
-	ID         string         `json:"id"`
-	CaseID     string         `json:"case_id"`
-	DomainID   string         `json:"domain_id"`
-	Subject    string         `json:"subject"`
-	Policy     string         `json:"policy"`
-	Verdict    string         `json:"verdict"`
-	Reason     string         `json:"reason"`
-	Confidence float64        `json:"confidence"`
-	Approved   bool           `json:"approved"`
+	ID         string  `json:"id"`
+	CaseID     string  `json:"case_id"`
+	DomainID   string  `json:"domain_id"`
+	Subject    string  `json:"subject"`
+	Policy     string  `json:"policy"`
+	Verdict    string  `json:"verdict"`
+	Reason     string  `json:"reason"`
+	Confidence float64 `json:"confidence"`
+	Approved   bool    `json:"approved"`
+	// Decided is set when the arbiter gave a verdict. Without it the receipt
+	// refuses because the arbiter could not be asked or could not be read.
+	Decided    bool           `json:"decided,omitempty"`
 	Provider   string         `json:"provider,omitempty"`
 	Model      string         `json:"model,omitempty"`
 	CostUSD    float64        `json:"cost_usd"`

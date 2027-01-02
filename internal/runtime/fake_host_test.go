@@ -153,6 +153,8 @@ func (h *fakeHost) Propose(caseID string) (model.Proposal, error) {
 	return h.propose, nil
 }
 func (h *fakeHost) Check(proposalID string) error { return h.checkErr }
+
+func (h *fakeHost) SettleAnswer(caseID string) (model.Case, error) { return h.GetCase(caseID) }
 func (h *fakeHost) SetCondition(c model.Case, cond model.CaseCondition, reason string) (model.Case, error) {
 	c.Condition = cond
 	h.cases[c.ID] = c

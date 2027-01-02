@@ -267,6 +267,10 @@ func (h factoryRuntimeHost) Check(proposalID string) error {
 	return err
 }
 
+func (h factoryRuntimeHost) SettleAnswer(caseID string) (model.Case, error) {
+	return h.f.decide().SettleAnswer(caseID)
+}
+
 func (h factoryRuntimeHost) SetCondition(c model.Case, cond model.CaseCondition, reason string) (model.Case, error) {
 	return h.f.setCondition(c, cond, reason)
 }

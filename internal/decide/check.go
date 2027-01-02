@@ -438,29 +438,40 @@ func latestCheckResults(prop model.Proposal, stored []map[string]any) ([]model.C
 }
 
 func (s *Service) refuseStandingUnlessChecksPassed(prop model.Proposal, d model.Domain, stored []map[string]any) error {
-	refuse := s.Host.Refuse("Decide", "standing permission cannot decide until every check has passed")
-	cfg, err := s.Host.GetConfig(prop.ConfigurationID)
+	passed, err := s.checksPassed(prop, d, stored)
 	if err != nil {
 		return err
 	}
+	if !passed {
+		return s.Host.Refuse("Decide", "standing permission cannot decide until every check has passed")
+	}
+	return nil
+}
+
+// checksPassed says whether every required check passed on its latest result.
+func (s *Service) checksPassed(prop model.Proposal, d model.Domain, stored []map[string]any) (bool, error) {
+	cfg, err := s.Host.GetConfig(prop.ConfigurationID)
+	if err != nil {
+		return false, err
+	}
 	latest, err := latestCheckResults(prop, stored)
 	if err != nil {
-		return refuse
+		return false, nil
 	}
 	byName := map[string]model.CheckResult{}
 	for _, check := range latest {
 		byName[check.CheckName] = check
 		if check.Finding != model.CheckPassed {
-			return refuse
+			return false, nil
 		}
 	}
 	for _, name := range requiredCheckNames(d, cfg) {
 		check, ok := byName[name]
 		if !ok || check.Finding != model.CheckPassed {
-			return refuse
+			return false, nil
 		}
 	}
-	return nil
+	return true, nil
 }
 
 func (s *Service) Decide(proposalID, actorID, verdict, comment, standingID string) (model.Decision, error) {
@@ -479,7 +490,23 @@ func (s *Service) DecidePinned(proposalID, actorID, verdict, comment, standingID
 	if err != nil {
 		return model.Decision{}, err
 	}
-	err = s.Host.Store().Tx(func(tx *sql.Tx) error {
+	return s.commitDecision(prepared)
+}
+
+// commitDecision records a prepared decision and acts on it.
+func (s *Service) commitDecision(prepared preparedDecision) (model.Decision, error) {
+	err := s.Host.Store().Tx(func(tx *sql.Tx) error {
+		if prepared.dec.ByAgent() {
+			// The arbiter takes a while. A person may have acted since.
+			fresh, err := s.Host.GetCaseTx(tx, prepared.c.ID)
+			if err != nil {
+				return err
+			}
+			if !fresh.Condition.Open() || fresh.ProposalID != prepared.prop.ID {
+				return errCaseMoved
+			}
+			prepared.c = fresh
+		}
 		return s.decidePreparedTx(tx, prepared)
 	})
 	if err != nil {
@@ -511,9 +538,11 @@ func (s *Service) DecidePinned(proposalID, actorID, verdict, comment, standingID
 			s.Host.RecordAntiPrecedent(prepared.d, prepared.c, prepared.prop, prepared.dec.ActorID, first(field.Rationale, prepared.dec.Comment), rejected)
 		}
 	}
-	s.Host.AttributeMemoryOutcomes(prepared.c, prepared.d, prepared.dec, prepared.prop)
-	_ = s.Host.SyncSettledMemory(prepared.d)
-	s.Host.AttributeDecisionDrift(prepared.prop, prepared.dec)
+	if !prepared.dec.ByAgent() {
+		s.Host.AttributeMemoryOutcomes(prepared.c, prepared.d, prepared.dec, prepared.prop)
+		_ = s.Host.SyncSettledMemory(prepared.d)
+		s.Host.AttributeDecisionDrift(prepared.prop, prepared.dec)
+	}
 	if prepared.dec.Verdict == "accept" {
 		s.applyDoneGateAfterDecision(prepared.c.ID)
 		if gated, err := s.Host.GetCase(prepared.c.ID); err == nil && gated.Condition == model.CaseCompleted {

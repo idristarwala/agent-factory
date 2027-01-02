@@ -915,16 +915,20 @@ stateDiagram-v2
   in_progress --> failed: attempt limit or model failed at max attempts
   in_progress --> cancelled: Cancel
   waiting_for_person --> in_progress: standing route after checks pass
+  in_progress --> failed: autonomous answer refused or unchecked at the attempt limit
+  waiting_for_person --> completed: arbiter accepts in autonomous mode
+  waiting_for_person --> in_progress: arbiter refuses in autonomous mode
   waiting_for_person --> completed: Decide accept and done-criteria checks pass
   waiting_for_outside --> in_progress: later observe or retry
   completed --> in_progress: Reopen
   completed --> [*]
   incomplete --> [*]
+  failed --> in_progress: Reopen
   failed --> [*]
   cancelled --> [*]
 ```
 
-Open conditions are `in_progress`, `waiting_for_person`, and `waiting_for_outside`. Closing a case deletes its `open_members` rows. Reopen is allowed only from `completed`. A declared done-criteria contract is evaluated outside the agent loop before `completed`; failing checks retry within `max_attempts` or end the case as `incomplete`.
+Open conditions are `in_progress`, `waiting_for_person`, and `waiting_for_outside`. Closing a case deletes its `open_members` rows. Reopen is allowed from `completed` and `failed`. A declared done-criteria contract is evaluated outside the agent loop before `completed`; failing checks retry within `max_attempts` or end the case as `incomplete`.
 
 ### Work queue
 

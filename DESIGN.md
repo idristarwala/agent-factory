@@ -103,6 +103,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Why:** A goal should be enough to start. Changing the mode of a domain that is already in use would remove approvals its owner relies on.
 
+### A separate agent settles answers in autonomous mode
+
+**Decision:** In an `autonomous` domain the arbiter settles an answer that no standing permission covers. It treats the proposing agent's reasons as claims to check, not as evidence. A refusal goes back to the agents with the reason, and the case fails when their attempts run out. A model error never accepts an answer. Holds that the owner asked for still wait for a person. The decision has the actor kind `agent` and links to the arbiter's receipt, and a person can reopen or correct the case. Such decisions are left out of known answers, precedents, memory outcomes, and earned freedom.
+
+**Why:** A goal should run without someone watching a queue. An agent's opinion used as truth would let the factory confirm its own mistakes.
+
 ### Destructive actions fail closed
 
 **Decision:** In autonomous mode an unset `destructive_policy` is `deny`. `allow` and `approve` are explicit operator grants and do not call a model. `approve` means the owner already approved that class of action for autonomous running. `arbitrate` asks the configured arbiter model for a structured verdict (`approve` or `reject`, with a reason and confidence) using the case, the proposed action, the domain rules, and the evidence. Any model error, timeout, budget exhaustion, unparseable verdict, or missing arbiter configuration rejects the action. `offline_verdict` is honored only when the arbiter provider is offline, for tests and fixtures. The same arbiter answers a tool call that is paused for a person, both in autonomous mode and when a hybrid pause times out with `auto_arbitrate`. A verdict written in the tool's own payload never counts.
@@ -333,7 +339,7 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 ### Route exception answers by governance mode
 
-**Decision:** `examples/exception-sensing` answers with detection, dedup, root cause, severity, owner role, and resolution kind. In hybrid and human-governed mode, a `judgment` resolution or severity `1` waits for a person. Autonomous mode keeps the ordinary review queue and does not hold those answers.
+**Decision:** `examples/exception-sensing` answers with detection, dedup, root cause, severity, owner role, and resolution kind. In hybrid and human-governed mode, a `judgment` resolution or severity `1` waits for a person. Autonomous mode does not hold those answers.
 
 **Why:** A judgment call and the most severe exceptions need a person when the domain is governed. Autonomous mode still records the answer and leaves review to the ordinary queue.
 

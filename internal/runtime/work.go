@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/clock"
+	"github.com/idristarwala/agent-factory/internal/governance"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
 )
@@ -113,7 +114,7 @@ func (r *Runner) AdvanceCaseFenced(caseID, workID, fencingToken string) (model.C
 		return c, nil
 	}
 	if c.Attempts >= d.MaxAttempts && c.ProposalID == "" {
-		return r.host.SetCondition(c, model.CaseWaitingForPerson, "attempt limit reached without a proposal")
+		return r.host.SetCondition(c, governance.NoAnswerCondition(d), "attempt limit reached without a proposal")
 	}
 	if c.SnapshotID == "" {
 		if err := r.host.Observe(c.ID); err != nil {
@@ -140,7 +141,7 @@ func (r *Runner) AdvanceCaseFenced(caseID, workID, fencingToken string) (model.C
 				return c, r.host.Refuse("Advance", "fencing token does not match")
 			}
 		}
-		return r.host.GetCase(caseID)
 	}
-	return c, nil
+	// In an autonomous domain an agent settles the answer. Elsewhere it waits.
+	return r.host.SettleAnswer(caseID)
 }

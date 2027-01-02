@@ -201,7 +201,7 @@ func (s *Service) ExtendFreedom(permissionID, actorID string) (model.StandingPer
 			continue
 		}
 		dec, err := decode[model.Decision](decRaw)
-		if err != nil || dec.Verdict != "accept" || dec.Reopened {
+		if err != nil || dec.Verdict != "accept" || dec.Reopened || dec.ByAgent() {
 			continue
 		}
 		n++

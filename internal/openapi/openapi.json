@@ -951,6 +951,9 @@
           "actor_kind": {
             "type": "string"
           },
+          "arbiter_receipt_id": {
+            "type": "string"
+          },
           "calibration": {
             "type": "boolean"
           },

@@ -36,9 +36,9 @@ func TestNewDomainMode(t *testing.T) {
 }
 
 func TestHumanWaitsFollowTheMode(t *testing.T) {
-	kinds := func(d model.Domain, reviewer bool) map[string]int {
+	kinds := func(d model.Domain, ready bool) map[string]int {
 		out := map[string]int{}
-		for _, wait := range HumanWaits(d, reviewer) {
+		for _, wait := range HumanWaits(d, ready, ready) {
 			out[wait.What]++
 		}
 		return out

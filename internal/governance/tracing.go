@@ -31,7 +31,11 @@ func traceReceipt(span *obs.Span, receipt model.ArbiterReceipt) {
 	span.Set("agent_factory.review.source", receipt.Source)
 	span.Set("agent_factory.review.model_called", receipt.Source == "model")
 	span.Set("agent_factory.review.receipt_id", receipt.ID)
-	obs.Score(span, "arbiter", "destructive_action", receipt.Approved, receipt.Verdict)
+	subject := "destructive_action"
+	if receipt.Policy == model.ArbiterPolicyAnswer {
+		subject = "answer"
+	}
+	obs.Score(span, "arbiter", subject, receipt.Approved, receipt.Verdict)
 	if receipt.Source == "fail_closed" {
 		span.Fail("review_not_run", receipt.Reason)
 	}

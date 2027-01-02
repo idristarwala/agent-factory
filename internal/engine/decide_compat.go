@@ -112,6 +112,23 @@ func (h factoryDecideHost) MatchingPermission(d model.Domain, c model.Case, acti
 func (h factoryDecideHost) AssertPermission(perm model.StandingPermission, d model.Domain, c model.Case, action string, amount float64) error {
 	return h.f.assertPermission(perm, d, c, action, amount)
 }
+func (h factoryDecideHost) TraceDecision(caseID string, commit func() (model.Decision, error)) (model.Decision, error) {
+	return traced(h.f, caseID, "case.decide", func(span *obs.Span) (model.Decision, error) {
+		out, err := commit()
+		if err == nil {
+			traceDecision(span, out, "")
+		}
+		return out, err
+	})
+}
+func (h factoryDecideHost) ArbiterReady(d model.Domain) bool { return h.f.ArbiterReady(d) }
+
+// ArbiterReady says whether an arbiter can settle answers in the domain.
+func (f *Factory) ArbiterReady(d model.Domain) bool { return f.gov().ArbiterReady(d) }
+
+func (h factoryDecideHost) ArbitrateAnswer(c model.Case, d model.Domain, prop model.Proposal) (model.ArbiterReceipt, error) {
+	return h.f.gov().ArbitrateAnswer(h.f.callContext(c.ID), c, d, prop)
+}
 func (h factoryDecideHost) ColdVerifierBlocksAction(d model.Domain, prop model.Proposal, standing bool) error {
 	return h.f.coldVerifierBlocksAction(d, prop, standing)
 }

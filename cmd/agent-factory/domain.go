@@ -221,7 +221,7 @@ func runDomainWaits(args []string, stdout, stderr io.Writer) int {
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(map[string]any{
 		"domain_id": d.ID, "governance_mode": governance.DomainGovernanceMode(d),
-		"waits": governance.HumanWaits(d, f.ProviderFor(providers.RoleJudge).Name() != "offline"),
+		"waits": governance.HumanWaits(d, f.ProviderFor(providers.RoleJudge).Name() != "offline", f.ArbiterReady(d)),
 	})
 	return 0
 }

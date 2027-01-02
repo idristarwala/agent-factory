@@ -290,13 +290,22 @@ func TestLateCheckDoesNotUndoCompletedDecision(t *testing.T) {
 }
 
 func TestModelOutageEscalatesAfterAttemptLimit(t *testing.T) {
+	for mode, want := range map[string]model.CaseCondition{
+		model.GovernanceHybrid:     model.CaseWaitingForPerson,
+		model.GovernanceAutonomous: model.CaseFailed,
+	} {
+		t.Run(mode, func(t *testing.T) { modelOutage(t, mode, want) })
+	}
+}
+
+func modelOutage(t *testing.T, mode string, want model.CaseCondition) {
 	live := &flakyProvider{fails: 100, answer: "complete"}
 	f := openWave4(t, filepath.Join(t.TempDir(), "escalate.db"), live, clock.Real{})
 	d, _, err := f.Define(engine.DefineInput{
 		Goal: "parcel", Authorities: map[string][]string{"owner": {"decide", "act"}, "clerk": {"decide", "act"}},
 		People: []model.Person{owner()}, AllowedAnswers: []string{"complete", "incomplete", "cannot_answer"},
 		AllowedActions: []string{"mark_complete"}, CaseDefinition: "parcel", Risk: "low", SpendingLimit: 50, HMax: 0.05,
-		ExpertTimeLimit: 20, MaxAttempts: 2, RandomReviewRate: engine.Float64Ptr(-1),
+		ExpertTimeLimit: 20, MaxAttempts: 2, GovernanceMode: mode, RandomReviewRate: engine.Float64Ptr(-1),
 		Sources: []map[string]any{{"name": "weight"}, {"name": "destination"}},
 	})
 	if err != nil {
@@ -312,8 +321,8 @@ func TestModelOutageEscalatesAfterAttemptLimit(t *testing.T) {
 		t.Fatal("expected second failure")
 	}
 	got, _ := f.Store.Get("case", c.ID)
-	if fmt.Sprint(got["condition"]) != string(model.CaseWaitingForPerson) {
-		t.Fatalf("expected human escalation, got %#v", got)
+	if fmt.Sprint(got["condition"]) != string(want) {
+		t.Fatalf("expected %s, got %#v", want, got)
 	}
 }
 
