@@ -193,6 +193,7 @@ func (s *Service) ReverseDelivery(actionID, actorID, reason string) (model.Actio
 	if err := s.Host.Save("action", action.ID, action); err != nil {
 		return model.Action{}, err
 	}
+	_ = s.releaseInterventionProposal(action.ID)
 	s.Host.Event("undo_delivery", map[string]any{
 		"action_id": action.ID, "actor_id": actorID, "reason": action.UndoReason, "proof": result.Proof,
 	})
