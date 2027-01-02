@@ -31,6 +31,7 @@
 
 ### CI
 
+- `make precheck` and `scripts/precheck.sh` run the same checks as required CI and print a pass or fail summary. `scripts/check_precheck.py` fails when a required CI step has no precheck equivalent. Serve smoke and quickstart use temporary databases, and `--postgres` creates temporary PostgreSQL databases instead of dropping the one named in `DATABASE_URL`. See #850.
 - Required checks `go`, `postgres`, `web`, `binary-quickstart`, and `agent-docs` now also run on GitHub `merge_group` events. Check names stay the same. The merge-queue rule is not enabled. See #935.
 - Engine tests are packed into CI shards by recorded duration instead of a hash of the test name. A checked-in duration file and `scripts/engine_shard.go` assign every listed test to exactly one shard, including tests that have no recorded time yet. `internal/lessons`, `internal/api`, and `internal/store` run in their own jobs. The required `go` check still waits for every Go job and still enforces the same race, vet, gofmt, and coverage floors. See #762.
 
@@ -50,6 +51,7 @@
 
 ### Store
 
+- `RotateSecrets` updates each `inbound_triggers` row by `tenant_id` and `id`, so two tenants that share a trigger id keep their own webhook secrets. See #928.
 - Scheduler lease heartbeats, renewals, and releases now require the matching fencing token. A stale holder cannot extend or delete a newer lease. The retention loop uses a fencing token that is unique per process start. See #906.
 - PostgreSQL `ClaimWork` now emits `LIMIT 1 FOR UPDATE SKIP LOCKED`. Completing, failing, dead-lettering, and renewing a work lease update `work_queue` only when the fencing token still matches, so a stale worker cannot overwrite a job another worker has claimed. See #926.
 - Schema version 26 adds the append-only `outcome_audit` hash chain used by outcome-grounded autonomy. SQLite and PostgreSQL both migrate it up and down. See #673.
