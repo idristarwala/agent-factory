@@ -47,9 +47,9 @@ A change moves through preview, authorize, execute, and settle.
 
 ## Network access
 
-Add-ons, HTTP MCP servers, remote domains, and image downloads share one client that refuses loopback, private, link-local, and carrier-grade NAT addresses, including after a redirect. List exceptions in `AGENT_FACTORY_EGRESS_ALLOWLIST`. Credentials are dropped when a redirect leaves the original host.
+Add-ons, HTTP MCP servers, remote domains, image downloads, and HTTP action targets share one client that refuses loopback, private, link-local, and carrier-grade NAT addresses, including after a redirect. List exceptions in `AGENT_FACTORY_EGRESS_ALLOWLIST`. A public webhook with an `http://` address is refused unless its host is on that list. Credentials are dropped when a redirect leaves the original host. HTTP action targets refuse a redirect to another origin, so custom headers, HMAC signatures, and the change body are not forwarded.
 
-Action targets are different. The operator configures them, so private addresses are allowed.
+An HTTP or MCP action target with no readback URL or state tool cannot confirm a delivery from its own cache. Cached send keys stay isolated per tenant and expire.
 
 Files that HTTP callers load must be inside `AGENT_FACTORY_ALLOWED_ROOT`. When it is unset, callers must send content inline.
 

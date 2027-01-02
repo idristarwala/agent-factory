@@ -54,7 +54,7 @@ A lesson is tested by replaying held-out cases with and without it. Activation n
 
 `proposed`, `pending_second_approval`, `authorized`, `void`, `sent`, `confirmed`, `did_not_happen`, `unknown`, `shadowed`, `undone`.
 
-A restart moves `sent` to `unknown`. An unknown result is never resent blindly. Practice mode records `shadowed` and sends nothing. Execution without a registered target is refused and keeps the approval.
+A restart moves `sent` to `unknown`. An unknown result is never resent blindly. Practice mode records `shadowed` and sends nothing. Execution without a registered target is refused and keeps the approval. HTTP action targets use the egress policy. Verification without a readback URL or state tool stays unconfirmed.
 
 ## Invariants
 

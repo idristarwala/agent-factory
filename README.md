@@ -17,7 +17,7 @@ Give it a goal and past cases with known answers, and the steward (`internal/ste
 - **Explains every answer.** Evidence, checks, decisions, and rules are recorded, so an explanation is read from the record and never invented by a model.
 - **Works in any field.** A domain is a folder of YAML, JSON Schema, and Markdown. No engine code changes.
 - **Uses the models you choose.** OpenAI, Anthropic, Gemini, xAI, and any OpenAI-compatible gateway, with a separate model for each role if you want one.
-- **Connects to your systems.** MCP servers, HTTP, GraphQL, and SQL sources, signed webhooks, and schedules.
+- **Connects to your systems.** MCP servers, HTTP, GraphQL, and SQL sources, signed webhooks, and schedules. HTTP action targets use the same egress policy as other outbound calls.
 - **Forecasts with statistical models.** Agents call forecasting and change-point tools instead of guessing numbers. Pattern discovery across whole datasets is experimental. Detectors, profiling, and the discovery loop live in `internal/discovery`. Discovery model inputs mask personal data and fence untrusted dataset text.
 - **Learns from realized outcomes.** When `outcome_autonomy` is enabled, the factory scores forecasts, findings, and actions against what happened, raises or lowers trust per finding type, canaries actions, applies learned calibration, and rolls back changes that make the target metric worse.
 - **Runs as one binary.** The CLI, HTTP API, workers, and web UI ship together, with SQLite for one machine and PostgreSQL for many. Both keep tenant rows isolated and migrate the schema in place. Case advance, propose, the tool loop, deferred tools, and specialists live in `internal/runtime`.
