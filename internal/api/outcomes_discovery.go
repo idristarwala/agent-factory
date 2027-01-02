@@ -310,3 +310,22 @@ func (s *Server) domainWave120(w http.ResponseWriter, r *http.Request, path stri
 		return false
 	}
 }
+
+func (s *Server) experimentReadouts(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		rows, err := s.fac(r).ListExperimentReadouts(r.URL.Query().Get("domain_id"))
+		writeResult(w, rows, err)
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeMethod(w, "GET or POST /api/outcomes/experiments")
+		return
+	}
+	var in engine.ExperimentReadoutInput
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	rec, err := s.fac(r).RecordExperimentReadout(r.Context(), actor(r).ID, in)
+	writeResult(w, rec, err)
+}

@@ -76,6 +76,50 @@ Domains that declare `pattern_vocab` give agents these read-only tools. They are
 | `estimate_impact` | Say what a difference is worth in money, or which input is missing |
 | `correlate_logs_traces` | Line up logs and traces |
 
+Investigations can also be granted these tools. They read the tables of the run, or the rows of a read-only `query`, and change nothing.
+
+| Tool | Purpose |
+| --- | --- |
+| `estimate_elasticity` | Measure how units respond to price and promotions, including effects on related items |
+| `estimate_treatment_effect` | Estimate what a treatment does, adjusted for confounders, overall and for each segment |
+| `design_experiment` | Plan matched pairs, a split of regions, or a switchback, with its power |
+| `read_experiment` | Measure the lift of a finished test by difference in differences |
+| `optimize_plan` | Solve a linear or integer program, such as a markdown, assortment, or labor plan |
+| `simulate_policy` | Compare stock policies or prices on the same simulated futures |
+| `mine_associations` | Find items that are bought together, or that avoid each other |
+| `build_entity_graph` | Link people, stores, or suppliers that share more than chance allows |
+| `list_sources`, `schema_catalog` | Show which sources exist, and the columns and joins of the loaded tables |
+| `request_data` | Record which missing data would settle a hypothesis. It fetches nothing |
+
+`GET /api/data-requests` lists the recorded requests. Source listings leave out addresses, credentials, and anything that looks like an answer key.
+
+### Estimate an effect and test it
+
+`estimate_treatment_effect` takes an `outcome`, a `treatment`, and the `confounders` that move both, such as holidays, promotions, season, and store tier. Put columns with many values, such as the store, in `hold`. Name `segments` to get an effect for each part. The verdict is one of:
+
+- `supported`: the effect is significant and passed every check
+- `refuted`: a check failed. Next period's treatment already predicts this period's outcome, or the effect does not agree between subsets
+- `not_significant`: the data does not show an effect
+- `untested`: there was no unit and time column, or too little data, to run the checks
+
+`hidden_bias` says how strong an unmeasured cause would have to be to remove the effect.
+
+`design_experiment` takes the length of the test in `periods` and the smallest effect worth finding in `min_effect_percent`. A plan that would miss that effect too often has `powered: false` and says how many comparisons it needs. The factory does not start the test.
+
+When the test is over, send its rows to `POST /api/outcomes/experiments`:
+
+```json
+{
+  "domain_id": "dom_...",
+  "higher_is_better": true,
+  "finding_id": "fnd_...",
+  "spec": {"kind": "matched_pairs", "outcome": "sales", "unit": "store_id", "time": "day", "group": "group", "pair": "pair", "start": "2026-03-02", "end": "2026-03-29"},
+  "rows": [{"store_id": "S1", "day": "2026-02-02", "group": "treatment", "pair": 1, "sales": 1200}]
+}
+```
+
+The factory measures the lift itself. It records an outcome only when the interval leaves out zero and the groups moved alike before the test. The outcome compares the treated units with what they would have shown without the treatment. Set `reserved_from` to refuse a test that reaches into periods kept for final scoring.
+
 ## Forecast a series
 
 Agents call statistical tools for numbers and do not predict them directly.

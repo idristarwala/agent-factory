@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/affinity"
+	"github.com/idristarwala/agent-factory/internal/causal"
 	"github.com/idristarwala/agent-factory/internal/elasticity"
 	"github.com/idristarwala/agent-factory/internal/optimize"
 )
@@ -20,9 +21,12 @@ const (
 	ToolSimulatePolicy = "simulate_policy"
 	ToolAssociations   = "mine_associations"
 	ToolEntityGraph    = "build_entity_graph"
+	ToolTreatment      = "estimate_treatment_effect"
+	ToolDesign         = "design_experiment"
+	ToolReadout        = "read_experiment"
 )
 
-var analysisToolNames = []string{ToolElasticity, ToolOptimize, ToolSimulatePolicy, ToolAssociations, ToolEntityGraph}
+var analysisToolNames = []string{ToolElasticity, ToolOptimize, ToolSimulatePolicy, ToolAssociations, ToolEntityGraph, ToolTreatment, ToolDesign, ToolReadout}
 
 func object(required []any, properties map[string]any) map[string]any {
 	out := map[string]any{"type": "object", "properties": properties}
@@ -36,6 +40,7 @@ func analysisTools() []Tool {
 	text, number, whole, yes := map[string]any{"type": "string"}, map[string]any{"type": "number"}, map[string]any{"type": "integer"}, map[string]any{"type": "boolean"}
 	texts, numbers := map[string]any{"type": "array", "items": text}, map[string]any{"type": "array", "items": number}
 	query := map[string]any{"type": "string", "description": "a SELECT that returns the rows, when they need a join"}
+	experimentKinds := map[string]any{"type": "string", "enum": []any{causal.MatchedPairs, causal.GeoSplit, causal.Switchback}}
 	return []Tool{
 		{ToolElasticity, "Estimate how units respond to price and promotions, with 95% intervals. Every store and product keeps its own level and every period its own season. With item, time, and related it also gives the cross-price elasticity and the cannibalization or halo of promotions on related items.", object([]any{"units", "price"}, map[string]any{
 			"table": text, "query": query, "units": text, "price": text, "promo": text, "item": text, "places": texts, "time": text, "related": text, "controls": texts,
@@ -62,6 +67,15 @@ func analysisTools() []Tool {
 		})},
 		{ToolEntityGraph, "Link customers, employees, stores, or suppliers that share more values than chance allows, such as cards, addresses, or approvers, and group them. A link is a lead and not proof.", object([]any{"entity", "shared"}, map[string]any{
 			"table": text, "query": query, "entity": text, "shared": texts, "min_shared": whole, "limit": whole,
+		})},
+		{ToolTreatment, "Estimate what a treatment such as a discount does to an outcome, adjusted for confounders such as holidays, promotions, season, and store tier, overall and for each segment. Put columns with many values, such as the store, in hold. Give unit and time, or the placebo check cannot run and the verdict stays untested. Believe only a supported verdict, and read hidden_bias for what an unmeasured cause could do.", object([]any{"outcome", "treatment"}, map[string]any{
+			"table": text, "query": query, "outcome": text, "treatment": text, "confounders": texts, "hold": texts, "segments": texts, "unit": text, "time": text,
+		})},
+		{ToolDesign, "Plan a test that would settle a question: matched_pairs of units, geo_split of whole regions, or switchback schedules. It gives the groups, the power from the history, and the smallest effect the test can find. It starts nothing.", object([]any{"kind", "outcome", "unit", "time", "periods", "min_effect_percent"}, map[string]any{
+			"table": text, "query": query, "kind": experimentKinds, "outcome": text, "unit": text, "time": text, "region": text, "periods": whole, "min_effect_percent": number, "power": number, "pairs": whole, "block": whole, "washout": whole, "seed": whole,
+		})},
+		{ToolReadout, "Measure the lift of a finished test by difference in differences, with a 95% interval and a check that the groups moved alike before it.", object([]any{"kind", "outcome", "unit", "time", "start", "end"}, map[string]any{
+			"table": text, "query": query, "kind": experimentKinds, "outcome": text, "unit": text, "time": text, "group": text, "treated": texts, "pair": text, "region": text, "start": text, "end": text, "washout": whole,
 		})},
 	}
 }
@@ -96,6 +110,21 @@ func (s *Session) analyze(ctx context.Context, name string, args map[string]any,
 				return nil, err
 			}
 			return affinity.Connect(ctx, rows, spec)
+		})
+	case ToolTreatment:
+		got, err = onRows(ctx, s, args, lim, func(rows []map[string]any, spec causal.TreatmentSpec) (any, error) {
+			return causal.EstimateTreatment(ctx, rows, spec)
+		})
+	case ToolDesign:
+		got, err = onRows(ctx, s, args, lim, func(rows []map[string]any, spec causal.DesignSpec) (any, error) {
+			if err := refusePersonal(spec.Unit); err != nil {
+				return nil, err
+			}
+			return causal.DesignExperiment(ctx, rows, spec)
+		})
+	case ToolReadout:
+		got, err = onRows(ctx, s, args, lim, func(rows []map[string]any, spec causal.ReadoutSpec) (any, error) {
+			return causal.ReadExperiment(ctx, rows, spec)
 		})
 	default:
 		return nil, false, nil

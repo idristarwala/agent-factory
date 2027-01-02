@@ -178,6 +178,7 @@
 | GET | `/api/check-drafts/{id}/backtest` | Alias. Same handler as the POST route |
 | POST | `/api/check-drafts/{id}/backtest` `/api/checks/backtest` | Score a candidate check: precision, recall, false-positive/false-negative rates, and decision flips. These reports set `historical_cutoff_enforced: false` |
 | GET/POST | `/api/outcomes` `/api/outcomes/batch` `/api/outcomes/pull` | Ingest realized actuals, batches, or a scheduled source pull and join them to live predictions |
+| GET/POST | `/api/outcomes/experiments` | List experiment readouts, or measure the lift of a finished test from its rows. A conclusive readout is recorded as an outcome |
 | GET | `/api/predictions` `/api/calibration` | List persisted live predictions and forecast calibration, including censored and unmatched counts |
 | GET | `/api/outcome-autonomy` `/trust` `/audit` | Finding-type trust, live calibration policy, and the tamper-evident outcome audit trail |
 | POST | `/api/outcome-autonomy/tick` `/confirm` | Run the closed outcome loop, or confirm a pending trust promotion in hybrid or human-governed mode |

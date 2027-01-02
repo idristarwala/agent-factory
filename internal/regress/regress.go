@@ -468,3 +468,30 @@ func report(d Data, opt Options, fit solved, weights []float64, fixed []effect) 
 	}
 	return out
 }
+
+// HoldConstant takes the means of every level of the fixed effects out of each
+// column, in place.
+func HoldConstant(ctx context.Context, cols [][]float64, fixed [][]int) error {
+	if len(fixed) == 0 {
+		fixed = [][]int{nil}
+	}
+	for _, col := range cols {
+		weights, effects := make([]float64, len(col)), make([]effect, 0, len(fixed))
+		for i := range weights {
+			weights[i] = 1
+		}
+		for _, codes := range fixed {
+			if codes == nil {
+				codes = make([]int, len(col))
+			}
+			if len(codes) != len(col) {
+				return fmt.Errorf("the fixed effects need one code for each row")
+			}
+			effects = append(effects, newEffect(codes))
+		}
+		if err := demean(ctx, col, weights, effects); err != nil {
+			return err
+		}
+	}
+	return nil
+}

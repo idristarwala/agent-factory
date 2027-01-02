@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/idristarwala/agent-factory/internal/causal"
 	"github.com/idristarwala/agent-factory/internal/elasticity"
 	"github.com/idristarwala/agent-factory/internal/optimize"
 )
@@ -211,5 +212,39 @@ func TestRequestDataRecordsAndFetchesNothing(t *testing.T) {
 	refused(t, s, ToolRequestData, ask, "too long")
 	if len(catalog.asked) != 1 {
 		t.Fatalf("a refused request was recorded: %+v", catalog.asked)
+	}
+}
+
+func TestExperimentToolsPlanAndReadWithoutStartingAnything(t *testing.T) {
+	var rows []map[string]any
+	for store := 0; store < 12; store++ {
+		for week := 0; week < 40; week++ {
+			noise := math.Sin(float64(store*13+week*7)) + math.Cos(float64(store*5+week*17))
+			promo := float64((store*3+week*5+store*week)%4) / 2
+			rows = append(rows, map[string]any{"store": fmt.Sprintf("S%02d", store), "week": week, "promo": promo, "units": 100 + 3*promo + noise})
+		}
+	}
+	s := analysisSession(t, map[string][]map[string]any{"sales": rows})
+	before, _ := json.Marshal(s.Data.Tables())
+	effect := call(t, s, ToolTreatment, map[string]any{"table": "sales", "outcome": "units", "treatment": "promo", "hold": []any{"store"}, "unit": "store", "time": "week"}).(causal.TreatmentEffect)
+	if math.Abs(effect.Effect.Estimate-3) > 0.5 {
+		t.Fatalf("effect %+v", effect)
+	}
+	design := call(t, s, ToolDesign, map[string]any{"table": "sales", "kind": "matched_pairs", "outcome": "units", "unit": "store", "time": "week", "periods": 8, "min_effect_percent": 5}).(causal.Design)
+	if len(design.Assignments) != 12 || !design.Powered {
+		t.Fatalf("design %+v", design)
+	}
+	var treated []any
+	for _, a := range design.Assignments {
+		if a.Group == "treatment" {
+			treated = append(treated, a.Unit)
+		}
+	}
+	lift := call(t, s, ToolReadout, map[string]any{"table": "sales", "kind": "matched_pairs", "outcome": "units", "unit": "store", "time": "week", "treated": treated, "start": "32", "end": "39"}).(causal.Readout)
+	if lift.Treated != 6 || lift.Control != 6 {
+		t.Fatalf("readout %+v", lift)
+	}
+	if after, _ := json.Marshal(s.Data.Tables()); string(after) != string(before) {
+		t.Fatal("a causal tool changed the data")
 	}
 }
