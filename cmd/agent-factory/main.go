@@ -227,6 +227,7 @@ commands:
   mcp oauth            sign in to a domain MCP server with OAuth 2.1 PKCE [--domain ID] [--server NAME]
   mcp tools            compare the tools of MCP servers with the approved ones [--domain ID | --target NAME]
   mcp approve          approve changed MCP tools [--domain ID --server NAME | --target NAME] --digest SHA256
+  mcp undo             take back an agent's approval of a changed MCP tool --domain ID --server NAME --tool NAME [--reason TEXT]
   db backup            write an online database backup [--out FILE]
   db retain            archive expired events, work, sessions, and idempotency keys
   db rotate-keys       re-wrap stored secrets under the current master key or KMS key

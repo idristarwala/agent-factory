@@ -116,7 +116,7 @@ func openToolFactory(t *testing.T, db string, provider providers.Provider) *Fact
 	return f
 }
 
-func loadToolDomain(t *testing.T, f *Factory, url string) model.Domain {
+func loadToolDomain(t *testing.T, f *Factory, url string, extra ...string) model.Domain {
 	t.Helper()
 	dir := t.TempDir()
 	body := fmt.Sprintf(`id: pinned
@@ -142,7 +142,7 @@ sources:
     tool: lookup
     arguments: {id: "1"}
     json_path: content.0.text
-`, url)
+`, url) + strings.Join(extra, "\n")
 	for name, text := range map[string]string{"domain.yaml": body, "SKILL.md": "# Shop\nRead records.\n"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
 			t.Fatal(err)

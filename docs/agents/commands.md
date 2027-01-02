@@ -72,6 +72,7 @@ python3 benchmarks/phase13/harness/pack_guard.py --binary ./agent-factory
 ./agent-factory mcp oauth --domain <id> --server <name>
 ./agent-factory mcp tools --domain <id>
 ./agent-factory mcp approve --domain <id> --server <name> --digest <sha256>
+./agent-factory mcp undo --domain <id> --server <name> --tool <tool>
 ./agent-factory db backup --out .agent-factory/backup.db
 ./agent-factory db retain
 ./agent-factory db rotate-keys
