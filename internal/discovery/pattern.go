@@ -32,6 +32,8 @@ type Pattern struct {
 	// SQLSchema is the SQL layout this finding was executed against. Holdout
 	// and replication reuse it instead of rebuilding aliases from other rows.
 	SQLSchema SQLSchema
+	// Checks are the verification stages this finding went through.
+	Checks []FindingCheck
 }
 
 func asString(v any) string {

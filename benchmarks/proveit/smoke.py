@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT.parent))
 sys.path.insert(0, str(REPO / "benchmarks" / "phase13"))
 
 from proveit.catalog import missing_holdouts, missing_null_controls  # noqa: E402
-from proveit.fdr import evaluate_gate, run_offline_trials  # noqa: E402
+from proveit.fdr import evaluate_offline_gates, run_offline_trials  # noqa: E402
 from proveit.holdouts import coverage_errors, refuse_pr_sealed_access  # noqa: E402
 from proveit.pattern_eval import run_pattern_eval  # noqa: E402
 from proveit.runner import run_offline_suite  # noqa: E402
@@ -52,19 +52,29 @@ def main() -> int:
         pattern = {"error": str(exc)}
         errors.append(f"pattern eval failed: {exc}")
     trials = run_offline_trials(null_seeds=list(range(100, 160)), planted_seeds=[7, 13])
-    gate = evaluate_gate(trials)
+    gates = evaluate_offline_gates(trials)
+    gate, agents = gates["detector_baseline"], gates["agents"]
     out = REPO / "eval-results"
     out.mkdir(exist_ok=True)
-    report = {"baselines": suite, "pattern_eval": pattern, "fdr_gate": gate, "errors": errors}
+    report = {"baselines": suite, "pattern_eval": pattern, "fdr_gate": gate, "agents_fdr_gate": agents, "errors": errors}
     (out / "proveit-smoke.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     if errors:
         print("proveit smoke failed:", "; ".join(errors), file=sys.stderr)
         return 1
-    if not gate["passed"]:
-        print("FDR gate failed:", gate.get("reason"), file=sys.stderr)
-        print(json.dumps(gate, indent=2), file=sys.stderr)
-        return 1
-    print(json.dumps({"ok": True, "pooled_fdr": gate["pooled_fdr"], "pooled_recall": gate["pooled_recall"]}))
+    for failed in (gate, agents):
+        if not failed["passed"]:
+            print("FDR gate failed:", failed.get("reason"), file=sys.stderr)
+            print(json.dumps(failed, indent=2), file=sys.stderr)
+            return 1
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "detector_baseline": {"pooled_fdr": gate["pooled_fdr"], "pooled_recall": gate["pooled_recall"]},
+                "agents_offline": {"pooled_fdr": agents["pooled_fdr"], "pooled_recall": agents["pooled_recall"]},
+            }
+        )
+    )
     return 0
 
 

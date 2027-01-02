@@ -21,12 +21,16 @@ const discoveryMaxCuts = 32
 
 const discoverySpecialistPurpose = "discovery_specialist"
 
-// RunDiscoverySpecialist runs a bounded tool-using hypothesis loop, verifies
-// slice-level findings, and falls back to the pack detector only as a recorded
-// safety net. Invalid, empty, truncated, or nested plans stay inside the loop.
+// RunDiscoverySpecialist lets an agent explore the records and returns the findings
+// that pass verification. Every finding comes from the agent or from a generic tool
+// scan, and says which. The checks a pack ships with never run here.
 func (l *Loop) RunDiscoverySpecialist(ctx context.Context, d model.Domain, req Request, records []map[string]any, partition string) (DiscoveryQueryPlan, []Pattern, error) {
 	if req.Budget == nil {
-		req.Budget = NewBudget(req.MaxCostUSD, req.MaxTokens, firstUnitCosts(req.UnitCosts, d.UnitCosts))
+		tokens := req.MaxTokens
+		if req.MaxCostUSD <= 0 && tokens <= 0 {
+			tokens = DefaultRunTokens
+		}
+		req.Budget = NewBudget(req.MaxCostUSD, tokens, firstUnitCosts(req.UnitCosts, d.UnitCosts))
 	}
 	return l.runDiscoveryHypothesisLoop(ctx, d, req, records, partition)
 }
@@ -183,9 +187,11 @@ func nestedPlanMap(v any) map[string]any {
 	return nil
 }
 
-func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan, d model.Domain, req Request, records []map[string]any) ([]Pattern, error) {
+// queryDiscovery runs one SQL or Starlark query over the records and returns what it
+// gave back. The plan comes back with the layout the query ran against.
+func (l *Loop) queryDiscovery(ctx context.Context, plan DiscoveryQueryPlan, d model.Domain, req Request, records []map[string]any) (any, DiscoveryQueryPlan, error) {
 	if !PlanHasQuery(plan) {
-		return nil, fmt.Errorf("discovery plan has no query to run")
+		return nil, plan, fmt.Errorf("discovery plan has no query to run")
 	}
 	var raw any
 	plan.TimeFields = d.PatternVocab.TimeFields
@@ -194,7 +200,7 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 	case "sql":
 		pre := PreflightSQL(plan.SQL, records)
 		if !pre.OK {
-			return nil, fmt.Errorf("sql preflight: %s", pre.Error)
+			return nil, plan, fmt.Errorf("sql preflight: %s", pre.Error)
 		}
 		query := plan.SQL
 		if pre.Repaired != "" {
@@ -205,12 +211,12 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 			var schemaErr error
 			schema, schemaErr = SQLSchemaFrom(records)
 			if schemaErr != nil {
-				return nil, schemaErr
+				return nil, plan, schemaErr
 			}
 		}
 		rows, err := executeDiscoverySQLOnLoop(ctx, l, query, records, source.CatalogSQLMaxRows, schema)
 		if err != nil {
-			return nil, fmt.Errorf("%s", redactDiscoveryError(err))
+			return nil, plan, fmt.Errorf("%s", redactDiscoveryError(err))
 		}
 		for _, row := range rows {
 			normalizeSQLSliceKeys(row, plan.SliceKeys)
@@ -221,7 +227,7 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 		script := plan.Starlark
 		pre := PreflightStarlark(script, records)
 		if !pre.OK {
-			return nil, fmt.Errorf("starlark preflight: %s", pre.Error)
+			return nil, plan, fmt.Errorf("starlark preflight: %s", pre.Error)
 		}
 		if pre.Repaired != "" {
 			script = pre.Repaired
@@ -231,18 +237,18 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 			timeFields = []string{"ts", "timestamp"}
 		}
 		if len(records) > source.CatalogSQLMaxRows {
-			return nil, fmt.Errorf("starlark discovery refuses more than %d rows", source.CatalogSQLMaxRows)
+			return nil, plan, fmt.Errorf("starlark discovery refuses more than %d rows", source.CatalogSQLMaxRows)
 		}
 		typed := starlarkReadyRecords(records)
 		tables, schemaMaps, err := starlarkTables(records, timeFields)
 		if err != nil {
-			return nil, err
+			return nil, plan, err
 		}
 		result, err := codemode.EvalPure(ctx, script, map[string]any{
 			"records":       typed,
 			"tables":        tables,
 			"table_schemas": schemaMaps,
-			"detectors":     detectorMaps(d.PatternVocab),
+			"detectors":     []any{},
 			"slice_keys":    plan.SliceKeys,
 			"group_by":      req.GroupBy,
 			"measure":       plan.Measure,
@@ -250,15 +256,25 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 			"mechanism":     first(plan.Mechanism, "slice_difference"),
 		}, codemode.Limits{Timeout: 15 * time.Second, MaxSteps: codemode.HardAnalyticsMaxSteps, MemoryMB: 64, MaxRows: source.CatalogSQLMaxRows, MaxScript: discoveryMaxScript, Analytics: true})
 		if err != nil {
-			return nil, fmt.Errorf("%s", redactDiscoveryError(err))
+			return nil, plan, fmt.Errorf("%s", redactDiscoveryError(err))
 		}
 		raw = discoveryStarlarkValue(result.Value)
 		if raw == nil {
-			return nil, fmt.Errorf("starlark discovery script produced no result")
+			return nil, plan, fmt.Errorf("starlark discovery script produced no result")
 		}
-		if !usableDiscoveryResult(raw) {
-			return nil, fmt.Errorf("starlark discovery script produced an invalid result")
-		}
+	}
+	return raw, plan, nil
+}
+
+// ExecuteDiscoveryPlan runs a query that tests something, and scores the slices it
+// names on the records.
+func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan, d model.Domain, req Request, records []map[string]any) ([]Pattern, error) {
+	raw, plan, err := l.queryDiscovery(ctx, plan, d, req, records)
+	if err != nil {
+		return nil, err
+	}
+	if plan.Kind != "sql" && !usableDiscoveryResult(raw) {
+		return nil, fmt.Errorf("starlark discovery script produced an invalid result")
 	}
 	found := parseDiscoveryFindings(raw, plan)
 	if len(found) > 0 && len(records) > 0 && plan.Kind != "sql" && scriptIgnoresRecords(ctx, plan, d, req) {

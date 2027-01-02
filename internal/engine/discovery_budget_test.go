@@ -249,8 +249,21 @@ func TestDiscoveryMemoryPersistsAcrossRunsAndRefusesUnverifiedWrites(t *testing.
 func TestDiscoveryRunRecordsHypothesisTraces(t *testing.T) {
 	f := openFactory(t)
 	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"store_id", "sku"}, Mechanisms: []string{"phantom_inventory"}})
+	// Enough hours that each store still shows its own gap once the holdout is set
+	// aside.
+	var records []map[string]any
+	for hour := 0; hour < 48; hour++ {
+		qty := 4.0
+		if hour >= 12 {
+			qty = 0
+		}
+		ts := fmt.Sprintf("2026-03-%02dT%02d:00:00Z", 1+hour/24, hour%24)
+		records = append(records,
+			map[string]any{"id": fmt.Sprintf("r%d", hour), "store_id": "S2", "sku": "SKU-G1", "sales_qty": qty, "ts": ts},
+			map[string]any{"id": fmt.Sprintf("c%d", hour), "store_id": "S1", "sku": "SKU-D1", "sales_qty": 5.0, "ts": ts})
+	}
 	run, err := f.StartInvestigation(engine.InvestigationRequest{
-		DomainID: d.ID, Question: "find phantom inventory", Records: discoveryStarlarkFixtureRecords(),
+		DomainID: d.ID, Question: "find phantom inventory", Records: records,
 		Measures: []string{"sales_qty"}, GroupBy: []string{"store_id", "sku"},
 		Swarm: true, PartitionBy: []string{"store_id"}, Wait: true, MaxRounds: 1, MaxWallMS: 60000,
 	})

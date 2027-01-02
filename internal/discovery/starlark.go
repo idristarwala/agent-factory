@@ -27,11 +27,14 @@ type DiscoveryQueryPlan struct {
 	// SQLSchema is the discovery SQL layout. Holdout runs reuse it so an alias
 	// chosen during discovery still exists when a later partition omits a column.
 	SQLSchema SQLSchema `json:"-"`
-	// StopReason is set when the loop ends early: budget_exhausted or diminishing_returns.
-	StopReason string            `json:"stop_reason,omitempty"`
-	CostUSD    float64           `json:"cost_usd,omitempty"`
-	TokensUsed int               `json:"tokens_used,omitempty"`
-	Traces     []HypothesisTrace `json:"traces,omitempty"`
+	// StopReason says why the loop ended. See the Stop constants.
+	StopReason string `json:"stop_reason,omitempty"`
+	// HypothesesTested counts every comparison the run made or could have picked
+	// its findings from. False-discovery control uses it.
+	HypothesesTested int               `json:"hypotheses_tested,omitempty"`
+	CostUSD          float64           `json:"cost_usd,omitempty"`
+	TokensUsed       int               `json:"tokens_used,omitempty"`
+	Traces           []HypothesisTrace `json:"traces,omitempty"`
 }
 
 const discoveryStarlarkTemplate = `
@@ -283,11 +286,6 @@ func inferMeasure(req Request, records []map[string]any, vocab model.PatternVoca
 	if vocab.DataMappings != nil {
 		if v := vocab.DataMappings["value"]; v != "" {
 			return v
-		}
-	}
-	for _, det := range vocab.Detectors {
-		if det.Metric != "" {
-			return det.Metric
 		}
 	}
 	// Nobody named a measure, so take the one with the strongest signal, and

@@ -63,6 +63,10 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 	}
 	guard := NewBudgetGuard(guardLimit)
 	req.InvestigationID = run.ID
+	partitions := f.ensurePartitions(run, req, rawDiscovery)
+	if req.MaxCostUSD <= 0 && req.MaxTokens <= 0 {
+		req.MaxTokens = discovery.DefaultRunTokens * max(1, len(partitions)) * max(1, maxRounds)
+	}
 	req.Budget = f.bindDiscoveryBudgetSpent(d, req, run.CostUSD, run.TokensUsed)
 	if req.Temperature != nil || req.ModelSeed != 0 {
 		modelID := ""
@@ -74,7 +78,6 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 		}
 	}
 
-	partitions := f.ensurePartitions(run, req, rawDiscovery)
 	completedRounds, _ := f.Store.ListRounds(run.ID)
 	startRound := len(completedRounds) + 1
 	if startRound < 1 {
@@ -143,7 +146,7 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 			if req.Budget != nil {
 				before = req.Budget.SpentCost()
 			}
-			found, execErr := f.runPartitionSearch(ctx, run, d, round, claimed, subset, snapHash, req)
+			found, tested, execErr := f.runPartitionSearch(ctx, run, d, round, claimed, subset, snapHash, req)
 			actual := 0.0
 			if req.Budget != nil {
 				actual = req.Budget.SpentCost() - before
@@ -152,6 +155,7 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 				}
 			}
 			guard.Commit(item.EstimatedCost, actual)
+			run.HypothesesTested += tested
 			if req.Budget != nil {
 				run.CostUSD = req.Budget.SpentCost()
 				run.TokensUsed = req.Budget.SpentTokens()
@@ -344,14 +348,14 @@ func swarmDiscoveryFailed(partitions []model.InvestigationPartition, run model.I
 	return failed > 0 && completed == 0
 }
 
-func (f *Factory) runPartitionSearch(ctx context.Context, run model.InvestigationRun, d model.Domain, round int, part model.InvestigationPartition, records []map[string]any, snapHash string, req InvestigationRequest) ([]detectedPattern, error) {
+func (f *Factory) runPartitionSearch(ctx context.Context, run model.InvestigationRun, d model.Domain, round int, part model.InvestigationPartition, records []map[string]any, snapHash string, req InvestigationRequest) ([]detectedPattern, int, error) {
 	if cases, err := f.ListDiscoveryCases(run.DomainID); err == nil && len(cases) > 0 && len(req.Records) == 0 {
 		records = casesToDiscoveryRecords(cases)
 		records = filterPartitionRecords(records, part)
 	}
-	_, found, err := f.RunDiscoverySpecialist(ctx, d, req, records, part.PartitionKey)
+	plan, found, err := f.RunDiscoverySpecialist(ctx, d, req, records, part.PartitionKey)
 	if err != nil {
-		return nil, err
+		return nil, plan.HypothesesTested, err
 	}
 	sort.Slice(found, func(i, j int) bool {
 		if found[i].Effect == found[j].Effect {
@@ -363,7 +367,7 @@ func (f *Factory) runPartitionSearch(ctx context.Context, run model.Investigatio
 		statement := hit.Mechanism + " " + fmt.Sprint(hit.Slice)
 		rec, inserted, err := f.RegisterHypothesis(run.DomainID, run.ID, snapHash, hit.Slice, hit.Mechanism, first(reqMeasure(req), "value"), statement, part.PartitionKey, round, false)
 		if err != nil {
-			return found, err
+			return found, plan.HypothesesTested, err
 		}
 		if !inserted && rec.Status != model.HypothesisDuplicate {
 			continue
@@ -379,7 +383,7 @@ func (f *Factory) runPartitionSearch(ctx context.Context, run model.Investigatio
 			Confidence: 1 - hit.PValue, ExecutionStatus: model.ExecutionOK, Body: statement,
 		}, false)
 	}
-	return found, nil
+	return found, plan.HypothesesTested, nil
 }
 
 func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRun, snapHash string, candidates []detectedPattern, discovery, holdout []map[string]any, snap model.DatasetSnapshot) []map[string]any {
@@ -412,9 +416,9 @@ func (f *Factory) confirmSwarmPatternVerdicts(d model.Domain, run model.Investig
 		return out
 	}
 	family, _ := f.Store.CountTriedHypotheses(run.DomainID, run.ID)
-	if family < 1 {
-		family = len(candidates)
-	}
+	// Every comparison of every round and partition counts, not only the ideas that
+	// were written down.
+	family = max(max(family, run.HypothesesTested), len(candidates))
 	raws := make([]float64, 0, len(candidates))
 	for _, cand := range candidates {
 		raws = append(raws, learning.ClampPValue(cand.PValue))
@@ -423,7 +427,7 @@ func (f *Factory) confirmSwarmPatternVerdicts(d model.Domain, run model.Investig
 	if method == "" || method == learning.DefaultCorrection {
 		method = "benjamini_yekutieli"
 	}
-	adjusted := learning.AdjustPValues(raws, method)
+	adjusted := learning.AdjustPValuesInFamily(raws, method, family)
 	ebh := learning.EBHFromP(raws, f.discoveryPolicy(d).Alpha)
 	alpha := f.discoveryPolicy(d).Alpha
 	var verdicts []map[string]any
@@ -513,7 +517,8 @@ func (f *Factory) confirmSwarmPatternVerdicts(d model.Domain, run model.Investig
 			"effect_size": cand.Effect, "p_value": cand.PValue, "adjusted_p": adjusted[i], "hypothesis_count": family,
 			"validation_status": verdict, "confirmed": verdict == "confirmed", "reason": reason,
 			"holdout": holdOK, "harm_pass": harm.Pass, "path": cand.Path, "source": discoveryFindingSource(cand.Path), "e_value": learning.PToE(cand.PValue),
-			"correction": method, "event_over": cand.EventOver,
+			"correction": method, "event_over": cand.EventOver, "query": cand.Query, "query_kind": cand.QueryKind,
+			"checks": append(append([]findingCheck{}, cand.Checks...), findingCheck{Name: "holdout", Passed: holdOK}),
 		}
 		if verdict == "confirmed" {
 			subject := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)

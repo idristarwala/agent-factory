@@ -34,7 +34,10 @@ func TestDiscoveryDoesNotTestRegimeAgainstRowsWithoutTheMeasure(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return result.Confirmed
+		if result.DetectorBaseline == nil || result.DetectorBaseline.Error != "" {
+			t.Fatalf("baseline: %#v", result.DetectorBaseline)
+		}
+		return append(append([]map[string]any{}, result.Confirmed...), result.DetectorBaseline.Confirmed...)
 	}
 	if got := run(0); len(got) != 0 {
 		t.Fatalf("a flat series must not confirm a pattern: %#v", got)

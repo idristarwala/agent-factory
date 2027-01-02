@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -86,8 +87,28 @@ func TestConfirmDiscoveryUsesLedgerAndHoldout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Detector != "engine.discovery.specialist" {
+	// The offline provider has no usable answer here, so the general scan does the work.
+	if !strings.HasPrefix(result.Detector, "engine.discovery.specialist") || strings.Contains(result.Detector, "pack_detector") {
 		t.Fatalf("detector %s", result.Detector)
+	}
+	for _, row := range result.Confirmed {
+		checks := map[string]bool{}
+		for _, check := range row["checks"].([]findingCheck) {
+			checks[check.Name] = check.Passed
+		}
+		if !checks["false_discovery"] || !checks["effect_size"] || !checks["holdout"] || !checks["replication"] {
+			t.Fatalf("a confirmed finding must record the checks behind it: %#v", row)
+		}
+		if row["path"] == discoveryPathDetector {
+			t.Fatalf("a built-in check was reported as a discovery: %#v", row)
+		}
+	}
+	base := result.DetectorBaseline
+	if base == nil || base.Error != "" || base.Detector != discoveryPathDetector || len(base.Confirmed) == 0 {
+		t.Fatalf("the built-in checks must be scored on their own: %#v", base)
+	}
+	if result.HypothesesTried <= len(result.Candidates) {
+		t.Fatalf("only %d comparisons were counted", result.HypothesesTried)
 	}
 	if len(result.Candidates) == 0 {
 		t.Fatal("expected planted candidates")
@@ -97,6 +118,45 @@ func TestConfirmDiscoveryUsesLedgerAndHoldout(t *testing.T) {
 	}
 	if len(result.Confirmed) == 0 {
 		t.Fatalf("expected holdout confirmation: %#v", result)
+	}
+}
+
+// Reporting the best of 40 stores is 40 comparisons, however few are reported.
+func TestConfirmDiscoveryCountsEveryComparisonBehindAFinding(t *testing.T) {
+	f := openProveIt(t)
+	rows := func(from, to int) []map[string]any {
+		var out []map[string]any
+		start := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+		for hour := from; hour < to; hour++ {
+			for store := 0; store < 40; store++ {
+				wait := 10 + float64((hour*7+store*13)%5)
+				if store == 17 {
+					wait += 15
+				}
+				out = append(out, map[string]any{"table": "visits", "ts": start.Add(time.Duration(hour) * time.Hour).Format(time.RFC3339), "store_id": fmt.Sprintf("S%02d", store), "wait": wait})
+			}
+		}
+		return out
+	}
+	result, err := f.ConfirmDiscovery("pattern-discovery", rows(0, 48), rows(48, 72))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.HypothesesTried < 40 {
+		t.Fatalf("only %d comparisons were counted for %d candidates", result.HypothesesTried, len(result.Candidates))
+	}
+	for _, row := range result.Candidates {
+		if row["hypotheses_tested"] != result.HypothesesTried || row["correction"] != discoveryCorrection {
+			t.Fatalf("the correction must use every comparison: %#v", row)
+		}
+	}
+	for _, row := range result.Confirmed {
+		if fmt.Sprint(row["slice"]) != "map[store_id:S17]" {
+			t.Fatalf("unexpected finding: %v %v", row["slice"], row["mechanism"])
+		}
+	}
+	if len(result.Confirmed) == 0 {
+		t.Fatal("the store that is really different must still be found")
 	}
 }
 

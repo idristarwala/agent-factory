@@ -42,6 +42,7 @@ func relatedRows(rng *rand.Rand, stores, days int, r float64, shared bool) []map
 }
 
 func TestRelatedReadingsDoNotLookLikeFindings(t *testing.T) {
+	t.Parallel()
 	const trials = 400
 	for _, tc := range []struct {
 		name   string
@@ -77,6 +78,7 @@ func TestRelatedReadingsDoNotLookLikeFindings(t *testing.T) {
 }
 
 func TestRelatedReadingsDoNotLookLikeALevelShift(t *testing.T) {
+	t.Parallel()
 	const trials = 300
 	for _, days := range []int{45, 120} {
 		rng := rand.New(rand.NewSource(3))

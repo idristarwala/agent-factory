@@ -40,10 +40,14 @@ func TestDiscoverySpecialistHoldoutReexecutesQuery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The offline provider returns no plan, so the pack detector runs and the
-	// result says so.
-	if result.Detector != "engine.discovery.specialist+pack_detector" || result.Path != "pack_detector" || result.Recovery != "pack_detector" {
+	// The pack's checks are only ever a separate baseline.
+	if strings.Contains(result.Detector, "pack_detector") || result.Path == "pack_detector" || result.Recovery == "pack_detector" {
 		t.Fatalf("detector %s path %s recovery %s", result.Detector, result.Path, result.Recovery)
+	}
+	for _, row := range append(result.Candidates, result.Confirmed...) {
+		if row["path"] == "pack_detector" || row["source"] == "pack_detector" {
+			t.Fatalf("a built-in check was reported as a discovery: %#v", row)
+		}
 	}
 }
 
@@ -122,10 +126,10 @@ func loadDiscoveryPackBySliceKeys(t *testing.T, f *engine.Factory, keys ...strin
 
 func plantedPhase13RecordsForEngine() (discovery, holdout []map[string]any) {
 	return []map[string]any{
-			{"table": "sales", "ts": "2026-03-01T00:00:00Z", "store_id": "S1", "category": "dairy", "sku": "SKU-D1", "sales_qty": 5.0},
-		}, []map[string]any{
-			{"table": "sales", "ts": "2026-03-04T00:00:00Z", "store_id": "S1", "category": "dairy", "sku": "SKU-D1", "sales_qty": 0.0},
-		}
+		{"table": "sales", "ts": "2026-03-01T00:00:00Z", "store_id": "S1", "category": "dairy", "sku": "SKU-D1", "sales_qty": 5.0},
+	}, []map[string]any{
+		{"table": "sales", "ts": "2026-03-04T00:00:00Z", "store_id": "S1", "category": "dairy", "sku": "SKU-D1", "sales_qty": 0.0},
+	}
 }
 
 func TestProveItMinNullTrialsMatchesPythonGate(t *testing.T) {
@@ -166,8 +170,8 @@ func TestConfirmDiscoveryHoldoutKeepsPostShiftDirection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Confirmed) == 0 {
-		t.Fatalf("expected directional holdout confirmation, candidates=%#v", result.Candidates)
+	if base := result.DetectorBaseline; base == nil || len(base.Confirmed) == 0 {
+		t.Fatalf("expected directional holdout confirmation, got %#v", base)
 	}
 }
 
@@ -198,14 +202,17 @@ func TestConfirmDiscoveryScansFullPartitionIncludingLaterTables(t *testing.T) {
 		t.Fatal(err)
 	}
 	found := false
-	for _, cand := range result.Candidates {
+	if result.DetectorBaseline == nil {
+		t.Fatal("the pack has built-in checks, so their score must be reported")
+	}
+	for _, cand := range result.DetectorBaseline.Candidates {
 		if fmt.Sprint(cand["mechanism"]) == "regime_shift" {
 			found = true
 			break
 		}
 	}
 	if !found {
-		t.Fatalf("expected regime_shift from later series table, got %#v", result.Candidates)
+		t.Fatalf("expected regime_shift from later series table, got %#v", result.DetectorBaseline)
 	}
 }
 

@@ -205,59 +205,6 @@ func TestDiscoverySQLAliasReadsReservedColumn(t *testing.T) {
 	}
 }
 
-func TestSameMeasureRowsUsesRecordPositionWhenIDsRepeat(t *testing.T) {
-	records := []map[string]any{
-		{"id": "1", "table": "sales", "store_id": "S2", "sales_qty": 0.0},
-		{"id": "1", "table": "tickets", "store_id": "S4", "sales_qty": 9.0},
-	}
-	sales := Pattern{Slice: map[string]any{"store_id": "S2"}, Measure: "sales_qty"}
-	tickets := Pattern{Slice: map[string]any{"store_id": "S4"}, Measure: "sales_qty"}
-	if sameMeasureRows(sales, tickets, records, "sales_qty") {
-		t.Fatal("repeated ids made different slices look like the same rows")
-	}
-	if !sameMeasureRows(sales, sales, records, "sales_qty") {
-		t.Fatal("the same slice should still match its own rows")
-	}
-}
-
-func TestOverlayKeepsModelCreditForSameTicketRows(t *testing.T) {
-	records := []map[string]any{}
-	for hour := 0; hour < 24; hour++ {
-		count := 1.0
-		if hour >= 16 && hour < 22 {
-			count = 12.0
-		}
-		records = append(records,
-			map[string]any{"id": fmt.Sprintf("t-%d", hour), "table": "tickets", "ts": fmt.Sprintf("2026-03-01T%02d:00:00Z", hour), "store_id": "S4", "pos_version": "pos-3.1", "service_node": "pos-gateway", "ticket_count": count},
-			map[string]any{"id": fmt.Sprintf("s-%d", hour), "table": "sales", "ts": fmt.Sprintf("2026-03-01T%02d:00:00Z", hour), "store_id": "S2", "sales_qty": 5.0},
-		)
-	}
-	have := []Pattern{{
-		Mechanism: "slice_difference",
-		Slice:     map[string]any{"store_id": "S4", "pos_version": "pos-3.1", "service_node": "pos-gateway"},
-		Measure:   "ticket_count",
-		Path:      "model_plan",
-		PValue:    1e-6,
-		Effect:    6,
-	}}
-	d := model.Domain{PatternVocab: model.PatternVocab{
-		SliceKeys:  []string{"store_id", "pos_version", "service_node"},
-		TimeFields: []string{"ts"},
-		Detectors: []model.PatternDetector{{
-			Mechanism: "ticket_burst_pos_version", GroupBy: []string{"store_id", "pos_version", "service_node"}, Metric: "ticket_count", Rule: "threshold_cross", Threshold: 8, MinRun: 3,
-		}},
-	}}
-	out := (&Loop{}).AddPackDetectorFindings(context.Background(), d, Request{}, records, have, "ticket_count", d.PatternVocab.SliceKeys)
-	if len(out) != 1 || out[0].Mechanism != "ticket_burst_pos_version" || out[0].Path != "pack_detector" {
-		t.Fatalf("a different mechanism on the same ticket rows must stay pack_detector: %#v", out)
-	}
-	have[0].Mechanism = "ticket_burst_pos_version"
-	out = (&Loop{}).AddPackDetectorFindings(context.Background(), d, Request{}, records, have, "ticket_count", d.PatternVocab.SliceKeys)
-	if len(out) != 1 || out[0].Path != "model_plan" || out[0].Mechanism != "ticket_burst_pos_version" {
-		t.Fatalf("the same mechanism on the same ticket rows should keep model-plan credit: %#v", out)
-	}
-}
-
 func TestExecuteTicketSQLPlanFindsBurstSlice(t *testing.T) {
 	records := []map[string]any{}
 	for hour := 0; hour < 24; hour++ {

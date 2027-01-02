@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -102,11 +103,11 @@ func TestDiscoverySpecialistRejectsMutatingSQL(t *testing.T) {
 	d := model.Domain{ID: "discover", PatternVocab: model.PatternVocab{SliceKeys: []string{"store_id"}}}
 	loop := loopWith(scripted)
 	plan, _, err := loop.RunDiscoverySpecialist(context.Background(), d, Request{Question: "bad sql"}, []map[string]any{{"id": "1", "store_id": "S1", "sales_qty": 1.0}}, "all")
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, ErrDidNotRun) {
+		t.Fatalf("a run in which nothing ran must say so, got %v", err)
 	}
-	if !plan.Recovered || plan.Recovery == "" {
-		t.Fatalf("mutating sql must recover without executing the mutation: %#v", plan)
+	if plan.StopReason != StopNoUsableAnswer || !strings.Contains(plan.OriginalError, "may only run SELECT") {
+		t.Fatalf("mutating sql must be refused with its reason: %#v", plan)
 	}
 	if strings.Contains(strings.ToLower(plan.SQL), "delete") {
 		t.Fatalf("recovered plan still carries mutating sql: %#v", plan)
@@ -162,7 +163,7 @@ result = findings
 	}
 }
 
-func TestDiscoverySpecialistRecoversInvalidSQL(t *testing.T) {
+func TestDiscoverySpecialistReportsInvalidSQL(t *testing.T) {
 	scripted := scriptedDiscoveryProvider{plan: map[string]any{
 		"kind": "sql",
 		"sql":  "SELECT * FROM table",
@@ -170,15 +171,15 @@ func TestDiscoverySpecialistRecoversInvalidSQL(t *testing.T) {
 	d := model.Domain{ID: "discover", PatternVocab: model.PatternVocab{SliceKeys: []string{"store_id", "sku"}}}
 	loop := loopWith(scripted)
 	plan, _, err := loop.RunDiscoverySpecialist(context.Background(), d, Request{Question: "sql", Measures: []string{"sales_qty"}}, discoveryStarlarkFixtureRecords(), "all")
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, ErrDidNotRun) {
+		t.Fatalf("a run in which nothing ran must say so, got %v", err)
 	}
-	if !plan.Recovered {
-		t.Fatalf("invalid sql should recover: %#v", plan)
+	if plan.StopReason != StopNoUsableAnswer || !strings.Contains(plan.OriginalError, "syntax error") {
+		t.Fatalf("invalid sql must be reported with its reason: %#v", plan)
 	}
 }
 
-func TestDiscoverySpecialistRecoversMissingStarlarkResult(t *testing.T) {
+func TestDiscoverySpecialistReportsMissingStarlarkResult(t *testing.T) {
 	scripted := scriptedDiscoveryProvider{plan: map[string]any{
 		"kind":     "starlark",
 		"starlark": "x = 1\nresult = None",
@@ -186,10 +187,10 @@ func TestDiscoverySpecialistRecoversMissingStarlarkResult(t *testing.T) {
 	d := model.Domain{ID: "discover", PatternVocab: model.PatternVocab{SliceKeys: []string{"store_id", "sku"}}}
 	loop := loopWith(scripted)
 	plan, _, err := loop.RunDiscoverySpecialist(context.Background(), d, Request{Question: "missing", Measures: []string{"sales_qty"}}, discoveryStarlarkFixtureRecords(), "all")
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, ErrDidNotRun) {
+		t.Fatalf("a run in which nothing ran must say so, got %v", err)
 	}
-	if !plan.Recovered || !strings.Contains(plan.OriginalError, "no result") {
-		t.Fatalf("missing result should recover: %#v", plan)
+	if plan.StopReason != StopNoUsableAnswer || !strings.Contains(plan.OriginalError, "no result") {
+		t.Fatalf("a missing result must be reported with its reason: %#v", plan)
 	}
 }

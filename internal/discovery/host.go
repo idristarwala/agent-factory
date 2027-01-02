@@ -28,6 +28,9 @@ type Request struct {
 	Temperature     *float64
 	TemperatureSet  bool
 	Seed            int64
+	// MaxPromptTokens caps what one turn sends to the model. Zero means
+	// DefaultPromptTokens.
+	MaxPromptTokens int
 }
 
 // Tool is one read-only scan tool the discovery loop may call.
@@ -48,7 +51,7 @@ type Host interface {
 	RecordEvent(kind string, payload map[string]any)
 }
 
-// Loop runs detectors, profiling, and the bounded hypothesis loop.
+// Loop runs profiling, the bounded hypothesis loop, and the detector baseline.
 type Loop struct {
 	Host Host
 
