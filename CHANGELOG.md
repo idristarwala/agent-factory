@@ -50,6 +50,7 @@
 
 ### Store
 
+- `RotateSecrets` updates each `inbound_triggers` row by `tenant_id` and `id`, so two tenants that share a trigger id keep their own webhook secrets. See #928.
 - Scheduler lease heartbeats, renewals, and releases now require the matching fencing token. A stale holder cannot extend or delete a newer lease. The retention loop uses a fencing token that is unique per process start. See #906.
 - PostgreSQL `ClaimWork` now emits `LIMIT 1 FOR UPDATE SKIP LOCKED`. Completing, failing, dead-lettering, and renewing a work lease update `work_queue` only when the fencing token still matches, so a stale worker cannot overwrite a job another worker has claimed. See #926.
 - Schema version 26 adds the append-only `outcome_audit` hash chain used by outcome-grounded autonomy. SQLite and PostgreSQL both migrate it up and down. See #673.
