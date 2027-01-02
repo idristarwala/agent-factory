@@ -12,6 +12,15 @@ import (
 
 const defaultTrustAgent = "worker"
 
+// normalizeToolTier trims a declared tier and accepts "not-yet" for "not_yet".
+func normalizeToolTier(tier string) string {
+	tier = strings.TrimSpace(tier)
+	if tier == "not-yet" {
+		return model.ToolTierNotYet
+	}
+	return tier
+}
+
 func normalizeTrustLadder(cfg model.TrustLadderConfig) model.TrustLadderConfig {
 	if cfg.PromoteAfterSuccesses <= 0 {
 		cfg.PromoteAfterSuccesses = 3
@@ -19,11 +28,9 @@ func normalizeTrustLadder(cfg model.TrustLadderConfig) model.TrustLadderConfig {
 	if cfg.MaxFailures <= 0 {
 		cfg.MaxFailures = 2
 	}
-	switch strings.TrimSpace(cfg.DefaultTier) {
-	case model.ToolTierAllowed, model.ToolTierNotYet, model.ToolTierNever, "not-yet":
-		if cfg.DefaultTier == "not-yet" {
-			cfg.DefaultTier = model.ToolTierNotYet
-		}
+	switch tier := normalizeToolTier(cfg.DefaultTier); tier {
+	case model.ToolTierAllowed, model.ToolTierNotYet, model.ToolTierNever:
+		cfg.DefaultTier = tier
 	default:
 		if cfg.Enabled {
 			cfg.DefaultTier = model.ToolTierAllowed
@@ -58,8 +65,8 @@ func normalizeTrustLadder(cfg model.TrustLadderConfig) model.TrustLadderConfig {
 
 func trustLadderActive(d model.Domain) bool {
 	cfg := d.TrustLadder
-	tier := strings.TrimSpace(cfg.DefaultTier)
-	return cfg.Enabled || len(cfg.Tools) > 0 || len(cfg.Never) > 0 || tier == model.ToolTierNotYet || tier == model.ToolTierNever || tier == "not-yet"
+	tier := normalizeToolTier(cfg.DefaultTier)
+	return cfg.Enabled || len(cfg.Tools) > 0 || len(cfg.Never) > 0 || tier == model.ToolTierNotYet || tier == model.ToolTierNever
 }
 
 func declaredToolTier(d model.Domain, toolName string) string {
@@ -71,9 +78,9 @@ func declaredToolTier(d model.Domain, toolName string) string {
 		}
 	}
 	if tier, ok := cfg.Tools[name]; ok {
-		switch strings.TrimSpace(tier) {
+		switch tier = normalizeToolTier(tier); tier {
 		case model.ToolTierAllowed, model.ToolTierNotYet, model.ToolTierNever:
-			return strings.TrimSpace(tier)
+			return tier
 		}
 	}
 	if !trustLadderActive(d) {
@@ -311,21 +318,8 @@ func toolLooksDestructive(d model.Domain, toolName string, args map[string]any) 
 	return false
 }
 
-func actionCostUSD(action model.Action, content map[string]any) float64 {
-	for _, key := range []string{"cost", "cost_usd", "amount", "price", "usd"} {
-		if v, ok := content[key]; ok {
-			switch n := v.(type) {
-			case float64:
-				return n
-			case int:
-				return float64(n)
-			case int64:
-				return float64(n)
-			}
-		}
-	}
-	_ = action
-	return 0
+func actionCostUSD(content map[string]any) float64 {
+	return SpendAmount(content, "cost", "cost_usd", "amount", "price", "usd")
 }
 
 func (s *Service) RequireDestructiveApproval(ctx context.Context, c model.Case, d model.Domain, proposal destructiveProposal) error {

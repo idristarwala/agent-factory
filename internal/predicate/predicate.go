@@ -378,9 +378,25 @@ func evalQuant(expr Expr, ctx Context) Result {
 }
 
 func evalLeaf(expr Expr, ctx Context) Result {
-	left, found, unknown := lookup(ctx, firstNonEmpty(expr.Field, expr.Left))
+	path := firstNonEmpty(expr.Field, expr.Left)
+	left, found, unknown := lookup(ctx, path)
 	if unknown {
+		if secretPresent(ctx, path) {
+			switch expr.Op {
+			case "required", "present":
+				return Result{OK: true, Detail: path + " is present"}
+			case "missing", "absent":
+				return Result{Detail: path + " is present"}
+			}
+			return Result{Unknown: true, Detail: path + " is secret and cannot be read"}
+		}
 		return Result{Unknown: true, Detail: expr.Field + " is unknown"}
+	}
+	if expr.Right != "" {
+		// A value that cannot be read must not count as a different value.
+		if _, _, unknown := lookup(ctx, expr.Right); unknown {
+			return Result{Unknown: true, Detail: expr.Right + " is unknown"}
+		}
 	}
 	switch expr.Op {
 	case "required", "present":
@@ -637,6 +653,10 @@ func compareFloat(lv float64, op string, rv float64, label string) Result {
 		if lv == rv {
 			return Result{OK: true, Detail: fmt.Sprintf("%s == %v", label, rv)}
 		}
+	case "neq":
+		if lv != rv {
+			return Result{OK: true, Detail: fmt.Sprintf("%s != %v", label, rv)}
+		}
 	}
 	return Result{Detail: fmt.Sprintf("%s is %v, must be %s %v", label, lv, op, rv)}
 }
@@ -677,8 +697,14 @@ func lookup(ctx Context, path string) (any, bool, bool) {
 		if v, ok := mapLookup(proposalMap(ctx), trimmed); ok {
 			return v, true, false
 		}
-		if ns == "answer" || trimmed == "" {
+		if trimmed == "" {
 			return ctx.Answer, ctx.Answer != nil, false
+		}
+		if ns == "answer" {
+			if answer, ok := ctx.Answer.(map[string]any); ok {
+				v, found := mapLookup(answer, trimmed)
+				return v, found, false
+			}
 		}
 		return nil, false, false
 	case "input":
@@ -713,13 +739,34 @@ func lookup(ctx Context, path string) (any, bool, bool) {
 	if v, ok := mapLookup(ctx.Input, path); ok {
 		return v, true, false
 	}
-	if v, ok := mapLookup(ctx.Evidence, path); ok {
-		return v, true, false
-	}
 	return lookupEvidence(ctx, path)
 }
 
+// secretFact finds a secret fact that holds path. A secret that is absent has
+// no value to protect.
+func secretFact(ctx Context, path string) (Fact, bool) {
+	for _, fact := range ctx.Facts {
+		if fact.Secret && !fact.Removed && fact.Status != "absent" &&
+			(path == fact.Name || strings.HasPrefix(path, fact.Name+".")) {
+			return fact, true
+		}
+	}
+	return Fact{}, false
+}
+
+// secretPresent reports whether path names a whole secret fact that is present.
+func secretPresent(ctx Context, path string) bool {
+	path = strings.TrimPrefix(strings.TrimSpace(path), "evidence.")
+	fact, ok := secretFact(ctx, path)
+	return ok && fact.Name == path && fact.Status == "present"
+}
+
+// lookupEvidence reads one evidence value. A secret value reads as unknown in a
+// check. A scope goes on as if the secret were not there.
 func lookupEvidence(ctx Context, path string) (any, bool, bool) {
+	if _, ok := secretFact(ctx, path); ok {
+		return nil, false, !ctx.ScopeMode
+	}
 	if v, ok := mapLookup(ctx.Evidence, path); ok {
 		return v, true, false
 	}

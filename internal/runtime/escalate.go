@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"context"
 	"fmt"
 	"strings"
 
@@ -112,7 +111,7 @@ func (r *Runner) MaybeEscalate(c model.Case, d model.Domain, req providers.Reque
 	if target.Name() == "offline" {
 		resp, err = r.host.Complete(d, reviseReq, facts, lessons)
 	} else {
-		resp, err = target.Complete(context.Background(), reviseReq)
+		resp, err = target.Complete(providers.WithCallReason(r.live(c.ID), "escalation:"+trigger), reviseReq)
 		r.host.RecordModelCall(d.ID, "escalation", target, resp)
 	}
 	if err != nil {

@@ -6,14 +6,16 @@ from __future__ import annotations
 import csv
 import json
 import os
-import subprocess
-import tempfile
+import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parents[1]
+sys.path.insert(0, str(REPO / "benchmarks"))
+
+from integrity.seal import Seal  # noqa: E402
 
 
 def planted_records() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -152,20 +154,10 @@ def _binary() -> Path | None:
     return None
 
 
-def _run_discover(binary: Path, discovery: list[dict[str, Any]], holdout: list[dict[str, Any]], work: Path) -> dict[str, Any]:
-    rec = work / "discovery.json"
-    hol = work / "holdout.json"
-    rec.write_text(json.dumps(discovery), encoding="utf-8")
-    hol.write_text(json.dumps(holdout), encoding="utf-8")
-    env = os.environ.copy()
-    env["AGENT_FACTORY_DB"] = str(work / "path-metrics.db")
-    proc = subprocess.run(
-        [str(binary), "proveit", "discover", "--domain", "pattern-discovery", "--records", str(rec), "--holdout", str(hol)],
-        cwd=str(work),
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
+def _run_discover(seal: Seal, discovery: list[dict[str, Any]], holdout: list[dict[str, Any]]) -> dict[str, Any]:
+    proc = seal.run(
+        ["proveit", "discover", "--domain", "pattern-discovery", "--records", "{discovery.json}", "--holdout", "{confirm.json}"],
+        {"discovery.json": discovery, "confirm.json": holdout},
     )
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip() or proc.stdout.strip() or "proveit discover failed")
@@ -268,17 +260,15 @@ def report(binary: Path | None = None) -> dict[str, Any]:
     by_path: dict[str, dict[str, float]] = defaultdict(lambda: {"planted_runs": 0, "null_runs": 0, "hits": 0, "false_discoveries": 0, "confirmed": 0})
     by_source: dict[str, dict[str, float]] = {}
     engine_ran = False
+    integrity: dict[str, Any] = {}
     planted_result: dict[str, Any] = {}
     null_result: dict[str, Any] = {}
     if binary is not None:
-        with tempfile.TemporaryDirectory() as tmp:
-            work = Path(tmp)
-            planted_work = work / "planted"
-            planted_work.mkdir()
-            planted_result = _run_discover(binary, planted_discovery, planted_holdout, planted_work)
-            null_work = work / "null"
-            null_work.mkdir()
-            null_result = _run_discover(binary, null, null_holdout, null_work)
+        with Seal(binary) as seal:
+            seal.hold(labels)
+            planted_result = _run_discover(seal, planted_discovery, planted_holdout)
+            null_result = _run_discover(seal, null, null_holdout)
+            integrity = seal.audit()
             engine_ran = True
             planted_path = _path_of(planted_result)
             null_path = _path_of(null_result)
@@ -315,6 +305,7 @@ def report(binary: Path | None = None) -> dict[str, Any]:
         "offline": True,
         "llm_calls": 0,
         "engine_ran": engine_ran,
+        "integrity": integrity,
         "by_path": {},
         "by_source": by_source,
         "model_plan_recall": (by_source.get("model_plan") or {}).get("recall", 0.0),

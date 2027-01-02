@@ -75,9 +75,6 @@ func PathForWrite(root, candidate string) (string, error) {
 	if root == "" {
 		return "", errs.Refuse("HTTP path loads require AGENT_FACTORY_ALLOWED_ROOT; send an inline payload")
 	}
-	if _, err := os.Lstat(candidate); err == nil {
-		return Path(root, candidate)
-	}
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
 		return "", errs.Refuse("allowed root is invalid")
@@ -93,6 +90,9 @@ func PathForWrite(root, candidate string) (string, error) {
 	absPath, err := filepath.Abs(joined)
 	if err != nil {
 		return "", errs.Refuse("path is invalid")
+	}
+	if _, err := os.Lstat(absPath); err == nil {
+		return Path(resolvedRoot, candidate)
 	}
 	ancestor := absPath
 	var missing []string

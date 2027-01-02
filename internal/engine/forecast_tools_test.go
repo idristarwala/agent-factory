@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -60,7 +61,7 @@ func TestOnlyOfferedForecastToolsRun(t *testing.T) {
 	f := openTrustFactory(t)
 	d := model.Domain{ID: "weekly", PatternVocab: model.PatternVocab{Tasks: []string{"forecasting"}, Tools: []string{forecast.ToolForecastSeries}}}
 	call := func(tools []registeredTool, name string) model.ToolTrace {
-		return f.executeToolCall(liveContext(), model.Case{ID: "c1", DomainID: d.ID}, d, tools, providers.ToolCall{
+		return f.executeToolCall(context.Background(), model.Case{ID: "c1", DomainID: d.ID}, d, tools, providers.ToolCall{
 			ID: "t1", Function: providers.ToolCallFunction{Name: name, Arguments: `{"values":[1,2,3,4,5,6],"horizon":2}`}}, 1, nil, nil)
 	}
 	offered := f.domainForecastTools(d)
@@ -105,7 +106,7 @@ func TestSeriesByNameKeepsEvidenceStates(t *testing.T) {
 	}
 	c := model.Case{ID: "c1", SnapshotID: "s1", Input: map[string]any{"stock": "9, 9", "margin": "6, 6", "week": "1, 2"}}
 	fill := func(name string) (map[string]any, error) {
-		return f.fillSeries(liveContext(), c, map[string]any{"values_from": name})
+		return f.fillSeries(context.Background(), c, map[string]any{"values_from": name})
 	}
 	for _, name := range []string{"sales", "week"} {
 		if got, err := fill(name); err != nil || got["values"] == nil {

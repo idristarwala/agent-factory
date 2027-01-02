@@ -86,19 +86,19 @@ func TestTrustTierEnforcement(t *testing.T) {
 		Never: []string{"wipe"},
 	}, model.CriticConfig{})
 	tools := trustTools()
-	allowed := f.executeToolCall(liveContext(), model.Case{ID: "c-allow", DomainID: d.ID}, d, tools, providers.ToolCall{
+	allowed := f.executeToolCall(context.Background(), model.Case{ID: "c-allow", DomainID: d.ID}, d, tools, providers.ToolCall{
 		ID: "t1", Function: providers.ToolCallFunction{Name: "lookup", Arguments: `{}`},
 	}, 1, nil, nil)
 	if allowed.IsError && strings.Contains(fmt.Sprint(allowed.Result), "never") {
 		t.Fatalf("allowed tool refused: %#v", allowed)
 	}
-	notYet := f.executeToolCall(liveContext(), model.Case{ID: "c-not", DomainID: d.ID}, d, tools, providers.ToolCall{
+	notYet := f.executeToolCall(context.Background(), model.Case{ID: "c-not", DomainID: d.ID}, d, tools, providers.ToolCall{
 		ID: "t2", Function: providers.ToolCallFunction{Name: "draft", Arguments: `{}`},
 	}, 1, nil, nil)
 	if notYet.IsError && strings.Contains(fmt.Sprint(notYet.Result), "not-yet") {
 		t.Fatalf("not-yet tool refused under allow dispatch: %#v", notYet)
 	}
-	never := f.executeToolCall(liveContext(), model.Case{ID: "c-never", DomainID: d.ID}, d, tools, providers.ToolCall{
+	never := f.executeToolCall(context.Background(), model.Case{ID: "c-never", DomainID: d.ID}, d, tools, providers.ToolCall{
 		ID: "t3", Function: providers.ToolCallFunction{Name: "wipe", Arguments: `{}`},
 	}, 1, nil, nil)
 	if !never.IsError || !strings.Contains(fmt.Sprint(never.Result), "never") {
@@ -107,7 +107,7 @@ func TestTrustTierEnforcement(t *testing.T) {
 	dDeny := defineTrustDomain(t, f, model.GovernanceAutonomous, model.TrustLadderConfig{
 		Enabled: true, Tools: map[string]string{"draft": model.ToolTierNotYet}, NotYetDispatch: model.NotYetDispatchDeny,
 	}, model.CriticConfig{})
-	denied := f.executeToolCall(liveContext(), model.Case{ID: "c-deny", DomainID: dDeny.ID}, dDeny, tools, providers.ToolCall{
+	denied := f.executeToolCall(context.Background(), model.Case{ID: "c-deny", DomainID: dDeny.ID}, dDeny, tools, providers.ToolCall{
 		ID: "t4", Function: providers.ToolCallFunction{Name: "draft", Arguments: `{}`},
 	}, 1, nil, nil)
 	if !denied.IsError || !strings.Contains(fmt.Sprint(denied.Result), "not-yet") {
@@ -181,7 +181,7 @@ func TestSecretScanRepresentativeAndFalsePositives(t *testing.T) {
 
 	f := openTrustFactory(t)
 	d := defineTrustDomain(t, f, "", model.TrustLadderConfig{Enabled: true, SecretPolicy: model.SecretPolicyBlock, Tools: map[string]string{"lookup": model.ToolTierAllowed}}, model.CriticConfig{})
-	trace := f.executeToolCall(liveContext(), model.Case{ID: "c-sec", DomainID: d.ID}, d, trustTools(), providers.ToolCall{
+	trace := f.executeToolCall(context.Background(), model.Case{ID: "c-sec", DomainID: d.ID}, d, trustTools(), providers.ToolCall{
 		ID: "t-sec", Function: providers.ToolCallFunction{Name: "lookup", Arguments: `{"api_key":"abcd1234secret"}`},
 	}, 1, nil, nil)
 	if !trace.IsError || !strings.Contains(fmt.Sprint(trace.Result), "secret") {
@@ -196,7 +196,7 @@ func TestDestructiveApprovalByGovernanceMode(t *testing.T) {
 	for _, mode := range []string{model.GovernanceHybrid, model.GovernanceHumanGoverned} {
 		f := openTrustFactory(t)
 		d := defineTrustDomain(t, f, mode, model.TrustLadderConfig{Enabled: true, Tools: map[string]string{"send": model.ToolTierAllowed}}, model.CriticConfig{})
-		trace := f.executeToolCall(liveContext(), model.Case{ID: "c-" + mode, DomainID: d.ID}, d, trustTools(), providers.ToolCall{
+		trace := f.executeToolCall(context.Background(), model.Case{ID: "c-" + mode, DomainID: d.ID}, d, trustTools(), providers.ToolCall{
 			ID: "t-send", Function: providers.ToolCallFunction{Name: "send", Arguments: `{}`},
 		}, 1, nil, nil)
 		payload, ok := parseDeferredResult(trace.Result)
@@ -212,7 +212,7 @@ func TestDestructiveApprovalByGovernanceMode(t *testing.T) {
 	d := defineTrustDomain(t, f, model.GovernanceAutonomous, model.TrustLadderConfig{
 		Enabled: true, DestructivePolicy: model.DestructivePolicyAllow, Tools: map[string]string{"send": model.ToolTierAllowed},
 	}, model.CriticConfig{})
-	trace := f.executeToolCall(liveContext(), model.Case{ID: "c-auto", DomainID: d.ID}, d, trustTools(), providers.ToolCall{
+	trace := f.executeToolCall(context.Background(), model.Case{ID: "c-auto", DomainID: d.ID}, d, trustTools(), providers.ToolCall{
 		ID: "t-auto", Function: providers.ToolCallFunction{Name: "send", Arguments: `{}`},
 	}, 1, nil, nil)
 	if _, paused := parseDeferredResult(trace.Result); paused {
@@ -227,7 +227,7 @@ func TestDestructiveApprovalByGovernanceMode(t *testing.T) {
 	dDefault := defineTrustDomain(t, fDefault, model.GovernanceAutonomous, model.TrustLadderConfig{
 		Enabled: true, Tools: map[string]string{"send": model.ToolTierAllowed},
 	}, model.CriticConfig{})
-	deniedDefault := fDefault.executeToolCall(liveContext(), model.Case{ID: "c-default", DomainID: dDefault.ID}, dDefault, trustTools(), providers.ToolCall{
+	deniedDefault := fDefault.executeToolCall(context.Background(), model.Case{ID: "c-default", DomainID: dDefault.ID}, dDefault, trustTools(), providers.ToolCall{
 		ID: "t-default", Function: providers.ToolCallFunction{Name: "send", Arguments: `{}`},
 	}, 1, nil, nil)
 	if _, paused := parseDeferredResult(deniedDefault.Result); paused {
@@ -241,7 +241,7 @@ func TestDestructiveApprovalByGovernanceMode(t *testing.T) {
 	dDeny := defineTrustDomain(t, fDeny, model.GovernanceAutonomous, model.TrustLadderConfig{
 		Enabled: true, DestructivePolicy: model.DestructivePolicyDeny, Tools: map[string]string{"send": model.ToolTierAllowed},
 	}, model.CriticConfig{})
-	denied := fDeny.executeToolCall(liveContext(), model.Case{ID: "c-deny-auto", DomainID: dDeny.ID}, dDeny, trustTools(), providers.ToolCall{
+	denied := fDeny.executeToolCall(context.Background(), model.Case{ID: "c-deny-auto", DomainID: dDeny.ID}, dDeny, trustTools(), providers.ToolCall{
 		ID: "t-deny", Function: providers.ToolCallFunction{Name: "send", Arguments: `{}`},
 	}, 1, nil, nil)
 	if _, paused := parseDeferredResult(denied.Result); paused {

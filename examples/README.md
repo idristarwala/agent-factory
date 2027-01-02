@@ -10,6 +10,8 @@ Each folder is a complete domain. Copy one as a starting point for your own.
 | `price-records/` | one SKU with named price fields | update a catalog price |
 | `exception-sensing/` | one operational exception record | record a finding |
 
+`tracing/` holds Docker Compose files for Langfuse, Jaeger, and Grafana Tempo. See [Tracing](../docs/tracing.md).
+
 ## Layout
 
 - `domain.yaml` — goal, answers, authorities, limits

@@ -136,55 +136,59 @@ type StockoutWindow struct {
 // ImputeStockouts flags zero-sales with zero inventory and imputes demand from
 // nearby in-stock periods. Censored points are never treated as true zeros.
 func ImputeStockouts(sales, inventory []float64) (imputed []float64, windows []StockoutWindow, flags []bool) {
+	return imputeStockouts(sales, inventory, 4)
+}
+
+// ImputeStockoutsFromPast uses only the periods before each stockout, for
+// forecasts made at an origin inside the series. A stockout with no earlier
+// in-stock period keeps its zero and its flag.
+func ImputeStockoutsFromPast(sales, inventory []float64) (imputed []float64, windows []StockoutWindow, flags []bool) {
+	return imputeStockouts(sales, inventory, 0)
+}
+
+func imputeStockouts(sales, inventory []float64, later int) (imputed []float64, windows []StockoutWindow, flags []bool) {
 	n := len(sales)
 	imputed = copyFloats(sales)
 	flags = make([]bool, n)
 	if len(inventory) != n {
 		return imputed, nil, flags
 	}
-	inWindow := false
-	start := 0
-	for i := 0; i < n; i++ {
-		censored := sales[i] == 0 && inventory[i] <= 0
-		flags[i] = censored
-		if censored && !inWindow {
-			inWindow = true
-			start = i
+	// Flag every stockout first, so a later one is not read as zero demand.
+	for i := range flags {
+		flags[i] = sales[i] == 0 && inventory[i] <= 0
+	}
+	for start := 0; start < n; start++ {
+		if !flags[start] {
+			continue
 		}
-		if inWindow && (!censored || i == n-1) {
-			end := i - 1
-			if censored && i == n-1 {
-				end = i
-			}
-			if end >= start {
-				windows = append(windows, StockoutWindow{Start: start, End: end})
-				fill := neighborDemand(sales, flags, start, end)
-				for j := start; j <= end; j++ {
-					imputed[j] = fill
-				}
-			}
-			inWindow = false
+		end := start
+		for end+1 < n && flags[end+1] {
+			end++
 		}
+		windows = append(windows, StockoutWindow{Start: start, End: end})
+		fill := neighborDemand(sales, flags, start, end, later)
+		for j := start; j <= end; j++ {
+			imputed[j] = fill
+		}
+		start = end
 	}
 	return imputed, windows, flags
 }
 
-func neighborDemand(sales []float64, censored []bool, start, end int) float64 {
+// neighborDemand averages up to four in-stock periods before the stockout, and
+// then later ones until there are 4+later in all. later is 0 when the periods
+// after the stockout are not known yet.
+func neighborDemand(sales []float64, censored []bool, start, end, later int) float64 {
 	var vals []float64
 	for i := start - 1; i >= 0 && len(vals) < 4; i-- {
-		if i < len(censored) && censored[i] {
-			continue
+		if !censored[i] {
+			vals = append(vals, sales[i])
 		}
-		vals = append(vals, sales[i])
 	}
-	for i := end + 1; i < len(sales) && len(vals) < 8; i++ {
-		if i < len(censored) && censored[i] {
-			continue
+	for i := end + 1; later > 0 && i < len(sales) && len(vals) < 4+later; i++ {
+		if !censored[i] {
+			vals = append(vals, sales[i])
 		}
-		vals = append(vals, sales[i])
-	}
-	if len(vals) == 0 {
-		return 0
 	}
 	return math.Max(0, mean(vals))
 }

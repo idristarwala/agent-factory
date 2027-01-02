@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -68,7 +67,7 @@ func leaseEnvToken(tenant, provider string) string {
 func (f *Factory) storedLeaseAccessToken(tenant, domain, provider string) (string, error) {
 	view := f
 	if f.Store != nil {
-		view = f.WithTenant(store.WithTenant(context.Background(), tenant))
+		view = f.WithTenant(store.WithTenant(f.baseContext(), tenant))
 	}
 	if view == nil || view.Store == nil {
 		return "", nil
@@ -194,6 +193,12 @@ func (f *Factory) attachMCPLease(d model.Domain, server domains.MCPServer, clien
 		return
 	}
 	client.CommandPolicy = commandPolicyFromDomain(d)
+	client.OnCommandDecision = func(decision confine.CommandDecision) {
+		f.event("mcp_command_policy", map[string]any{
+			"domain_id": d.ID, "server": server.Name, "action": decision.Action,
+			"commands": decision.Commands, "reason": decision.Reason,
+		})
+	}
 	broker := f.ensureBroker()
 	if broker == nil {
 		return

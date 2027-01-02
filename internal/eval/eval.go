@@ -16,6 +16,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/engine"
+	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/source"
@@ -414,7 +415,7 @@ func gate(dbDir string, start int, kind, statement string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if (evidence["verdict"] == "supports" || evidence["verdict"] == "passed" || evidence["verdict"] == "passed_no_regressions") && asFloat(evidence["harm"]) <= 0.08 {
+	if learning.PassingAssessment(fmt.Sprint(evidence["verdict"])) && asFloat(evidence["harm"]) <= 0.08 {
 		if _, err := f.PreviewActivation(lesson.ID, nil, nil, nil, nil, nil, nil); err != nil {
 			return "held", nil
 		}
@@ -493,6 +494,7 @@ func settlePlantedCase(f *engine.Factory, domainID, actorID, itemID string, list
 	if decID := fmt.Sprint(got["decision_id"]); decID != "" && decID != "<nil>" {
 		dec, _ := f.Store.Get("decision", decID)
 		dec["confirmed_answer"] = truth
+		//invariant:allow strictwrites -- evaluation data, and no other worker is running
 		_ = f.Store.Put("decision", decID, dec)
 	}
 	return c.ID

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/codemode"
@@ -36,9 +37,18 @@ func (r *Runner) CodeModeTool(d model.Domain) RegisteredTool {
 	})
 }
 
+// RunCodeMode runs one script over the offered read-only tools.
 func (r *Runner) RunCodeMode(ctx context.Context, c model.Case, d model.Domain, tools []RegisteredTool, script string, turn int, lessons []model.Lesson, rt *CapabilityRuntime) (any, error) {
+	result, _, err := r.runCodeMode(ctx, c, d, tools, script, turn, lessons, rt)
+	return result, err
+}
+
+// runCodeMode also reports whether the script read from an outside tool.
+func (r *Runner) runCodeMode(ctx context.Context, c model.Case, d model.Domain, tools []RegisteredTool, script string, turn int, lessons []model.Lesson, rt *CapabilityRuntime) (any, bool, error) {
+	// A script that timed out can still be finishing a call.
+	var outside atomic.Bool
 	if !d.CodeMode.Enabled {
-		return nil, fmt.Errorf("code_mode is not enabled for this domain")
+		return nil, false, fmt.Errorf("code_mode is not enabled for this domain")
 	}
 	allowed := make([]string, 0, len(tools))
 	for _, tool := range tools {
@@ -57,19 +67,39 @@ func (r *Runner) RunCodeMode(ctx context.Context, c model.Case, d model.Domain, 
 			ID: "codemode-" + name, Type: "function",
 			Function: providers.ToolCallFunction{Name: name, Arguments: string(raw)},
 		}, turn, lessons, rt)
+		if trace.Untrusted {
+			outside.Store(true)
+		}
+		r.refuseDeferred(c, &trace)
 		if trace.IsError {
 			return nil, fmt.Errorf("%v", trace.Result)
 		}
 		return trace.Result, nil
 	}
 	timeout := time.Duration(d.CodeMode.TimeoutMS) * time.Millisecond
-	result, err := codemode.Run(context.Background(), script, allowed, host, codemode.Limits{
+	var granted []string
+	if d.CodeMode.GrantedModules != nil {
+		granted = d.CodeMode.GrantedModules
+	} else if d.PatternVocab.Tools != nil {
+		granted = []string{}
+		for _, name := range d.PatternVocab.Tools {
+			if codemode.IsKnownModule(name) {
+				granted = append(granted, name)
+			}
+		}
+	}
+	var embedder codemode.TextEmbedder
+	if eh, ok := r.host.(interface{ TextEmbedder() codemode.TextEmbedder }); ok {
+		embedder = eh.TextEmbedder()
+	}
+	result, err := codemode.Run(ctx, script, allowed, host, codemode.Limits{
 		Timeout: timeout, CPUSeconds: d.CodeMode.CPUSeconds, MemoryMB: d.CodeMode.MemoryMB,
 		MaxSteps: d.CodeMode.MaxSteps, MaxRows: d.CodeMode.MaxRows, Analytics: d.CodeMode.Analytics,
+		GrantedModules: granted, Embedder: embedder,
 	})
 	if err != nil {
-		return nil, err
+		return nil, outside.Load(), err
 	}
 	r.host.Event("code_mode", map[string]any{"case_id": c.ID, "steps": result.Steps, "calls": len(result.Calls)})
-	return result.Value, nil
+	return result.Value, outside.Load(), nil
 }

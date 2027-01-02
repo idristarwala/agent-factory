@@ -117,6 +117,9 @@ func TestADesignThatBeatsTodayMeetsTheGoal(t *testing.T) {
 	if build.Status != model.SwarmBuildReady || build.GoalMet == nil || !*build.GoalMet {
 		t.Fatalf("a design that beats today should meet the goal: %s %+v", build.Reason, build.Single)
 	}
+	if !strings.Contains(build.Reason, "repeating today's value is ") || !strings.Contains(build.Reason, "close, skill ") {
+		t.Fatalf("the summary leaves the baseline out: %s", build.Reason)
+	}
 	if build.Skill == nil || build.DesignRate == nil || build.BaselineRate == nil || *build.Skill < 0.10 || *build.DesignRate <= *build.BaselineRate {
 		t.Fatalf("design %v baseline %v skill %v", build.DesignRate, build.BaselineRate, build.Skill)
 	}

@@ -10,11 +10,11 @@ import (
 )
 
 func (s *Service) Observe(caseID string, names []string) (model.Snapshot, error) {
-	return s.observe(liveContext(), caseID, names, nil)
+	return s.observe(s.caseContext(caseID), caseID, names, nil)
 }
 
 func (s *Service) ObserveRecords(caseID string, records []InlineEvidence) (model.Snapshot, error) {
-	return s.observe(liveContext(), caseID, nil, records)
+	return s.observe(s.caseContext(caseID), caseID, nil, records)
 }
 
 // ObserveCase records a snapshot for a case.
@@ -57,7 +57,7 @@ func (s *Service) observe(ctx context.Context, caseID string, names []string, re
 		ev := model.Evidence{
 			ID: ids.New("ev"), CaseID: c.ID, Name: lookup.Name, Value: lookup.Value, Source: lookup.Source,
 			ObservedAt: now, Status: lookup.Status, Sensitivity: lookup.Sensitivity, Provenance: lookup.Provenance, CopiedFrom: lookup.CopiedFrom,
-			RowCount: lookup.RowCount, Truncated: lookup.Truncated, Complete: lookup.Complete, NextCursor: lookup.NextCursor, Warning: lookup.Warning,
+			RowCount: lookup.RowCount, Truncated: lookup.Truncated, Complete: lookup.Complete, NextCursor: lookup.NextCursor, Warning: lookup.Warning, Untrusted: lookup.Untrusted,
 		}
 		if ev.Sensitivity == "" {
 			ev.Sensitivity = model.SensitivityInternal
@@ -94,17 +94,17 @@ func (s *Service) observe(ctx context.Context, caseID string, names []string, re
 				return model.Snapshot{}, err
 			}
 		}
-		s.rememberSubmittedEvidence(&c, records)
+		s.rememberSubmittedEvidence(&c, records, now)
 	} else {
 		if len(c.SubmittedEvidence) == 0 {
-			s.rememberSnapshotEvidence(&c)
+			s.rememberSnapshotEvidence(ctx, &c)
 		}
 		for _, name := range names {
-			if err := saveFact(s.reuseRetainedLookup(c, lookupReq(name))); err != nil {
+			if err := saveFact(s.reuseRetainedLookup(ctx, c, lookupReq(name))); err != nil {
 				return model.Snapshot{}, err
 			}
 		}
-		for name, kept := range s.retainedFactsByName(c) {
+		for name, kept := range s.retainedFactsByName(ctx, c) {
 			seen := false
 			for _, existing := range names {
 				if existing == name {
@@ -145,12 +145,12 @@ func (s *Service) MutateSnapshot(snapshotID string, evidenceIDs []string) error 
 	if snap.Frozen || snap.UsedByProposalID != "" {
 		return s.Host.Refuse("Observe", "a snapshot never changes after use")
 	}
-	snap.EvidenceIDs = evidenceIDs
+	snap.EvidenceIDs = evidenceIDs //invariant:allow versionwrites -- refused above once a proposal used the snapshot
 	return s.Host.Save("snapshot", snap.ID, snap)
 }
 
 func (s *Service) SnapshotFacts(snapshotID string) ([]model.Evidence, error) {
-	return s.snapshotFacts(liveContext(), snapshotID)
+	return s.snapshotFacts(s.caseContext(""), snapshotID)
 }
 
 // SnapshotFactsCtx returns snapshot evidence under ctx.

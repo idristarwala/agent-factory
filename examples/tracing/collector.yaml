@@ -1,0 +1,21 @@
+# OpenTelemetry Collector for scripts/trace_smoke.py. It writes what it receives
+# to a file, one JSON object per line.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+      grpc:
+        endpoint: 0.0.0.0:4317
+exporters:
+  file:
+    path: /out/traces.jsonl
+    flush_interval: 200ms
+service:
+  telemetry:
+    metrics:
+      level: none
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [file]

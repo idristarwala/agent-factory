@@ -12,7 +12,9 @@ import (
 	"github.com/idristarwala/agent-factory/internal/canonical"
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/investigate"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
@@ -35,7 +37,7 @@ func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, an
 	if len(answers) == 0 && len(fields) == 0 {
 		answers = draft.Answers
 	}
-	if len(answers) == 0 && len(fields) == 0 {
+	if len(answers) == 0 && len(fields) == 0 && !in.Investigation() {
 		return nil, fmt.Errorf("the design has no allowed_answers")
 	}
 	names := map[string]bool{}
@@ -69,11 +71,25 @@ func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, an
 		def.SwarmPolicy.MaxReplies = teamReplies
 	}
 	if len(draft.Tools) > 0 {
-		if calculate := grantable(draft.Tools, stewardGrants); len(calculate) > 0 {
-			def.PatternVocab.Tasks, def.PatternVocab.Tools = []string{"forecasting"}, calculate
+		if calculate := grantable(draft.Tools, calculatingGrants()); len(calculate) > 0 {
+			def.PatternVocab.Tasks = append(def.PatternVocab.Tasks, "forecasting")
+			def.PatternVocab.Tools = append(def.PatternVocab.Tools, calculate...)
+		}
+		if investigateTools := grantable(draft.Tools, investigationGrants); len(investigateTools) > 0 {
+			def.PatternVocab.Tasks = append(def.PatternVocab.Tasks, investigate.TaskName)
+			def.PatternVocab.Tools = append(def.PatternVocab.Tools, investigateTools...)
+			def.CodeMode.Enabled = true
 		}
 		// Every tool call is another turn that rereads the case.
 		policy.MaxTotalTokens, policy.MaxTurnsPerSpecialist = 200000, 6
+	}
+	if in.Investigation() {
+		def.PatternVocab.Tasks = appendUnique(def.PatternVocab.Tasks, investigate.TaskName)
+		def.CaseDefinition = first(draft.CaseDefinition, "dataset")
+		def.CodeMode.Enabled = true
+		if draft.MaxToolSteps > 0 {
+			def.MaxToolSteps = draft.MaxToolSteps
+		}
 	}
 	for _, agent := range draft.Agents {
 		if len(agent.After) > 0 {
@@ -131,6 +147,7 @@ func (f *Factory) stewardScratch(ctx context.Context, def *domains.Domain, team 
 		_ = scratch.Close()
 		_ = os.RemoveAll(dir)
 	}
+	scratch.traceCtx, scratch.throwaway = obs.Detach(ctx), true
 	budget := budgetFrom(ctx)
 	scratch.build, scratch.Provider = budget, budget.Charge(f.Provider, teamCalls)
 	scratch.Roles = providers.RoleSet{
@@ -316,7 +333,15 @@ func (f *Factory) adoptDefinition(in BuildSwarmInput, def *domains.Domain, build
 	} else {
 		final.TeamMode = model.TeamSingle
 	}
-	if prev, prevErr := f.getDomain(final.ID); prevErr == nil {
+	prev, prevErr := f.getDomain(final.ID)
+	if prevErr == nil && in.Investigation() {
+		// The pack may have been replaced while the steward worked.
+		if !investigationDomain(prev) || len(prev.Specialists) > 0 && !stewardStaffed(prev) {
+			return prev, fmt.Errorf("domain %s changed while its agents were designed and now names its own agents or answers cases", prev.ID)
+		}
+		return f.staffPack(prev, &final)
+	}
+	if prevErr == nil {
 		final.ExecutionMode, final.UnitCosts = prev.ExecutionMode, prev.UnitCosts
 		// The owner may have changed these while the steward worked.
 		final.SpendingLimit, final.UnlimitedSpending = prev.SpendingLimit, prev.UnlimitedSpending
@@ -383,7 +408,7 @@ func (f *Factory) RunCase(domainID string, record map[string]any) (CaseResult, e
 		return CaseResult{}, err
 	}
 	auto := false
-	item := f.openImages(liveContext(), []LabeledCase{withEvidence(LabeledCase{Input: record})})[0]
+	item := f.openImages(f.baseContext(), []LabeledCase{withEvidence(LabeledCase{Input: record})})[0]
 	c, err := f.AdmitCase(AdmitOptions{DomainID: d.ID, ItemID: ids.New("item"), AutoAdvance: &auto, Input: item.Input, Evidence: item.Evidence, Images: item.Images, Unattended: true})
 	if err != nil {
 		return CaseResult{}, err

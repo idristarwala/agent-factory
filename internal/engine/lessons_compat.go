@@ -59,7 +59,7 @@ func (h factoryLessonsHost) WithPictures(ctx context.Context) context.Context {
 func (h factoryLessonsHost) NewBudgetGuard(limit float64) lessons.BudgetGuard {
 	return NewBudgetGuard(limit)
 }
-func (h factoryLessonsHost) Families() map[string]string { return h.f.Families }
+func (h factoryLessonsHost) Families() map[string]string { return h.f.familiesNow() }
 func (h factoryLessonsHost) FinalIDs() map[string]bool   { return h.f.FinalIDs }
 func (h factoryLessonsHost) AssessUse() map[string]int   { return h.f.AssessUse }
 
@@ -78,7 +78,7 @@ func (h factoryLessonsHost) ListPatternReviews(domainID, status, since string, m
 	return out, nil
 }
 func (h factoryLessonsHost) ReplicateDiscoveryHoldout(plan discovery.DiscoveryQueryPlan, cand discovery.Pattern, holdout []map[string]any, d model.Domain, req lessons.InvestigationRequest) (bool, discovery.Pattern, error) {
-	return h.f.replicateDiscoveryHoldout(plan, cand, holdout, d, InvestigationRequest{GroupBy: req.GroupBy, Measures: req.Measures})
+	return h.f.replicateDiscoveryHoldout(h.f.gradedContext(), plan, cand, holdout, d, InvestigationRequest{GroupBy: req.GroupBy, Measures: req.Measures})
 }
 func (h factoryLessonsHost) ScoreRules(ctx context.Context, d model.Domain, rules []model.Lesson, cases []LabeledCase) model.SwarmScore {
 	return h.f.scoreRules(ctx, d, rules, cases)
@@ -584,8 +584,8 @@ func (f *Factory) recordShadowProposalTx(tx *sql.Tx, d model.Domain, c model.Cas
 func (f *Factory) rememberForecastModel(caseID string, result any) {
 	f.lessons().RememberForecastModel(caseID, result)
 }
-func (f *Factory) rememberReplicationHoldout(subjectID string, evidence ReplicationEvidence) {
-	f.lessons().RememberReplicationHoldout(subjectID, evidence)
+func (f *Factory) rememberReplicationHoldout(domainID, subjectID string, evidence ReplicationEvidence) {
+	f.lessons().RememberReplicationHoldout(domainID, subjectID, evidence)
 }
 func (f *Factory) replayAnswer(ctx context.Context, c model.Case, d model.Domain, cfg model.Configuration, candidate *model.Lesson) (any, error) {
 	return f.lessons().ReplayAnswer(ctx, c, d, cfg, candidate)

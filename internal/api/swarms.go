@@ -21,19 +21,24 @@ func (s *Server) swarmBuild(w http.ResponseWriter, r *http.Request) {
 // startSwarmBuild returns at once; the build record shows progress.
 func (s *Server) startSwarmBuild(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Goal          string            `json:"goal"`
-		DomainID      string            `json:"domain_id"`
-		Cases         []map[string]any  `json:"cases"`
-		AnswerColumn  string            `json:"answer_column"`
-		Rules         []string          `json:"rules"`
-		Answers       map[string]string `json:"answers"`
-		MaxRounds     int               `json:"max_rounds"`
-		MaxAgents     int               `json:"max_agents"`
-		MinSkill      float64           `json:"min_skill"`
-		Governance    string            `json:"governance_mode"`
-		SpendingLimit *float64          `json:"spending_limit"`
-		Unlimited     bool              `json:"unlimited_spending"`
-		MaxTokens     *int              `json:"max_tokens"`
+		Goal          string                      `json:"goal"`
+		DomainID      string                      `json:"domain_id"`
+		Cases         []map[string]any            `json:"cases"`
+		AnswerColumn  string                      `json:"answer_column"`
+		Rules         []string                    `json:"rules"`
+		Answers       map[string]string           `json:"answers"`
+		MaxRounds     int                         `json:"max_rounds"`
+		MaxAgents     int                         `json:"max_agents"`
+		MinSkill      float64                     `json:"min_skill"`
+		TimeField     string                      `json:"time_field"`
+		SplitBy       string                      `json:"split_by"`
+		Governance    string                      `json:"governance_mode"`
+		SpendingLimit *float64                    `json:"spending_limit"`
+		Unlimited     bool                        `json:"unlimited_spending"`
+		MaxTokens     *int                        `json:"max_tokens"`
+		Mode          string                      `json:"mode"`
+		Datasets      map[string][]map[string]any `json:"datasets"`
+		Records       []map[string]any            `json:"records"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
@@ -41,8 +46,8 @@ func (s *Server) startSwarmBuild(w http.ResponseWriter, r *http.Request) {
 	}
 	req := engine.BuildSwarmInput{
 		Goal: in.Goal, DomainID: in.DomainID, Rules: in.Rules, Answers: in.Answers, ActorID: actor(r).ID,
-		MaxRounds: in.MaxRounds, MaxAgents: in.MaxAgents, MinSkill: in.MinSkill, Governance: in.Governance,
-		UnlimitedSpending: in.Unlimited,
+		MaxRounds: in.MaxRounds, MaxAgents: in.MaxAgents, MinSkill: in.MinSkill, TimeField: in.TimeField, SplitBy: in.SplitBy, Governance: in.Governance,
+		UnlimitedSpending: in.Unlimited, Mode: in.Mode, Datasets: in.Datasets, Records: in.Records,
 	}
 	if in.SpendingLimit != nil {
 		if err := engine.CheckBuildSpendingLimit(*in.SpendingLimit); err != nil {

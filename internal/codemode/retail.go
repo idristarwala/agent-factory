@@ -1,6 +1,7 @@
 package codemode
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"math/rand"
@@ -134,60 +135,42 @@ func (s *evalState) retailPhantomInventory(_ *starlark.Thread, _ *starlark.Built
 		}
 	}
 
-	// Estimate baseline zero-sales probability and demand rate outside the
-	// longest candidate run so a long phantom-inventory outage does not bias
-	// its own baseline toward zero.
-	inLongest := make([]bool, n)
-	if len(candidates) > 0 {
-		best := candidates[0]
-		for _, c := range candidates[1:] {
-			if c.length > best.length {
-				best = c
-			}
-		}
-		for i := best.start; i <= best.end; i++ {
-			inLongest[i] = true
-		}
-	}
-	baseDays, zeroDays := 0, 0
+	// Evaluate candidate zero-sales runs with an exact permutation gap test
+	// over all active (non-stockout) days. Under stationary demand (including
+	// sparse intermittent sellers), conditioning on the S selling days among M
+	// active days makes their positions uniformly random, so the union-bound
+	// probability of any gap >= L is bounded by:
+	//   (S + 1) * prod_{t=0}^{L-1} (Z - t) / (M - t), where Z = M - S.
+	// This avoids leave-longest-out bias and guarantees false-alarm rate <= alpha.
+	activeDays, saleDays, zeroDays := 0, 0, 0
 	sumSales := 0.0
 	for i := 0; i < n; i++ {
-		if inLongest[i] {
-			continue
-		}
 		if onHand[i] <= 0 && sales[i] <= 0 {
-			// Known zero-inventory stockout day is excluded from demand baseline.
+			// Known zero-inventory stockout day is excluded from active days.
 			continue
 		}
-		baseDays++
+		activeDays++
 		if sales[i] <= 0 {
 			zeroDays++
 		} else {
+			saleDays++
 			sumSales += sales[i]
 		}
 	}
-	if baseDays == 0 {
+	if activeDays == 0 || saleDays == 0 {
 		return toStarlark(map[string]any{
 			"flagged": false, "runs": []any{}, "baseline_rate": 0.0, "zero_prob": 1.0, "max_run": maxRun,
 		})
 	}
-	baselineRate := sumSales / float64(baseDays)
-	empiricalZero := float64(zeroDays) / float64(baseDays)
-	poissonZero := math.Exp(-baselineRate)
-	// Zero-inflated upper bound: take the larger of empirical zero fraction
-	// (which captures legitimate intermittent demand) and Poisson e^-lambda.
-	zeroProb := math.Max(empiricalZero, poissonZero)
-	if zeroProb >= 1.0 {
+	baselineRate := sumSales / float64(activeDays)
+	zeroProb := float64(zeroDays) / float64(activeDays)
+	if zeroProb > 1.0 {
 		zeroProb = 1.0
 	}
 
 	flaggedRuns := make([]any, 0, len(candidates))
 	for _, c := range candidates {
-		// Probability of observing a zero-sales run of length c.length under
-		// baseline zero probability, Bonferroni-adjusted for the number of
-		// possible starting positions in the series.
-		rawP := math.Pow(zeroProb, float64(c.length))
-		adjP := math.Min(1.0, rawP*float64(max(1, n-c.length+1)))
+		adjP := permutationZeroRunPValue(activeDays, saleDays, c.length)
 		if adjP <= alpha {
 			flaggedRuns = append(flaggedRuns, map[string]any{
 				"start":        c.start,
@@ -457,14 +440,14 @@ func (s *evalState) retailCohortRetention(_ *starlark.Thread, _ *starlark.Builti
 	}
 	sort.Strings(cohorts)
 	for _, c := range cohorts {
-		base := counts[c][0]
+		base, hasBase := counts[c][0]
 		rates := map[string]any{}
 		for p, v := range counts[c] {
-			rate := 0.0
-			if base > 0 {
-				rate = v / base
+			if !hasBase || base <= 0 {
+				rates[fmt.Sprintf("%d", p)] = nil
+			} else {
+				rates[fmt.Sprintf("%d", p)] = v / base
 			}
-			rates[fmt.Sprintf("%d", p)] = rate
 		}
 		out[c] = rates
 	}
@@ -706,7 +689,19 @@ func (s *evalState) retailKMeans(_ *starlark.Thread, _ *starlark.Builtin, args s
 	if err := s.chargePattern(0, n*k*dims*maxIter); err != nil {
 		return nil, err
 	}
-	assignments, centroids, inertia := runKMeans(vecs, dims, k, seed, maxIter)
+	stdVecs, colMeans, colStds := standardizeMatrixWithStats(vecs, dims)
+	assignments, stdCentroids, inertia, err := runKMeans(s.ctx, stdVecs, dims, k, seed, maxIter)
+	if err != nil {
+		return nil, err
+	}
+	centroids := make([][]float64, k)
+	for i, c := range stdCentroids {
+		orig := make([]float64, dims)
+		for d := range c {
+			orig[d] = c[d]*colStds[d] + colMeans[d]
+		}
+		centroids[i] = orig
+	}
 	sizes := make([]any, k)
 	counts := make([]int, k)
 	for _, a := range assignments {
@@ -828,49 +823,43 @@ func (s *evalState) retailKNNPeerResiduals(_ *starlark.Thread, _ *starlark.Built
 	})
 }
 
-// retailMahalanobisOutliers flags multivariate outliers whose Mahalanobis
-// distance exceeds threshold.
+// retailMahalanobisOutliers flags multivariate outliers using the exact Beta
+// distribution for sample Mahalanobis distances on standardized columns.
 func (s *evalState) retailMahalanobisOutliers(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var vecVal starlark.Value
-	threshold := 3.0
+	alpha := 0.01
 	if err := starlark.UnpackArgs("mahalanobis_outliers", args, kwargs,
 		"vectors", &vecVal,
-		"threshold?", &threshold,
+		"alpha?", &alpha,
 	); err != nil {
 		return nil, err
 	}
-	if math.IsNaN(threshold) || math.IsInf(threshold, 0) || threshold <= 0 {
-		return nil, fmt.Errorf("threshold must be positive")
+	if math.IsNaN(alpha) || math.IsInf(alpha, 0) || alpha <= 0 || alpha >= 1 {
+		return nil, fmt.Errorf("alpha must be between 0 and 1")
 	}
 	vecs, dims, err := s.billedMatrix(vecVal, retailMaxRows, retailMaxDims)
 	if err != nil {
 		return nil, err
 	}
 	n := len(vecs)
-	if n <= dims {
-		return nil, fmt.Errorf("mahalanobis_outliers requires more rows (%d) than dimensions (%d)", n, dims)
+	if n <= dims+1 {
+		return nil, fmt.Errorf("mahalanobis_outliers requires more rows (%d) than dimensions + 1 (%d)", n, dims+1)
 	}
 	if err := s.chargePattern(0, n*dims*dims+dims*dims*dims); err != nil {
 		return nil, err
 	}
-	mean := make([]float64, dims)
-	for _, row := range vecs {
-		for d := 0; d < dims; d++ {
-			mean[d] += row[d]
-		}
-	}
-	for d := 0; d < dims; d++ {
-		mean[d] /= float64(n)
-	}
+	// Standardize columns before computing covariance so the 1e-6 ridge is
+	// unit-independent.
+	stdVecs := standardizeMatrix(vecs, dims)
 	cov := make([][]float64, dims)
 	for i := 0; i < dims; i++ {
 		cov[i] = make([]float64, dims)
 	}
-	for _, row := range vecs {
+	for _, row := range stdVecs {
 		for i := 0; i < dims; i++ {
-			di := row[i] - mean[i]
+			di := row[i]
 			for j := i; j < dims; j++ {
-				cov[i][j] += di * (row[j] - mean[j])
+				cov[i][j] += di * row[j]
 			}
 		}
 	}
@@ -881,44 +870,65 @@ func (s *evalState) retailMahalanobisOutliers(_ *starlark.Thread, _ *starlark.Bu
 			cov[i][j] = v
 			cov[j][i] = v
 		}
-		// Small ridge regularization guarantees invertibility on collinear columns.
+		// Small ridge regularization on standardized columns guarantees
+		// invertibility on collinear features without unit dependence.
 		cov[i][i] += 1e-6
 	}
 	inv, err := invertMatrix(cov)
 	if err != nil {
 		return nil, err
 	}
+	// For a row included in the sample mean and covariance (n > dims+1):
+	//   U = (n / (n - 1)^2) * D^2 ~ Beta(dims/2, (n - dims - 1)/2).
+	a := float64(dims) / 2.0
+	b := float64(n-dims-1) / 2.0
+	scale := float64(n) / (denom * denom)
+	uCrit := invRegIncBeta(a, b, 1.0-alpha)
+	threshold := math.Sqrt(uCrit / scale)
+
 	distances := make([]any, n)
+	pValues := make([]any, n)
 	outliers := make([]any, 0)
-	diff := make([]float64, dims)
-	for r, row := range vecs {
-		for i := 0; i < dims; i++ {
-			diff[i] = row[i] - mean[i]
-		}
+	for r, row := range stdVecs {
 		quad := 0.0
 		for i := 0; i < dims; i++ {
-			s := 0.0
+			sum := 0.0
 			for j := 0; j < dims; j++ {
-				s += inv[i][j] * diff[j]
+				sum += inv[i][j] * row[j]
 			}
-			quad += diff[i] * s
+			quad += row[i] * sum
 		}
 		if quad < 0 {
 			quad = 0
 		}
 		dist := math.Sqrt(quad)
+		u := scale * quad
+		if u < 0 {
+			u = 0
+		}
+		if u > 1 {
+			u = 1
+		}
+		pval := 1.0 - regIncBeta(a, b, u)
+		if pval < 0 {
+			pval = 0
+		}
 		distances[r] = dist
-		if dist > threshold {
+		pValues[r] = pval
+		if pval < alpha {
 			outliers = append(outliers, map[string]any{
 				"index":    r,
 				"distance": dist,
+				"p_value":  pval,
 			})
 		}
 	}
 	return toStarlark(map[string]any{
 		"distances": distances,
+		"p_values":  pValues,
 		"outliers":  outliers,
 		"threshold": threshold,
+		"alpha":     alpha,
 		"n":         n,
 	})
 }
@@ -938,7 +948,11 @@ func (s *evalState) billedRowMaps(v starlark.Value, limit int) ([]map[string]any
 	if limit > 0 && n > limit {
 		return nil, fmt.Errorf("list longer than %d", limit)
 	}
-	raw, ok := fromStarlark(v).([]any)
+	converted, err := newConverter(s.maxAlloc).convert(v, 0)
+	if err != nil {
+		return nil, err
+	}
+	raw, ok := converted.([]any)
 	if !ok {
 		return nil, fmt.Errorf("expected a list of dicts")
 	}
@@ -1006,26 +1020,26 @@ func toFloatAny(v any) (float64, bool) {
 	}
 }
 
-func runKMeans(vecs [][]float64, dims, k int, seed int64, maxIter int) ([]int, [][]float64, float64) {
+func runKMeans(ctx context.Context, vecs [][]float64, dims, k int, seed int64, maxIter int) ([]int, [][]float64, float64, error) {
 	n := len(vecs)
 	rng := rand.New(rand.NewSource(seed))
 	centroids := make([][]float64, k)
 	first := rng.Intn(n)
 	centroids[0] = append([]float64(nil), vecs[first]...)
 
-	// k-means++ deterministic seeded initialization.
+	// k-means++ deterministic seeded initialization, O(n*k*dims) by tracking
+	// each point's smallest squared distance to any chosen centroid so far.
 	minDists := make([]float64, n)
+	for i := 0; i < n; i++ {
+		minDists[i] = sqDist(vecs[i], centroids[0])
+	}
 	for c := 1; c < k; c++ {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, nil, 0, fmt.Errorf("code_mode timeout: %w", ctx.Err())
+		}
 		total := 0.0
 		for i := 0; i < n; i++ {
-			best := sqDist(vecs[i], centroids[0])
-			for j := 1; j < c; j++ {
-				if d := sqDist(vecs[i], centroids[j]); d < best {
-					best = d
-				}
-			}
-			minDists[i] = best
-			total += best
+			total += minDists[i]
 		}
 		chosen := 0
 		if total <= 1e-18 {
@@ -1042,6 +1056,11 @@ func runKMeans(vecs [][]float64, dims, k int, seed int64, maxIter int) ([]int, [
 			}
 		}
 		centroids[c] = append([]float64(nil), vecs[chosen]...)
+		for i := 0; i < n; i++ {
+			if d := sqDist(vecs[i], centroids[c]); d < minDists[i] {
+				minDists[i] = d
+			}
+		}
 	}
 
 	assignments := make([]int, n)
@@ -1049,6 +1068,9 @@ func runKMeans(vecs [][]float64, dims, k int, seed int64, maxIter int) ([]int, [
 		assignments[i] = -1
 	}
 	for iter := 0; iter < maxIter; iter++ {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, nil, 0, fmt.Errorf("code_mode timeout: %w", ctx.Err())
+		}
 		changed := false
 		for i := 0; i < n; i++ {
 			bestC := 0
@@ -1092,10 +1114,15 @@ func runKMeans(vecs [][]float64, dims, k int, seed int64, maxIter int) ([]int, [
 	for i, c := range assignments {
 		inertia += sqDist(vecs[i], centroids[c])
 	}
-	return assignments, centroids, inertia
+	return assignments, centroids, inertia, nil
 }
 
 func standardizeMatrix(vecs [][]float64, dims int) [][]float64 {
+	out, _, _ := standardizeMatrixWithStats(vecs, dims)
+	return out
+}
+
+func standardizeMatrixWithStats(vecs [][]float64, dims int) ([][]float64, []float64, []float64) {
 	n := len(vecs)
 	means := make([]float64, dims)
 	stds := make([]float64, dims)
@@ -1126,7 +1153,7 @@ func standardizeMatrix(vecs [][]float64, dims int) [][]float64 {
 		}
 		out[i] = scaled
 	}
-	return out
+	return out, means, stds
 }
 
 func sqDist(a, b []float64) float64 {
@@ -1250,4 +1277,110 @@ func invNormalCDF(p float64) float64 {
 	}
 	q := math.Sqrt(-2 * math.Log(1-p))
 	return -(((((c1*q+c2)*q+c3)*q+c4)*q+c5)*q + c6) / ((((d1*q+d2)*q+d3)*q+d4)*q + 1)
+}
+
+// permutationZeroRunPValue returns a conservative upper bound on the exact
+// permutation probability that randomly placing saleDays sales among activeDays
+// produces a contiguous zero-sales run of length >= runLen.
+func permutationZeroRunPValue(activeDays, saleDays, runLen int) float64 {
+	zeroDays := activeDays - saleDays
+	if activeDays <= 0 || saleDays <= 0 || runLen <= 0 || runLen > zeroDays {
+		return 1.0
+	}
+	logP := math.Log(float64(saleDays + 1))
+	for t := 0; t < runLen; t++ {
+		logP += math.Log(float64(zeroDays-t)) - math.Log(float64(activeDays-t))
+	}
+	if logP >= 0 {
+		return 1.0
+	}
+	return math.Min(1.0, math.Exp(logP))
+}
+
+// regIncBeta computes the regularized incomplete beta function I_x(a, b).
+func regIncBeta(a, b, x float64) float64 {
+	if x <= 0 {
+		return 0
+	}
+	if x >= 1 {
+		return 1
+	}
+	la, _ := math.Lgamma(a)
+	lb, _ := math.Lgamma(b)
+	lab, _ := math.Lgamma(a + b)
+	bt := math.Exp(lab - la - lb + a*math.Log(x) + b*math.Log(1-x))
+	if x < (a+1.0)/(a+b+2.0) {
+		return bt * betacf(a, b, x) / a
+	}
+	return 1.0 - bt*betacf(b, a, 1.0-x)/b
+}
+
+func betacf(a, b, x float64) float64 {
+	const (
+		maxIter = 200
+		eps     = 3e-12
+		fpMin   = 1e-30
+	)
+	qab := a + b
+	qap := a + 1.0
+	qam := a - 1.0
+	c := 1.0
+	d := 1.0 - qab*x/qap
+	if math.Abs(d) < fpMin {
+		d = fpMin
+	}
+	d = 1.0 / d
+	h := d
+	for m := 1; m <= maxIter; m++ {
+		mf := float64(m)
+		m2 := 2.0 * mf
+		aa := mf * (b - mf) * x / ((qam + m2) * (a + m2))
+		d = 1.0 + aa*d
+		if math.Abs(d) < fpMin {
+			d = fpMin
+		}
+		c = 1.0 + aa/c
+		if math.Abs(c) < fpMin {
+			c = fpMin
+		}
+		d = 1.0 / d
+		h *= d * c
+
+		aa = -(a + mf) * (qab + mf) * x / ((a + m2) * (qap + m2))
+		d = 1.0 + aa*d
+		if math.Abs(d) < fpMin {
+			d = fpMin
+		}
+		c = 1.0 + aa/c
+		if math.Abs(c) < fpMin {
+			c = fpMin
+		}
+		d = 1.0 / d
+		del := d * c
+		h *= del
+		if math.Abs(del-1.0) < eps {
+			break
+		}
+	}
+	return h
+}
+
+// invRegIncBeta inverts I_x(a, b) = p for x in [0, 1] by bisection.
+func invRegIncBeta(a, b, p float64) float64 {
+	if p <= 0 {
+		return 0
+	}
+	if p >= 1 {
+		return 1
+	}
+	lo, hi := 0.0, 1.0
+	for i := 0; i < 64; i++ {
+		mid := 0.5 * (lo + hi)
+		if regIncBeta(a, b, mid) < p {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	return 0.5 * (lo + hi)
 }

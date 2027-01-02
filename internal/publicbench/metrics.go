@@ -51,7 +51,8 @@ func AUROC(scores []float64, labels []int) (float64, error) {
 	return wins / float64(len(pos)*len(neg)), nil
 }
 
-// AUPRC is average precision.
+// AUPRC is average precision. Rows with the same score are counted together,
+// because nothing ranks one above another.
 func AUPRC(scores []float64, labels []int) (float64, error) {
 	if len(scores) != len(labels) || len(scores) == 0 {
 		return 0, fmt.Errorf("scores and labels must be aligned and non-empty")
@@ -76,11 +77,16 @@ func AUPRC(scores []float64, labels []int) (float64, error) {
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].s > rows[j].s })
 	hit, auc := 0, 0.0
-	for i, row := range rows {
-		if row.y == 1 {
-			hit++
-			auc += float64(hit) / float64(i+1)
+	for i := 0; i < len(rows); {
+		end, tied := i, 0
+		for ; end < len(rows) && rows[end].s == rows[i].s; end++ {
+			if rows[end].y == 1 {
+				tied++
+			}
 		}
+		hit += tied
+		auc += float64(tied) * float64(hit) / float64(end)
+		i = end
 	}
 	return auc / float64(pos), nil
 }

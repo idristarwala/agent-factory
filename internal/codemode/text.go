@@ -6,9 +6,12 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 
 	"go.starlark.net/starlark"
+
+	"github.com/idristarwala/agent-factory/internal/redact"
 )
 
 const (
@@ -16,8 +19,8 @@ const (
 	textMaxDocBytes  = 16 * 1024
 	textMaxVocab     = 4096
 	textThemeMaxDims = 128
-	textFenceStart   = "[untrusted_text]"
-	textFenceEnd     = "[/untrusted_text]"
+	textFenceStart   = "<<<UNTRUSTED_DATA>>>"
+	textFenceEnd     = "<<<END_UNTRUSTED_DATA>>>"
 )
 
 type textModuleValue struct {
@@ -61,84 +64,44 @@ func textBuiltins(state *evalState) starlark.StringDict {
 // PII / Secret Guard & Untrusted-Text Fencing
 // ---------------------------------------------------------------------------
 
-var textSensitivePatterns = []*regexp.Regexp{
-	// Emails
-	regexp.MustCompile(`(?i)\b[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}\b`),
-	// Phone numbers
-	regexp.MustCompile(`(?:\+\d{1,3}[\s.\-]?)?\(?\b\d{3}\)?[\s.\-]\d{3}[\s.\-]\d{4}\b`),
-	regexp.MustCompile(`\+\d{8,15}\b`),
-	// SSNs
-	regexp.MustCompile(`\b\d{3}-\d{2}-\d{4}\b`),
-	// Common secrets / tokens / private keys
-	regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._\-+/=]{8,}`),
-	regexp.MustCompile(`\bsk-[A-Za-z0-9_\-]{12,}`),
-	regexp.MustCompile(`\bAIza[0-9A-Za-z_\-]{8,}`),
-	regexp.MustCompile(`\bghp_[A-Za-z0-9]{8,}`),
-	regexp.MustCompile(`\bAKIA[0-9A-Z]{8,}`),
-	regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`),
-}
-
-var textCardPattern = regexp.MustCompile(`\b(?:\d[ \-]?){12,18}\d\b`)
-var textDelimiterPattern = regexp.MustCompile(`(?i)(<\|?(system|assistant|im_start|im_end)\|?>|<<SYS>>|\[INST\]|\[/INST\])`)
+var (
+	textDelimiterPattern = regexp.MustCompile(`(?i)(<\|?(system|assistant|im_start|im_end)\|?>|<<SYS>>|\[INST\]|\[/INST\])`)
+	// Extra phone formats beyond internal/redact's default phonePattern:
+	// international numbers with spaces (e.g. +44 20 7946 0958) and unseparated
+	// 10-digit NANP phone numbers (area & exchange 2-9, avoiding 1xxxxxxxxx Unix timestamps).
+	textExtraPhonePattern = regexp.MustCompile(`(?:\+\d{1,3}(?:[\s.\-]\d{2,4}){2,4}\b|\b[2-9]\d{2}[2-9]\d{6}\b)`)
+)
 
 func hasUnredactedPIIOrSecret(s string) bool {
-	for _, p := range textSensitivePatterns {
-		if p.MatchString(s) {
-			return true
-		}
-	}
-	for _, match := range textCardPattern.FindAllString(s, -1) {
-		if textLuhnValid(match) {
-			return true
-		}
-	}
-	return false
-}
-
-func textLuhnValid(text string) bool {
-	sum, double := 0, false
-	for i := len(text) - 1; i >= 0; i-- {
-		if text[i] < '0' || text[i] > '9' {
-			continue
-		}
-		n := int(text[i] - '0')
-		if double {
-			if n *= 2; n > 9 {
-				n -= 9
-			}
-		}
-		sum += n
-		double = !double
-	}
-	return sum%10 == 0
+	return redact.Text(s) != s || redact.ContainsPII(s) || textExtraPhonePattern.MatchString(s)
 }
 
 func sanitizeAndFenceText(s string) string {
-	for _, p := range textSensitivePatterns {
-		s = p.ReplaceAllString(s, "[redacted]")
-	}
-	s = textCardPattern.ReplaceAllStringFunc(s, func(match string) string {
-		if textLuhnValid(match) {
-			return "[redacted]"
-		}
-		return match
-	})
+	s = redact.PersonalText(redact.Text(s))
+	s = textExtraPhonePattern.ReplaceAllString(s, "[redacted]")
 	s = textDelimiterPattern.ReplaceAllString(s, "[removed]")
+	// Strip any pre-existing fence markers so untrusted input cannot close or
+	// forge the outer fence, then always wrap in a fresh fence pair.
+	s = strings.ReplaceAll(s, textFenceStart, "")
+	s = strings.ReplaceAll(s, textFenceEnd, "")
 	trimmed := strings.TrimSpace(s)
-	if strings.HasPrefix(trimmed, textFenceStart) && strings.HasSuffix(trimmed, textFenceEnd) {
-		return trimmed
-	}
 	return textFenceStart + " " + trimmed + " " + textFenceEnd
 }
 
-func unwrapFencedText(s string) (string, bool) {
+func unwrapFencedText(s string) (string, bool, error) {
 	trimmed := strings.TrimSpace(s)
 	if strings.HasPrefix(trimmed, textFenceStart) && strings.HasSuffix(trimmed, textFenceEnd) {
 		inner := strings.TrimPrefix(trimmed, textFenceStart)
 		inner = strings.TrimSuffix(inner, textFenceEnd)
-		return strings.TrimSpace(inner), true
+		if strings.Contains(inner, textFenceStart) || strings.Contains(inner, textFenceEnd) {
+			return "", false, fmt.Errorf("text contains nested untrusted fence marker")
+		}
+		return strings.TrimSpace(inner), true, nil
 	}
-	return trimmed, false
+	if strings.Contains(trimmed, textFenceStart) || strings.Contains(trimmed, textFenceEnd) {
+		return "", false, fmt.Errorf("text contains stray untrusted fence marker")
+	}
+	return trimmed, false, nil
 }
 
 func (s *evalState) billedRedactedTexts(v starlark.Value, requireFenced bool) ([]string, error) {
@@ -175,7 +138,10 @@ func (s *evalState) billedRedactedTexts(v starlark.Value, requireFenced bool) ([
 		if textDelimiterPattern.MatchString(str) {
 			return nil, fmt.Errorf("refusing to run text primitive on unfenced prompt-delimiter text at index %d", i)
 		}
-		inner, fenced := unwrapFencedText(str)
+		inner, fenced, fenceErr := unwrapFencedText(str)
+		if fenceErr != nil {
+			return nil, fmt.Errorf("refusing to run text primitive at index %d: %w", i, fenceErr)
+		}
 		if requireFenced && !fenced {
 			return nil, fmt.Errorf("refusing to run text primitive on unfenced text at index %d; wrap with text.redact_and_fence first", i)
 		}
@@ -315,26 +281,48 @@ func (s *evalState) textNGramLift(_ *starlark.Thread, _ *starlark.Builtin, args 
 	if err != nil {
 		return nil, err
 	}
-	if err := s.chargePattern(0, (len(targetDocs)+len(baseDocs))*32); err != nil {
-		return nil, err
-	}
 	if len(targetDocs) == 0 {
 		return toStarlark(map[string]any{"phrases": []any{}, "target_docs": 0, "baseline_docs": len(baseDocs)})
 	}
 
+	nRange := maxN - minN + 1
 	targetDF := map[string]int{}
 	targetTF := map[string]int{}
 	for _, doc := range targetDocs {
-		ng := extractDocNGrams(tokenizeText(doc), minN, maxN)
+		if s.ctx != nil && s.ctx.Err() != nil {
+			return nil, fmt.Errorf("code_mode timeout: %w", s.ctx.Err())
+		}
+		tokens := tokenizeText(doc)
+		if err := s.chargePattern(0, max(1, len(tokens))*nRange*2); err != nil {
+			return nil, err
+		}
+		ng := extractDocNGrams(tokens, minN, maxN)
 		for phrase, c := range ng {
+			if _, seen := targetDF[phrase]; !seen {
+				if err := s.accountBytes(len(phrase) + 48); err != nil {
+					return nil, err
+				}
+			}
 			targetDF[phrase]++
 			targetTF[phrase] += c
 		}
 	}
 	baseDF := map[string]int{}
 	for _, doc := range baseDocs {
-		ng := extractDocNGrams(tokenizeText(doc), minN, maxN)
+		if s.ctx != nil && s.ctx.Err() != nil {
+			return nil, fmt.Errorf("code_mode timeout: %w", s.ctx.Err())
+		}
+		tokens := tokenizeText(doc)
+		if err := s.chargePattern(0, max(1, len(tokens))*nRange*2); err != nil {
+			return nil, err
+		}
+		ng := extractDocNGrams(tokens, minN, maxN)
 		for phrase := range ng {
+			if _, seen := baseDF[phrase]; !seen {
+				if err := s.accountBytes(len(phrase) + 48); err != nil {
+					return nil, err
+				}
+			}
 			baseDF[phrase]++
 		}
 	}
@@ -425,6 +413,7 @@ func (s *evalState) textEmergingPhrases(_ *starlark.Thread, _ *starlark.Builtin,
 	maxN := 2
 	minCount := 3
 	topK := 10
+	alpha := 0.05
 	requireFenced := false
 	if err := starlark.UnpackArgs("emerging_phrases", args, kwargs,
 		"texts", &textsVal,
@@ -433,12 +422,16 @@ func (s *evalState) textEmergingPhrases(_ *starlark.Thread, _ *starlark.Builtin,
 		"max_n?", &maxN,
 		"min_count?", &minCount,
 		"top_k?", &topK,
+		"alpha?", &alpha,
 		"require_fenced?", &requireFenced,
 	); err != nil {
 		return nil, err
 	}
 	if minN < 1 || maxN < minN || maxN > 4 {
 		return nil, fmt.Errorf("min_n and max_n must satisfy 1 <= min_n <= max_n <= 4")
+	}
+	if math.IsNaN(alpha) || math.IsInf(alpha, 0) || alpha <= 0 || alpha >= 1 {
+		return nil, fmt.Errorf("alpha must be between 0 and 1")
 	}
 	if minCount < 2 {
 		minCount = 2
@@ -457,75 +450,104 @@ func (s *evalState) textEmergingPhrases(_ *starlark.Thread, _ *starlark.Builtin,
 	if tn != len(docs) {
 		return nil, fmt.Errorf("texts and timestamps must have the same length")
 	}
-	if err := s.chargePattern(0, len(docs)*48); err != nil {
+	convertedTimes, err := newConverter(s.maxAlloc).convert(timesVal, 0)
+	if err != nil {
 		return nil, err
 	}
-	rawTimes, ok := fromStarlark(timesVal).([]any)
+	rawTimes, ok := convertedTimes.([]any)
 	if !ok {
 		return nil, fmt.Errorf("timestamps must be a list")
 	}
-	type docEntry struct {
-		ts     string
-		ngrams map[string]int
-	}
-	bucketsMap := map[string][]map[string]int{}
-	for i, doc := range docs {
-		ts := strings.TrimSpace(fmt.Sprint(rawTimes[i]))
-		ng := extractDocNGrams(tokenizeText(doc), minN, maxN)
-		bucketsMap[ts] = append(bucketsMap[ts], ng)
-	}
-	periods := make([]string, 0, len(bucketsMap))
-	for ts := range bucketsMap {
-		periods = append(periods, ts)
-	}
-	sort.Strings(periods)
-	if len(periods) < 2 {
-		return toStarlark(map[string]any{"phrases": []any{}, "periods": len(periods)})
+	parsedTimes, err := parseSortableTimestamps(rawTimes)
+	if err != nil {
+		return nil, err
 	}
 
-	// Count total document frequency per phrase across all periods.
+	type periodBucket struct {
+		key     float64
+		label   any
+		docN    int
+		phrases map[string]int
+	}
+	bucketsByKey := map[float64]*periodBucket{}
 	totalDF := map[string]int{}
-	periodTotals := make([]int, len(periods))
-	periodPhraseDF := make([]map[string]int, len(periods))
-	for pi, ts := range periods {
-		docsInPeriod := bucketsMap[ts]
-		periodTotals[pi] = len(docsInPeriod)
-		pdf := map[string]int{}
-		for _, ng := range docsInPeriod {
-			for phrase := range ng {
-				pdf[phrase]++
-				totalDF[phrase]++
-			}
+	nRange := maxN - minN + 1
+	for i, doc := range docs {
+		if s.ctx != nil && s.ctx.Err() != nil {
+			return nil, fmt.Errorf("code_mode timeout: %w", s.ctx.Err())
 		}
-		periodPhraseDF[pi] = pdf
+		tokens := tokenizeText(doc)
+		if err := s.chargePattern(0, max(1, len(tokens))*nRange*2); err != nil {
+			return nil, err
+		}
+		pt := parsedTimes[i]
+		bucket := bucketsByKey[pt.sortKey]
+		if bucket == nil {
+			bucket = &periodBucket{key: pt.sortKey, label: pt.label, phrases: map[string]int{}}
+			bucketsByKey[pt.sortKey] = bucket
+		}
+		bucket.docN++
+		ng := extractDocNGrams(tokens, minN, maxN)
+		for phrase := range ng {
+			if _, seen := totalDF[phrase]; !seen {
+				if err := s.accountBytes(len(phrase) + 48); err != nil {
+					return nil, err
+				}
+			}
+			if _, seen := bucket.phrases[phrase]; !seen {
+				if err := s.accountBytes(len(phrase) + 48); err != nil {
+					return nil, err
+				}
+			}
+			bucket.phrases[phrase]++
+			totalDF[phrase]++
+		}
+	}
+	buckets := make([]*periodBucket, 0, len(bucketsByKey))
+	for _, b := range bucketsByKey {
+		buckets = append(buckets, b)
+	}
+	sort.Slice(buckets, func(i, j int) bool { return buckets[i].key < buckets[j].key })
+	if len(buckets) < 2 {
+		return toStarlark(map[string]any{"phrases": []any{}, "periods": len(buckets), "tests": 0, "alpha": alpha})
 	}
 
 	type emerging struct {
 		phrase     string
-		changeAt   string
+		changeAt   any
 		beforeRate float64
 		afterRate  float64
 		lift       float64
 		zScore     float64
+		rawP       float64
+		pValue     float64
 		totalCount int
 	}
-	var results []emerging
+	var candidates []emerging
+	numTests := 0
+	allDocs := len(docs)
 	for phrase, tot := range totalDF {
 		if tot < minCount {
 			continue
 		}
+		if s.ctx != nil && s.ctx.Err() != nil {
+			return nil, fmt.Errorf("code_mode timeout: %w", s.ctx.Err())
+		}
+		if err := s.chargePattern(0, len(buckets)); err != nil {
+			return nil, err
+		}
 		bestScore := -1.0
 		var best emerging
 		cumDocs, cumHits := 0, 0
-		allDocs := len(docs)
-		for split := 1; split < len(periods); split++ {
-			cumDocs += periodTotals[split-1]
-			cumHits += periodPhraseDF[split-1][phrase]
+		for split := 1; split < len(buckets); split++ {
+			cumDocs += buckets[split-1].docN
+			cumHits += buckets[split-1].phrases[phrase]
 			afterDocs := allDocs - cumDocs
 			afterHits := tot - cumHits
 			if cumDocs == 0 || afterDocs == 0 || afterHits < minCount {
 				continue
 			}
+			numTests++
 			bRate := float64(cumHits) / float64(cumDocs)
 			aRate := float64(afterHits) / float64(afterDocs)
 			if aRate <= bRate {
@@ -537,24 +559,37 @@ func (s *evalState) textEmergingPhrases(_ *starlark.Thread, _ *starlark.Builtin,
 			pooled := float64(tot) / float64(allDocs)
 			se := math.Sqrt(pooled*(1-pooled)*(1.0/float64(cumDocs)+1.0/float64(afterDocs)) + 1e-12)
 			z := (aRate - bRate) / se
-			if z > bestScore {
+			rawP := hypergeomUpperTail(allDocs, tot, afterDocs, afterHits)
+			if bestScore < 0 || rawP < best.rawP || (rawP == best.rawP && z > bestScore) {
 				bestScore = z
 				best = emerging{
 					phrase:     phrase,
-					changeAt:   periods[split],
+					changeAt:   buckets[split].label,
 					beforeRate: bRate,
 					afterRate:  aRate,
 					lift:       lift,
 					zScore:     z,
+					rawP:       rawP,
 					totalCount: tot,
 				}
 			}
 		}
 		if bestScore > 0 {
-			results = append(results, best)
+			candidates = append(candidates, best)
+		}
+	}
+	var results []emerging
+	testCount := max(1, numTests)
+	for _, c := range candidates {
+		c.pValue = math.Min(1.0, c.rawP*float64(testCount))
+		if c.pValue <= alpha {
+			results = append(results, c)
 		}
 	}
 	sort.Slice(results, func(i, j int) bool {
+		if math.Abs(results[i].pValue-results[j].pValue) > 1e-12 {
+			return results[i].pValue < results[j].pValue
+		}
 		if math.Abs(results[i].zScore-results[j].zScore) > 1e-9 {
 			return results[i].zScore > results[j].zScore
 		}
@@ -575,12 +610,16 @@ func (s *evalState) textEmergingPhrases(_ *starlark.Thread, _ *starlark.Builtin,
 			"after_rate":  r.afterRate,
 			"lift":        r.lift,
 			"z_score":     r.zScore,
+			"raw_p_value": r.rawP,
+			"p_value":     r.pValue,
 			"total_count": r.totalCount,
 		}
 	}
 	return toStarlark(map[string]any{
 		"phrases": out,
-		"periods": len(periods),
+		"periods": len(buckets),
+		"tests":   numTests,
+		"alpha":   alpha,
 	})
 }
 
@@ -621,16 +660,17 @@ func (s *evalState) textThemeClusters(_ *starlark.Thread, _ *starlark.Builtin, a
 	}
 	docTokens := make([][]string, n)
 	for i, doc := range docs {
+		if s.ctx != nil && s.ctx.Err() != nil {
+			return nil, fmt.Errorf("code_mode timeout: %w", s.ctx.Err())
+		}
 		docTokens[i] = tokenizeText(doc)
 	}
 
+	const kmeansMaxIter = 50
 	var vecs [][]float64
 	dims := 0
 	source := "tfidf"
 	if s.embedder != nil {
-		if err := s.chargePattern(0, n*textThemeMaxDims*8); err != nil {
-			return nil, err
-		}
 		emb, err := s.embedder(s.ctx, docs)
 		if err != nil {
 			return nil, fmt.Errorf("theme_clusters embedder: %w", err)
@@ -639,22 +679,39 @@ func (s *evalState) textThemeClusters(_ *starlark.Thread, _ *starlark.Builtin, a
 			return nil, fmt.Errorf("theme_clusters embedder returned invalid matrix")
 		}
 		dims = len(emb[0])
+		if err := s.accountBytes(n * dims * 8); err != nil {
+			return nil, err
+		}
+		if err := s.chargePattern(0, n*k*dims*kmeansMaxIter); err != nil {
+			return nil, err
+		}
 		vecs = make([][]float64, n)
 		for i, row := range emb {
 			if len(row) != dims {
 				return nil, fmt.Errorf("theme_clusters embedder returned inconsistent dimensions")
+			}
+			for _, v := range row {
+				if math.IsNaN(v) || math.IsInf(v, 0) {
+					return nil, fmt.Errorf("theme_clusters embedder returned non-finite value")
+				}
 			}
 			vecs[i] = l2Normalize(row)
 		}
 		source = "embedder"
 	} else {
 		vecs, dims = buildTFIDFMatrix(docTokens, textThemeMaxDims)
-		if err := s.chargePattern(0, n*k*dims*25); err != nil {
+		if err := s.accountBytes(n * dims * 8); err != nil {
+			return nil, err
+		}
+		if err := s.chargePattern(0, n*k*dims*kmeansMaxIter); err != nil {
 			return nil, err
 		}
 	}
 
-	assignments, _, inertia := runKMeans(vecs, dims, k, seed, 50)
+	assignments, _, inertia, err := runKMeans(s.ctx, vecs, dims, k, seed, kmeansMaxIter)
+	if err != nil {
+		return nil, err
+	}
 	clusterDocs := make([][]int, k)
 	for i, c := range assignments {
 		clusterDocs[c] = append(clusterDocs[c], i)
@@ -790,4 +847,103 @@ func l2Normalize(v []float64) []float64 {
 		out[i] = x * inv
 	}
 	return out
+}
+
+type parsedTimestamp struct {
+	sortKey float64
+	label   any
+}
+
+var textDateLayouts = []string{
+	time.RFC3339Nano,
+	time.RFC3339,
+	"2006-01-02T15:04:05",
+	"2006-01-02 15:04:05",
+	"2006-01-02",
+	"2006/01/02",
+}
+
+func parseSortableTimestamps(raw []any) ([]parsedTimestamp, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	out := make([]parsedTimestamp, len(raw))
+	mode := "" // "number" or "date"
+	for i, item := range raw {
+		if num, ok := toFloatAny(item); ok {
+			if mode == "" {
+				mode = "number"
+			} else if mode != "number" {
+				return nil, fmt.Errorf("timestamps must not mix numbers and date strings (at index %d)", i)
+			}
+			out[i] = parsedTimestamp{sortKey: num, label: item}
+			continue
+		}
+		str, ok := item.(string)
+		if !ok {
+			return nil, fmt.Errorf("timestamp at index %d must be a number or date string", i)
+		}
+		if mode == "" {
+			mode = "date"
+		} else if mode != "date" {
+			return nil, fmt.Errorf("timestamps must not mix numbers and date strings (at index %d)", i)
+		}
+		trimmed := strings.TrimSpace(str)
+		var parsed time.Time
+		var matched bool
+		for _, layout := range textDateLayouts {
+			if t, err := time.Parse(layout, trimmed); err == nil {
+				parsed = t.UTC()
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return nil, fmt.Errorf("unparseable timestamp %q at index %d", str, i)
+		}
+		out[i] = parsedTimestamp{sortKey: float64(parsed.UnixNano()), label: trimmed}
+	}
+	return out, nil
+}
+
+// hypergeomUpperTail returns the exact one-sided Fisher/hypergeometric p-value
+// P(X >= k) when drawing n items without replacement from a population of size N
+// containing K successes.
+func hypergeomUpperTail(N, K, n, k int) float64 {
+	if k <= 0 {
+		return 1.0
+	}
+	maxX := K
+	if n < maxX {
+		maxX = n
+	}
+	if k > maxX {
+		return 0.0
+	}
+	logDenom := logChoose(N, n)
+	sum := 0.0
+	for x := k; x <= maxX; x++ {
+		if n-x > N-K {
+			continue
+		}
+		logP := logChoose(K, x) + logChoose(N-K, n-x) - logDenom
+		sum += math.Exp(logP)
+	}
+	if sum > 1.0 {
+		return 1.0
+	}
+	if sum < 0.0 {
+		return 0.0
+	}
+	return sum
+}
+
+func logChoose(n, k int) float64 {
+	if k < 0 || k > n {
+		return math.Inf(-1)
+	}
+	ln, _ := math.Lgamma(float64(n + 1))
+	lk, _ := math.Lgamma(float64(k + 1))
+	lnk, _ := math.Lgamma(float64(n - k + 1))
+	return ln - lk - lnk
 }

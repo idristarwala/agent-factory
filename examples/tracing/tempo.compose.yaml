@@ -1,0 +1,25 @@
+# Grafana Tempo, with Grafana to look at the traces.
+#   docker compose -f examples/tracing/tempo.compose.yaml up -d
+# Open http://localhost:3000/explore
+services:
+  tempo:
+    image: grafana/tempo:3.1.2
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes:
+      - ./tempo.yaml:/etc/tempo.yaml:ro
+    tmpfs:
+      - /var/tempo:mode=1777
+    ports:
+      - 127.0.0.1:3200:3200
+      - 127.0.0.1:4317:4317
+      - 127.0.0.1:4318:4318
+  grafana:
+    image: grafana/grafana:13.4.1
+    depends_on: [tempo]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+    volumes:
+      - ./grafana-datasources.yaml:/etc/grafana/provisioning/datasources/tempo.yaml:ro
+    ports:
+      - 127.0.0.1:3000:3000
