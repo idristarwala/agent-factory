@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/clock"
+	"github.com/idristarwala/agent-factory/internal/decide"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
@@ -154,20 +155,33 @@ func TestDoneCriteriaEndsIncompleteAfterLimit(t *testing.T) {
 
 func TestDoneCriteriaArtifactAndMCP(t *testing.T) {
 	f := openDoneFactory(t)
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "out.json"), []byte(`{"ok":true}`), 0o644); err != nil {
+	t.Setenv(decide.ArtifactRootEnv, t.TempDir())
+	packDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(packDir, "out.json"), []byte(`{"ok":true}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	d := defineDoneDomain(t, f, "", &model.DoneCriteria{Checks: []model.DoneCheck{
 		{ID: "art", Kind: model.DoneCheckArtifact, Path: "out.json", Schema: "json"},
 		{ID: "test", Kind: model.DoneCheckTest, Test: "always_pass"},
 	}})
-	d.DomainDir = dir
+	d.DomainDir = packDir
 	if err := f.Store.Put("domain", d.ID, d); err != nil {
 		t.Fatal(err)
 	}
 	c, err := f.AdmitCase(AdmitOptions{DomainID: d.ID, ItemID: "art", AutoAdvance: doneBoolPtr(false)})
 	if err != nil {
+		t.Fatal(err)
+	}
+	// The domain folder is shared by every case and tenant, so a file there is
+	// not this case's artifact.
+	if eval, err := f.EvaluateCaseDone(c.ID); err != nil || eval.Passed {
+		t.Fatalf("a file in the domain folder passed the check: %#v %v", eval, err)
+	}
+	dir := decide.ArtifactDir(f.Store.CurrentTenant(), "case", c.ID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "out.json"), []byte(`{"ok":true}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	eval, err := f.EvaluateCaseDone(c.ID)

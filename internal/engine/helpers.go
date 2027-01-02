@@ -45,6 +45,9 @@ func factDocs(facts []model.Evidence) []any {
 			"id": fact.ID, "name": fact.Name, "status": fact.Status, "value": fact.Value,
 			"source": fact.Source, "observed_at": fact.ObservedAt,
 		}
+		if fact.Untrusted {
+			item["untrusted"] = true
+		}
 		if fact.Truncated || fact.Warning != "" {
 			item["truncated"] = fact.Truncated
 			item["complete"] = fact.Complete
@@ -315,27 +318,6 @@ func distinctCount(v any, key string) int {
 		}
 	}
 	return len(seen)
-}
-
-func actionAmount(content map[string]any) float64 {
-	if content == nil {
-		return 0
-	}
-	for _, key := range []string{"amount", "value", "cost"} {
-		if v, ok := content[key]; ok {
-			if n := asFloat(v); n != 0 {
-				return n
-			}
-			if s, ok := v.(string); ok {
-				var n float64
-				_, _ = fmt.Sscanf(s, "%f", &n)
-				if n != 0 {
-					return n
-				}
-			}
-		}
-	}
-	return 0
 }
 
 func usageCost(d model.Domain, usage providers.Usage, fallback float64) float64 {

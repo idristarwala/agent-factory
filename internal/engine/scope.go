@@ -200,6 +200,8 @@ func resolveField(field string, lookup scopeLookup) fieldHit {
 			return fieldHit{found: true, value: fact.Value}
 		case model.EvidenceUnknown, model.EvidenceFailed:
 			unknown = true
+		case model.EvidenceAbsent:
+			// The source answered that there is none, so keep looking.
 		}
 	}
 

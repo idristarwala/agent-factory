@@ -151,6 +151,8 @@ export function assessmentLabel(value: unknown): string {
   switch (String(value ?? "")) {
     case "passed_no_regressions":
       return "Held-out cases stayed correct";
+    case "passed_bounded_harm":
+      return "A few held-out cases got worse, within the allowed limit";
     case "supports":
       return "Held-out cases support this lesson";
     case "inconclusive":

@@ -174,6 +174,11 @@ binary_quickstart() {
   python3 scripts/check_embedded_ui.py --binary ./agent-factory --dist web/dist
 }
 
+trace_smoke() {
+  python3 scripts/trace_smoke.py --binary ./agent-factory --protocol http/protobuf || return 1
+  python3 scripts/trace_smoke.py --binary ./agent-factory --protocol grpc
+}
+
 stop_serve() {
   if [[ -n "${SERVE_PID:-}" ]]; then
     kill "$SERVE_PID" >/dev/null 2>&1 || true
@@ -219,6 +224,11 @@ openapi_check() {
 routedef_check() {
   python3 scripts/generate_routedef.py || return 1
   git diff --exit-code internal/api/routedef_table.go
+}
+
+leak_test() {
+  python3 benchmarks/integrity/fixtures.py || return 1
+  python3 -m unittest discover -s benchmarks/integrity/tests
 }
 
 govulncheck_run() {
@@ -270,6 +280,12 @@ postgres_tests() {
   pattern="$("$GO_BIN" run scripts/postgres_tests.go ./internal/streams)" || return 1
   DATABASE_URL="${admin}/${PRECHECK_PG_ENGINE}${query}" \
     "$GO_BIN" test -race -timeout 5m ./internal/streams -count=1 -run "$pattern" || return 1
+  local package
+  for package in ./internal/actions ./internal/decide; do
+    pattern="$("$GO_BIN" run scripts/postgres_tests.go "$package")" || return 1
+    DATABASE_URL="${admin}/${PRECHECK_PG_ENGINE}${query}" \
+      "$GO_BIN" test -race -timeout 5m "$package" -count=1 -run "$pattern" || return 1
+  done
   pattern="$("$GO_BIN" run scripts/postgres_tests.go ./internal/store)" || return 1
   DATABASE_URL="${admin}/${PRECHECK_PG_STORE}${query}" \
     "$GO_BIN" test -race -timeout 10m ./internal/store -count=1 -run "$pattern" || return 1
@@ -433,6 +449,15 @@ run_step "web" web_ci
 # ci-step: binary/embedded UI matches current web build
 run_step "binary-quickstart" binary_quickstart
 
+# ci-step: binary/a case reaches an OpenTelemetry Collector
+if docker info >/dev/null 2>&1; then
+  run_step "trace smoke" trace_smoke
+else
+  echo
+  echo "==> trace smoke skipped: Docker is not running"
+  record "SKIP  trace smoke (Docker is not running)"
+fi
+
 # ci-step: binary/serve smoke
 run_step "serve smoke" serve_smoke
 
@@ -451,6 +476,9 @@ run_step "routedef table" routedef_check
 # ci-step: docs/python3 scripts/check_store_all.py
 run_step "store All list" python3 scripts/check_store_all.py
 
+# ci-step: docs/benchmark leak test
+run_step "benchmark leak test" leak_test
+
 # ci-step: docs/OpenAPI document matches generator
 run_step "OpenAPI document" openapi_check
 
@@ -460,6 +488,7 @@ run_step "agent docs" python3 scripts/check_agent_docs.py
 
 if [[ "$POSTGRES" -eq 1 ]]; then
   # ci-step: postgres/engine and stream tests on PostgreSQL
+  # ci-step: postgres/action and decision tests on PostgreSQL
   # ci-step: postgres/store tests on PostgreSQL
   # ci-step: postgres/api tests on PostgreSQL
   run_step "postgres" postgres_tests

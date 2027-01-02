@@ -2,6 +2,7 @@ package redact
 
 import (
 	"fmt"
+	"reflect"
 	"regexp"
 	"strings"
 	"unicode"
@@ -60,6 +61,12 @@ func scanValue(v any, path string, out *[]Finding) {
 		}
 	case string:
 		scanText(t, path, out)
+	default:
+		if isContainer(v) {
+			scanValue(normalize(v), path, out)
+		} else if rv := reflect.ValueOf(v); rv.Kind() == reflect.String {
+			scanText(rv.String(), path, out)
+		}
 	}
 }
 
@@ -73,19 +80,19 @@ func scanText(text, path string, out *[]Finding) {
 	if connStringPattern.MatchString(text) && strings.Contains(text, "@") {
 		*out = append(*out, Finding{Kind: "connection_string", Path: path, Excerpt: "[redacted]"})
 	}
-	if awsSecretPattern.MatchString(text) {
-		*out = append(*out, Finding{Kind: "aws_secret", Path: path, Excerpt: "[redacted]"})
-	}
-	if slackTokenPattern.MatchString(text) {
-		*out = append(*out, Finding{Kind: "token", Path: path, Excerpt: "[redacted]"})
-	}
-	if githubPatPattern.MatchString(text) {
-		*out = append(*out, Finding{Kind: "token", Path: path, Excerpt: "[redacted]"})
+	if hasRegistered(text) {
+		*out = append(*out, Finding{Kind: "registered_secret", Path: path, Excerpt: "[redacted]"})
 	}
 	for _, p := range secretPatterns {
 		if p.NumSubexp() == 3 {
 			if p.MatchString(text) {
 				*out = append(*out, Finding{Kind: "connection_string", Path: path, Excerpt: "[redacted]"})
+			}
+			continue
+		}
+		if p == awsSecretPattern {
+			if p.MatchString(text) {
+				*out = append(*out, Finding{Kind: "aws_secret", Path: path, Excerpt: "[redacted]"})
 			}
 			continue
 		}

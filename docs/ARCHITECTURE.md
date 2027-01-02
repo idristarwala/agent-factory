@@ -345,7 +345,7 @@ Conflict settlement order is higher authority, then more specific scope, then as
 
 ## Outcome autonomy
 
-When a domain sets `outcome_autonomy.enabled`, realized outcomes close the loop. The setting stays opt-in. Forecasts, findings, and actions are scored against what happened. Trust and action scope move per finding type. New types start as canaries. Drift demotes them. Caps stop expansion, and a scored action releases its slot. Learned calibration and model choice apply to later forecasts. A finding type below the verification floor stays at canary caps. Degrading actions roll back only inside their own domain, and only when the metric direction is known. The audit trail is append-only and hash-chained.
+Realized outcomes close the loop in every `autonomous` domain unless it sets `outcome_autonomy.disabled`, and in other domains that set `outcome_autonomy.enabled`. Forecasts, findings, and actions are scored against what happened. Trust and action scope move per finding type. New types start as canaries. Drift demotes them. Caps stop expansion, and a scored action releases its slot. Learned calibration and model choice apply to later forecasts. A finding type below the verification floor stays at canary caps. Degrading actions roll back only inside their own domain, and only when the metric direction is known. An action is compared with a control group or a stated counterfactual when there is one. A failed rollback is retried and pauses its finding type, and an unknown one is settled by reading the target. The audit trail is append-only and hash-chained.
 
 ```mermaid
 flowchart LR
@@ -871,6 +871,7 @@ stateDiagram-v2
   proposed --> authorized: Authorize
   proposed --> pending_second_approval: Authorize when two people are required
   pending_second_approval --> authorized: Cosign by a distinct actor
+  pending_second_approval --> void: WithdrawAction or standing withdrawn
   proposed --> void: WithdrawAction or standing withdrawn
   authorized --> sent: Execute saves intention
   authorized --> shadowed: Execute in practice mode records payload and does not send

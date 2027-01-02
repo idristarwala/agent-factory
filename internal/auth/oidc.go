@@ -5,9 +5,9 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/big"
 	"strings"
 	"time"
@@ -81,7 +81,7 @@ func ParseAndVerifyIDToken(raw string, keys JWKS, issuer, clientID, nonce string
 	if header.Alg != "RS256" {
 		return IDTokenClaims{}, fmt.Errorf("id token alg %s is not supported", header.Alg)
 	}
-	key, err := rsaKey(keys, header.Kid)
+	candidates, err := rsaKeys(keys, header.Kid)
 	if err != nil {
 		return IDTokenClaims{}, err
 	}
@@ -91,7 +91,14 @@ func ParseAndVerifyIDToken(raw string, keys JWKS, issuer, clientID, nonce string
 		return IDTokenClaims{}, err
 	}
 	sum := sha256.Sum256([]byte(signing))
-	if err := rsa.VerifyPKCS1v15(key, crypto.SHA256, sum[:], sig); err != nil {
+	verified := false
+	for _, key := range candidates {
+		if rsa.VerifyPKCS1v15(key, crypto.SHA256, sum[:], sig) == nil {
+			verified = true
+			break
+		}
+	}
+	if !verified {
 		return IDTokenClaims{}, fmt.Errorf("id token signature is invalid")
 	}
 	payload, err := b64(parts[1])
@@ -124,37 +131,58 @@ func ParseAndVerifyIDToken(raw string, keys JWKS, issuer, clientID, nonce string
 	return claims, nil
 }
 
-func rsaKey(keys JWKS, kid string) (*rsa.PublicKey, error) {
+// rsaKeys returns the signing keys that may have signed a token. A key whose id
+// matches is the only candidate; otherwise every key without an id, or every
+// key when the token names none, is tried.
+func rsaKeys(keys JWKS, kid string) ([]*rsa.PublicKey, error) {
+	var exact, others []*rsa.PublicKey
+	var firstErr error
 	for _, key := range keys.Keys {
-		if key.Kty != "RSA" {
+		if key.Kty != "RSA" || (key.Use != "" && key.Use != "sig") || (key.Alg != "" && key.Alg != "RS256") {
 			continue
 		}
 		if kid != "" && key.Kid != "" && key.Kid != kid {
 			continue
 		}
-		nBytes, err := b64(key.N)
+		parsed, err := key.rsaPublicKey()
 		if err != nil {
-			return nil, err
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
-		eBytes, err := b64(key.E)
-		if err != nil {
-			return nil, err
+		if kid != "" && key.Kid == kid {
+			exact = append(exact, parsed)
+		} else {
+			others = append(others, parsed)
 		}
-		var eInt int
-		switch len(eBytes) {
-		case 3:
-			eInt = int(eBytes[0])<<16 | int(eBytes[1])<<8 | int(eBytes[2])
-		case 4:
-			eInt = int(binary.BigEndian.Uint32(eBytes))
-		default:
-			eInt = int(new(big.Int).SetBytes(eBytes).Int64())
-		}
-		if eInt == 0 {
-			return nil, fmt.Errorf("jwks exponent is empty")
-		}
-		return &rsa.PublicKey{N: new(big.Int).SetBytes(nBytes), E: eInt}, nil
+	}
+	if len(exact) > 0 {
+		return exact, nil
+	}
+	if len(others) > 0 {
+		return others, nil
+	}
+	if firstErr != nil {
+		return nil, firstErr
 	}
 	return nil, fmt.Errorf("jwks has no matching RSA key")
+}
+
+func (k JWK) rsaPublicKey() (*rsa.PublicKey, error) {
+	nBytes, err := b64(k.N)
+	if err != nil {
+		return nil, err
+	}
+	eBytes, err := b64(k.E)
+	if err != nil {
+		return nil, err
+	}
+	exponent := new(big.Int).SetBytes(eBytes)
+	if !exponent.IsInt64() || exponent.Int64() == 0 || exponent.Int64() > math.MaxInt32 {
+		return nil, fmt.Errorf("jwks exponent is invalid")
+	}
+	return &rsa.PublicKey{N: new(big.Int).SetBytes(nBytes), E: int(exponent.Int64())}, nil
 }
 
 func b64(v string) ([]byte, error) {

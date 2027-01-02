@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -152,6 +151,9 @@ func factDocs(facts []model.Evidence) []any {
 			"id": fact.ID, "name": fact.Name, "status": fact.Status, "value": fact.Value,
 			"source": fact.Source, "observed_at": fact.ObservedAt,
 		}
+		if fact.Untrusted {
+			item["untrusted"] = true
+		}
 		if fact.Truncated || fact.Warning != "" {
 			item["truncated"] = fact.Truncated
 			item["complete"] = fact.Complete
@@ -223,8 +225,6 @@ func forecastToolsEnabled(d model.Domain) bool {
 	}
 	return false
 }
-
-func liveContext() context.Context { return context.Background() }
 
 func stampMessage(msg model.ChatMessage, source, authority string) model.ChatMessage {
 	msg.Source = source

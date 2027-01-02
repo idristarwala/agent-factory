@@ -6,6 +6,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/source"
 )
 
@@ -24,6 +25,8 @@ type AdmitOptions struct {
 	Intake       *bool
 	Question     string
 	Unattended   bool
+	// Traceparent is the trace that the case belongs to.
+	Traceparent string
 }
 
 func (s *Service) Admit(domainID, itemID string, related []string, kind string) (model.Case, error) {
@@ -45,8 +48,9 @@ func (s *Service) AdmitCase(in AdmitOptions) (model.Case, error) {
 		ID: ids.New("case"), DomainID: in.DomainID, Kind: kind, Members: members,
 		Condition: model.CaseInProgress, ConfigurationID: d.CurrentConfigurationID,
 		CreatedAt: now, UpdatedAt: now, Input: in.Input, Metadata: in.Metadata,
-		RootCaseID: "", HopDepth: 0,
+		RootCaseID: "", HopDepth: 0, Traceparent: in.Traceparent,
 	}
+	c.TraceID = obs.CaseTraceID(s.Host.Store().CurrentTenant(), c.ID, c.Traceparent)
 	c.RootCaseID = c.ID
 	if c.Images, err = s.prepareImages(c.ID, in.Images); err != nil {
 		return model.Case{}, err
@@ -105,7 +109,7 @@ func (s *Service) AdmitCase(in AdmitOptions) (model.Case, error) {
 		if !autoAdvance {
 			return nil
 		}
-		return s.enqueueAdvance(tx, c.ID, now)
+		return s.enqueueAdvance(tx, c.ID, now, c.Traceparent)
 	})
 	if err != nil {
 		return model.Case{}, s.Host.Refuse("Admit", err.Error())
@@ -117,9 +121,10 @@ func (s *Service) AdmitCase(in AdmitOptions) (model.Case, error) {
 	return c, nil
 }
 
-func (s *Service) enqueueAdvance(tx *sql.Tx, caseID, now string) error {
+// enqueueAdvance queues the next step of a case. trace is the work that caused it.
+func (s *Service) enqueueAdvance(tx *sql.Tx, caseID, now, trace string) error {
 	return s.Host.Store().EnqueueWork(tx, model.WorkItem{
-		ID: ids.New("work"), CaseID: caseID, Kind: "advance", Status: "ready", NextAttemptAt: now, CreatedAt: now,
+		ID: ids.New("work"), CaseID: caseID, Kind: "advance", Status: "ready", NextAttemptAt: now, CreatedAt: now, Trace: trace,
 	})
 }
 
@@ -150,7 +155,7 @@ func (s *Service) buildInlineSnapshot(c model.Case, records []InlineEvidence, no
 		ev := model.Evidence{
 			ID: ids.New("ev"), CaseID: c.ID, Name: lookup.Name, Value: lookup.Value, Source: lookup.Source,
 			ObservedAt: now, Status: lookup.Status, Sensitivity: lookup.Sensitivity, Provenance: lookup.Provenance, CopiedFrom: lookup.CopiedFrom,
-			RowCount: lookup.RowCount, Truncated: lookup.Truncated, Complete: lookup.Complete, NextCursor: lookup.NextCursor, Warning: lookup.Warning,
+			RowCount: lookup.RowCount, Truncated: lookup.Truncated, Complete: lookup.Complete, NextCursor: lookup.NextCursor, Warning: lookup.Warning, Untrusted: lookup.Untrusted,
 		}
 		if ev.Sensitivity == "" {
 			ev.Sensitivity = model.SensitivityInternal
@@ -236,26 +241,14 @@ func (s *Service) Reopen(caseID, reason string) (model.Case, error) {
 	if c.Condition != model.CaseCompleted {
 		return c, s.Host.Refuse("reopen", "only a completed case can be reopened")
 	}
-	var reopened *model.Decision
-	if c.DecisionID != "" {
-		c.HistoryDecisionIDs = append(append([]string{}, c.HistoryDecisionIDs...), c.DecisionID)
-		raw, err := s.Host.Store().Get("decision", c.DecisionID)
-		if err != nil {
-			return c, err
-		}
-		if raw != nil {
-			dec, err := decode[model.Decision](raw)
-			if err != nil {
-				return c, err
-			}
-			dec.Reopened = true
-			reopened = &dec
-		}
+	reopened := c.DecisionID
+	if reopened != "" {
+		c.HistoryDecisionIDs = append(append([]string{}, c.HistoryDecisionIDs...), reopened)
 	}
 	c.Condition = model.CaseInProgress
 	if c.SnapshotID != "" {
 		c.RetainedSnapshotID = c.SnapshotID
-		s.rememberSnapshotEvidence(liveContext(), &c)
+		s.rememberSnapshotEvidence(s.caseContext(c.ID), &c)
 	}
 	c.SnapshotID, c.ProposalID, c.EvidenceVersion = "", "", ""
 	c.UpdatedAt = s.Host.Clock().NowISO()
@@ -270,15 +263,26 @@ func (s *Service) Reopen(caseID, reason string) (model.Case, error) {
 			held = err
 			return err
 		}
-		if reopened != nil {
-			if err := s.Host.Store().PutTx(tx, "decision", reopened.ID, *reopened); err != nil {
+		if reopened != "" {
+			raw, err := s.Host.Store().GetTxForUpdate(tx, "decision", reopened)
+			if err != nil {
 				return err
+			}
+			if raw != nil {
+				dec, err := decode[model.Decision](raw)
+				if err != nil {
+					return err
+				}
+				dec.Reopened = true
+				if err := s.Host.Store().PutTx(tx, "decision", dec.ID, dec); err != nil {
+					return err
+				}
 			}
 		}
 		if err := s.Host.Store().PutTx(tx, "case", c.ID, c); err != nil {
 			return err
 		}
-		return s.enqueueAdvance(tx, c.ID, now)
+		return s.enqueueAdvance(tx, c.ID, now, obs.Traceparent(obs.CaseContext(c.ID)))
 	})
 	if held != nil {
 		// Refusing writes an event, so it waits until the transaction is over.

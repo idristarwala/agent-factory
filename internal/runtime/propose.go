@@ -8,15 +8,11 @@ import (
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/llm"
 	"github.com/idristarwala/agent-factory/internal/model"
-	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/redact"
 )
 
-func (r *Runner) Propose(caseID, configurationID string) (model.Proposal, error) {
-	ctx := obs.WithCaseID(context.Background(), caseID)
-	ctx, span := obs.Start(ctx, "propose")
-	defer span.End()
+func (r *Runner) propose(ctx context.Context, caseID, configurationID string) (model.Proposal, error) {
 	c, err := r.host.GetCase(caseID)
 	if err != nil {
 		return model.Proposal{}, err

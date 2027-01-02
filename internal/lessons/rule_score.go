@@ -124,6 +124,7 @@ func (s *Service) InstallRules(domainID string, rules []model.Lesson) error {
 		}
 		active = append(active, rule.ID)
 	}
-	current.ActiveLessonIDs = active
+	current.ActiveLessonIDs = active //invariant:allow versionwrites -- a throwaway factory that only scores these rules
+	//invariant:allow strictwrites -- a throwaway factory that only scores these rules
 	return s.Host.Save("configuration", current.ID, current)
 }

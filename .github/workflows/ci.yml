@@ -7,11 +7,11 @@ on:
   push:
     branches: [main]
 
-# A new push to a pull request stops the checks of the previous push.
-# Merge-queue runs use the temporary merge-group commit, not a pull request number.
+# A new push to a pull request or to main stops the checks of the previous one.
+# Merge-queue runs use the temporary merge-group commit, so they never stop each other.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.event.merge_group.head_sha || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.event.merge_group.head_sha || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   go-packages:
@@ -153,7 +153,9 @@ jobs:
 
   go:
     name: go
-    if: ${{ always() }}
+    # Run after a failed job too, so that this check fails instead of being skipped.
+    # Not always(): a stopped run would wait for a runner and hold up the next one.
+    if: ${{ !cancelled() }}
     needs: [go-packages, go-lessons, go-api, go-store, go-engine]
     runs-on: ubuntu-latest
     steps:
@@ -228,6 +230,14 @@ jobs:
           pattern="$(go run scripts/postgres_tests.go ./internal/streams)"
           DATABASE_URL="${POSTGRES_URL}/agent_factory?sslmode=disable" \
             go test -race -timeout 5m ./internal/streams -count=1 -run "$pattern"
+      - name: action and decision tests on PostgreSQL
+        if: ${{ !cancelled() }}
+        run: |
+          for package in ./internal/actions ./internal/decide; do
+            pattern="$(go run scripts/postgres_tests.go "$package")"
+            DATABASE_URL="${POSTGRES_URL}/agent_factory?sslmode=disable" \
+              go test -race -timeout 5m "$package" -count=1 -run "$pattern"
+          done
       # The store tests roll the schema back, so they need a database that no
       # other package is using.
       - name: store tests on PostgreSQL
@@ -280,6 +290,10 @@ jobs:
       - run: CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
       - run: ./agent-factory version
       - run: ./agent-factory quickstart
+      - name: a case reaches an OpenTelemetry Collector
+        run: |
+          python3 scripts/trace_smoke.py --binary ./agent-factory --protocol http/protobuf
+          python3 scripts/trace_smoke.py --binary ./agent-factory --protocol grpc
       - name: embedded UI matches current web build
         run: python3 scripts/check_embedded_ui.py --binary ./agent-factory --dist web/dist
       - name: serve smoke
@@ -308,6 +322,10 @@ jobs:
       - run: python3 scripts/check_release_workflow.py
       - run: python3 scripts/generate_routedef.py && git diff --exit-code internal/api/routedef_table.go
       - run: python3 scripts/check_store_all.py
+      - name: benchmark leak test
+        run: |
+          python3 benchmarks/integrity/fixtures.py
+          python3 -m unittest discover -s benchmarks/integrity/tests
       - uses: actions/setup-go@v7
         with:
           go-version: "1.26.x"
@@ -461,7 +479,9 @@ jobs:
 
   windows:
     name: windows
-    if: ${{ always() }}
+    # Run after a failed job too, so that this check fails instead of being skipped.
+    # Not always(): a stopped run would wait for a runner and hold up the next one.
+    if: ${{ !cancelled() }}
     needs: [windows-packages, windows-lessons, windows-api, windows-store, windows-engine]
     runs-on: ubuntu-latest
     steps:

@@ -1,7 +1,7 @@
 package runtime
 
 import (
-	"strings"
+	"context"
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/errs"
@@ -20,6 +20,25 @@ func (r *Runner) ApprovalTools(d model.Domain) []RegisteredTool {
 	return []RegisteredTool{r.BuiltinAwaitApproval()}
 }
 
+// TurnTools lists every tool a turn may offer, including await_approval.
+func (r *Runner) TurnTools(d model.Domain, rt *CapabilityRuntime) ([]RegisteredTool, error) {
+	tools, err := r.LoopTools(d, rt)
+	if err != nil {
+		return nil, err
+	}
+	return append(tools, r.ApprovalTools(d)...), nil
+}
+
+// refreshTurnTools lists the tools again after a capability changed. It keeps the
+// current list when a tool server cannot be read; withdrawn tools stay refused.
+func (r *Runner) refreshTurnTools(d model.Domain, rt *CapabilityRuntime, current []RegisteredTool) []RegisteredTool {
+	tools, err := r.TurnTools(d, rt)
+	if err != nil {
+		return current
+	}
+	return tools
+}
+
 func (r *Runner) PausedTurnError(c model.Case, pending model.DeferredToolRequest) error {
 	return model.PausedTurnError{
 		CaseID: c.ID, DeferredID: pending.ID, Kind: pending.Kind,
@@ -29,30 +48,43 @@ func (r *Runner) PausedTurnError(c model.Case, pending model.DeferredToolRequest
 	}
 }
 
-func (r *Runner) HandleDeferredPause(c model.Case, d model.Domain, runID string, turn int, call providers.ToolCall, payload map[string]any) (model.DeferredToolRequest, map[string]any, bool, error) {
+func (r *Runner) handleDeferredPause(ctx context.Context, c model.Case, d model.Domain, runID string, turn int, call providers.ToolCall, payload map[string]any) (model.DeferredToolRequest, map[string]any, bool, error) {
 	kind := deferredKind(payload)
 	mode := domainGovernanceMode(d)
 	if kind == model.DeferredKindHumanApproval && mode == model.GovernanceAutonomous {
-		approved := !strings.EqualFold(fmtSprint(payload["arbiter"]), "reject")
-		if strings.EqualFold(d.Arbiter.OfflineVerdict, "reject") {
-			approved = false
+		receipt := r.host.ArbitrateDeferred(ctx, c, d, model.DeferredToolRequest{
+			CaseID: c.ID, RunID: runID, Turn: turn, ToolName: call.Function.Name, ToolCallID: call.ID, Kind: kind, Request: payload,
+		}, pausedCallArgs(call.Function.Arguments))
+		out := map[string]any{
+			"approved": receipt.Approved, "arbiter": true, "governance_mode": mode, "audited": true, "deferred": false,
+			"reason": receipt.Reason, "receipt_id": receipt.ID,
 		}
-		out := map[string]any{"approved": approved, "arbiter": true, "governance_mode": mode, "audited": true, "deferred": false}
-		r.host.Event("arbiter_deferred_decision", map[string]any{
-			"case_id": c.ID, "tool_call_id": call.ID, "approved": approved, "governance_mode": mode, "actor_id": "arbiter", "run_id": runID, "turn": turn,
-		})
 		return model.DeferredToolRequest{}, out, true, nil
 	}
 	req, err := r.PauseForDeferred(c, runID, turn, call, payload)
 	return req, nil, false, err
 }
 
-func fmtSprint(v any) string {
-	if v == nil {
-		return ""
+// pausedCallArgs reads the arguments of a paused call. It never returns nil,
+// because nil means that the call itself was not found.
+func pausedCallArgs(raw string) map[string]any {
+	if args := parseToolArgs(raw); args != nil {
+		return args
 	}
-	s, _ := v.(string)
-	return s
+	return map[string]any{}
+}
+
+// pausedCallArgsFrom finds the paused call in the saved conversation. It returns
+// nil when the call is not there.
+func pausedCallArgsFrom(c model.Case, req model.DeferredToolRequest) map[string]any {
+	for i := len(c.Messages) - 1; i >= 0; i-- {
+		for _, call := range c.Messages[i].ToolCalls {
+			if call.ID == req.ToolCallID && call.Function.Name == req.ToolName {
+				return pausedCallArgs(call.Function.Arguments)
+			}
+		}
+	}
+	return nil
 }
 
 func (r *Runner) ResolveDeferredInternal(id, actorID string, result model.DeferredToolResult) (TurnResult, error) {
@@ -120,16 +152,25 @@ func (r *Runner) ExpireDeferredPauses() (int, error) {
 			continue
 		}
 		fallback := deferredFallback(d)
-		approved := fallback == model.DeferredFallbackAutoArbitrate
 		if fallback == model.DeferredFallbackEscalate {
 			r.host.Event("deferred_escalated", map[string]any{"deferred_id": req.ID, "case_id": req.CaseID})
 			_, _ = r.host.SetCondition(c, model.CaseWaitingForPerson, "deferred approval escalated after timeout")
 			n++
 			continue
 		}
-		_, _ = r.ResolveDeferredInternal(req.ID, "timeout", model.DeferredToolResult{
-			Approved: approved, Output: map[string]any{"approved": approved, "fallback": fallback, "timed_out": true},
-		})
+		approved, actor := false, "timeout"
+		output := map[string]any{"fallback": fallback, "timed_out": true}
+		if fallback == model.DeferredFallbackAutoArbitrate {
+			receipt := r.host.ArbitrateDeferred(r.host.CallContext(c.ID), c, d, req, pausedCallArgsFrom(c, req))
+			approved, actor = receipt.Approved, "arbiter"
+			output["arbiter"], output["reason"], output["receipt_id"] = true, receipt.Reason, receipt.ID
+			// A person may have answered while the arbiter was thinking.
+			if current, err := r.GetDeferred(req.ID); err != nil || current.Status != model.DeferredPending {
+				continue
+			}
+		}
+		output["approved"] = approved
+		_, _ = r.ResolveDeferredInternal(req.ID, actor, model.DeferredToolResult{Approved: approved, Output: output})
 		r.host.Event("deferred_timeout", map[string]any{"deferred_id": req.ID, "fallback": fallback, "approved": approved})
 		n++
 	}

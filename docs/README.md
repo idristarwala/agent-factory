@@ -4,6 +4,7 @@
 
 - [Getting started](getting-started.md): install, run the demo, connect a model, and load your first domain
 - [Configuration](configuration.md): providers, storage, workers, limits, and environment variables
+- [Tracing](tracing.md): send traces to Langfuse, Jaeger, Grafana Tempo, or another OpenTelemetry backend
 - [CLI reference](cli.md): every command
 - [HTTP API](api.md): every route, plus OpenAPI and SDKs
 - [Security](security.md): authentication, permissions, network rules, and secrets

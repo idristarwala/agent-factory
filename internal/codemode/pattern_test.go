@@ -107,3 +107,34 @@ func TestPatternHelpersRefuseBeforeCopying(t *testing.T) {
 		})
 	}
 }
+
+func TestCausalEffectTakesControls(t *testing.T) {
+	script := `
+z = [float((i * 37) % 101) for i in range(300)]
+x = [z[i] + float((i * 53) % 17) for i in range(300)]
+y = [3 * z[i] + float((i * 29) % 13) for i in range(300)]
+series = {"x": x, "y": y, "z": z}
+plain = pattern.estimate_causal_effect(series, "x", "y")
+held = pattern.estimate_causal_effect(series, "x", "y", controls=["z", "z"])
+result = {"plain": plain["estimate"], "held": held["estimate"], "controls": held["controls"]}
+`
+	got, err := EvalPure(context.Background(), script, nil, Limits{Analytics: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	globals, _ := got.Value.(map[string]any)
+	result, _ := globals["result"].(map[string]any)
+	plain, _ := result["plain"].(float64)
+	held, _ := result["held"].(float64)
+	if plain < 1 || held > 0.5 || held < -0.5 || fmt.Sprint(result["controls"]) != "[z]" {
+		t.Fatalf("the control changed nothing: %#v", result)
+	}
+	for name, controls := range map[string]string{
+		"unknown": `["gone"]`, "treatment": `["x"]`, "too many": `["z"] * 1000`, "text": `"z"`,
+	} {
+		bad := strings.Replace(script, `["z", "z"]`, controls, 1)
+		if _, err := EvalPure(context.Background(), bad, nil, Limits{Analytics: true}); err == nil {
+			t.Errorf("%s controls were accepted", name)
+		}
+	}
+}
