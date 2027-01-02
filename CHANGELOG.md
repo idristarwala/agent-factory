@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Steward
+
+- A stopped `agent-factory build` can continue with `build --resume BUILD_ID --spending-limit USD`. Finished rounds, the best design so far, the held-out split, and prior spend are kept. The new limit must be higher than what the build already spent, and that spend counts toward it. A practice round where most cases got no answer is tried again on resume. A scored round is kept if the build stops while it studies the mistakes. The build lease is an owner token and an expiry that the running build renews. See #840.
+
 ### Evaluation
 
 - Scorecard verification detects edits. It rebuilds every value from the recorded results, compares `scorecard.json` and the contents of each CSV with them, and fails when a CSV has no checksum. See #997.
