@@ -31,6 +31,8 @@ jobs:
             target: FuzzBudget
           - package: ./internal/engine
             target: FuzzAuthorization
+          - package: ./internal/engine
+            target: FuzzBuildResume
     services:
       postgres:
         image: postgres:16
