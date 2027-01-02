@@ -55,7 +55,9 @@ func (i *interrupter) onCall() {
 func resumeModel(calls *interrupter) *swarmModel {
 	wrong := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 80 up.", 1)
 	right := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 50 up.", 1)
-	m := &swarmModel{cost: callUSD, check: sizeCheck, model: "test-model-resume-property", onCall: calls.onCall}
+	// A call that is cut off is counted at the most it can have used. At the price of
+	// this model that is less than callUSD.
+	m := &swarmModel{cost: callUSD, check: sizeCheck, model: "gpt-4.1-nano", onCall: calls.onCall}
 	m.readRule = func(string) string { return reading("Weigh every parcel first.", "answers", "none") }
 	m.whileDesigning = func() {
 		// With a rule in force the model reads its limit from here, not from the design.
@@ -278,7 +280,7 @@ func FuzzBuildResume(f *testing.F) {
 			if got != want.outcome {
 				t.Fatalf("stopped at %+v\ngot  %+v\nwant %+v", stops, got, want.outcome)
 			}
-			// A call that is cut off costs the build nothing.
+			// A call that is cut off can cost less than one that was answered.
 			if cost < want.cost-float64(len(stops))*callUSD-1e-9 {
 				t.Fatalf("stopped at %+v: cost %v, and %v without a stop", stops, cost, want.cost)
 			}
