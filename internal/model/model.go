@@ -493,13 +493,14 @@ type ArbiterConfig struct {
 
 // CodeModeConfig enables a sandboxed batch tool script.
 type CodeModeConfig struct {
-	Enabled    bool `json:"enabled,omitempty" yaml:"enabled"`
-	TimeoutMS  int  `json:"timeout_ms,omitempty" yaml:"timeout_ms"`
-	CPUSeconds int  `json:"cpu_seconds,omitempty" yaml:"cpu_seconds"`
-	MemoryMB   int  `json:"memory_mb,omitempty" yaml:"memory_mb"`
-	MaxSteps   int  `json:"max_steps,omitempty" yaml:"max_steps"`
-	MaxRows    int  `json:"max_rows,omitempty" yaml:"max_rows"`
-	Analytics  bool `json:"analytics,omitempty" yaml:"analytics"`
+	Enabled        bool     `json:"enabled,omitempty" yaml:"enabled"`
+	TimeoutMS      int      `json:"timeout_ms,omitempty" yaml:"timeout_ms"`
+	CPUSeconds     int      `json:"cpu_seconds,omitempty" yaml:"cpu_seconds"`
+	MemoryMB       int      `json:"memory_mb,omitempty" yaml:"memory_mb"`
+	MaxSteps       int      `json:"max_steps,omitempty" yaml:"max_steps"`
+	MaxRows        int      `json:"max_rows,omitempty" yaml:"max_rows"`
+	Analytics      bool     `json:"analytics,omitempty" yaml:"analytics"`
+	GrantedModules []string `json:"granted_modules,omitzero" yaml:"granted_modules"`
 }
 
 // FallbackHop is one secondary provider in a domain fallback chain.

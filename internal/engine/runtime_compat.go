@@ -7,6 +7,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/checks"
 	"github.com/idristarwala/agent-factory/internal/clock"
+	"github.com/idristarwala/agent-factory/internal/codemode"
 	"github.com/idristarwala/agent-factory/internal/llm"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
@@ -669,4 +670,10 @@ func (h factoryRuntimeHost) InjectionJudge() checks.InjectionJudge {
 		return nil
 	}
 	return h.f.InjectionJudge
+}
+func (h factoryRuntimeHost) TextEmbedder() codemode.TextEmbedder {
+	if h.f == nil {
+		return nil
+	}
+	return h.f.codeModeEmbedder()
 }

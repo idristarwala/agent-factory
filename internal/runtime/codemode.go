@@ -77,9 +77,15 @@ func (r *Runner) runCodeMode(ctx context.Context, c model.Case, d model.Domain, 
 		return trace.Result, nil
 	}
 	timeout := time.Duration(d.CodeMode.TimeoutMS) * time.Millisecond
+	granted := codemode.ResolveGrantedModules(d.CodeMode.GrantedModules, d.PatternVocab.Tools)
+	var embedder codemode.TextEmbedder
+	if eh, ok := r.host.(interface{ TextEmbedder() codemode.TextEmbedder }); ok {
+		embedder = eh.TextEmbedder()
+	}
 	result, err := codemode.Run(ctx, script, allowed, host, codemode.Limits{
 		Timeout: timeout, CPUSeconds: d.CodeMode.CPUSeconds, MemoryMB: d.CodeMode.MemoryMB,
 		MaxSteps: d.CodeMode.MaxSteps, MaxRows: d.CodeMode.MaxRows, Analytics: d.CodeMode.Analytics,
+		GrantedModules: granted, Embedder: embedder,
 	})
 	if err != nil {
 		return nil, outside.Load(), err

@@ -31,7 +31,7 @@ var allowedImports = map[string]string{
 	"changepoint": "",
 	"checks":      "obs predicate",
 	"clock":       "",
-	"codemode":    "causal learning obs rca timeseries worklimit",
+	"codemode":    "causal learning obs rca redact timeseries worklimit",
 	"confine":     "errs",
 	"decide":      "canonical checks clock confine done egress errs governance ids learning model obs observe predicate redact store",
 	"discovery":   "changepoint checks codemode ids learning model obs predicate providers redact source",

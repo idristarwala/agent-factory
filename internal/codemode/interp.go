@@ -35,6 +35,7 @@ type evalState struct {
 	ctx             context.Context
 	allow           map[string]bool
 	host            Host
+	embedder        TextEmbedder
 	calls           []map[string]any
 	maxCalls        int
 	maxAlloc        int
@@ -165,6 +166,44 @@ func RunWithVars(ctx context.Context, script string, vars map[string]any, tools 
 	return evalStarlark(ctx, script, tools, host, limits, vars)
 }
 
+// KnownModules returns the built-in CodeMode module names that can be granted
+// or withheld via Limits.GrantedModules.
+func KnownModules() []string {
+	return []string{"stats", "pattern", "retail", "text"}
+}
+
+// IsKnownModule reports whether name is a built-in grantable CodeMode module.
+func IsKnownModule(name string) bool {
+	switch strings.TrimSpace(name) {
+	case "stats", "pattern", "retail", "text":
+		return true
+	default:
+		return false
+	}
+}
+
+// ResolveGrantedModules chooses the built-in CodeMode modules for a domain.
+// An explicit CodeMode.GrantedModules list (including empty []string{}) always
+// wins so callers can withhold every module. Otherwise PatternVocab.Tools acts
+// as a module grant only when it names at least one built-in module; domains
+// whose PatternVocab.Tools lists only forecasting or investigation tools keep
+// the default (nil = all built-in modules).
+func ResolveGrantedModules(codeModeGranted, vocabTools []string) []string {
+	if codeModeGranted != nil {
+		return codeModeGranted
+	}
+	var out []string
+	for _, name := range vocabTools {
+		if IsKnownModule(name) {
+			out = append(out, strings.TrimSpace(name))
+		}
+	}
+	if len(out) > 0 {
+		return out
+	}
+	return nil
+}
+
 func looksLikeJSONBatch(script string) bool {
 	s := strings.TrimSpace(script)
 	return strings.HasPrefix(s, "{") || strings.HasPrefix(s, "[")
@@ -250,6 +289,7 @@ func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, h
 		ctx:             ctx,
 		allow:           allow,
 		host:            host,
+		embedder:        limits.Embedder,
 		maxCalls:        DefaultMaxCallCount,
 		maxAlloc:        limits.MemoryMB * 1024 * 1024,
 		maxRows:         limits.MaxRows,
@@ -286,9 +326,27 @@ func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, h
 	}()
 
 	predeclared := starlark.StringDict{
+		"range": starlark.NewBuiltin("range", boundedRange(DefaultMaxRange)),
+	}
+	allModules := map[string]starlark.Value{
 		"stats":   statsModule(state),
 		"pattern": patternModule(state),
-		"range":   starlark.NewBuiltin("range", boundedRange(DefaultMaxRange)),
+		"retail":  retailModule(state),
+		"text":    textModule(state),
+	}
+	if limits.GrantedModules == nil {
+		for name, mod := range allModules {
+			predeclared[name] = mod
+		}
+	} else {
+		for _, rawName := range limits.GrantedModules {
+			name := strings.TrimSpace(rawName)
+			mod, ok := allModules[name]
+			if !ok {
+				return Result{}, nil, nil, fmt.Errorf("code_mode: unknown granted module %q", rawName)
+			}
+			predeclared[name] = mod
+		}
 	}
 	predeclared["sum"] = starlark.NewBuiltin("sum", state.statSum)
 	for name, module := range pureModules(state) {

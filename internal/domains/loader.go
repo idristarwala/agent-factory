@@ -425,6 +425,11 @@ func validateWaveV1(d *Domain) error {
 	if d.CodeMode.TimeoutMS < 0 || d.CodeMode.CPUSeconds < 0 || d.CodeMode.MemoryMB < 0 || d.CodeMode.MaxSteps < 0 || d.CodeMode.MaxRows < 0 {
 		return fmt.Errorf("code_mode caps must be zero or positive")
 	}
+	for _, name := range d.CodeMode.GrantedModules {
+		if !codeModeModuleTool(name) {
+			return fmt.Errorf("code_mode.granted_modules: %q is not a built-in codemode module", name)
+		}
+	}
 	return nil
 }
 
@@ -1014,8 +1019,8 @@ func validatePatternVocab(d *Domain) error {
 		seen[name] = true
 	}
 	for _, name := range d.PatternVocab.Tools {
-		if !slices.Contains(forecast.ToolNames(), name) && !investigationTool(name) {
-			return fmt.Errorf("pattern_vocab.tools: %q is not a forecasting or investigation tool", name)
+		if !slices.Contains(forecast.ToolNames(), name) && !investigationTool(name) && !codeModeModuleTool(name) {
+			return fmt.Errorf("pattern_vocab.tools: %q is not a forecasting, investigation, or codemode tool", name)
 		}
 	}
 	for _, det := range d.PatternVocab.Detectors {
@@ -1027,6 +1032,15 @@ func validatePatternVocab(d *Domain) error {
 		}
 	}
 	return nil
+}
+
+func codeModeModuleTool(name string) bool {
+	switch strings.TrimSpace(name) {
+	case "stats", "pattern", "retail", "text":
+		return true
+	default:
+		return false
+	}
 }
 
 func asFloat(v any) (float64, bool) {

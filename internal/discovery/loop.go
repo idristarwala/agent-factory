@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/idristarwala/agent-factory/internal/codemode"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -689,7 +690,33 @@ func discoveryMechanisms(d model.Domain) []string {
 	return uniqueNonEmpty(append(names, timeMechanisms...))
 }
 
+func discoveryGrantedModules(d model.Domain) []string {
+	return codemode.ResolveGrantedModules(d.CodeMode.GrantedModules, d.PatternVocab.Tools)
+}
+
+func discoveryStarlarkModulesPrompt(d model.Domain) string {
+	granted := discoveryGrantedModules(d)
+	if granted == nil {
+		granted = codemode.KnownModules()
+	}
+	mods := make([]string, 0, len(granted)+4)
+	seen := map[string]bool{}
+	for _, name := range granted {
+		name = strings.TrimSpace(name)
+		if name != "" && !seen[name] {
+			seen[name] = true
+			mods = append(mods, name)
+		}
+	}
+	mods = append(mods, "math", "time", "json", "re")
+	if len(mods) == 1 {
+		return mods[0]
+	}
+	return strings.Join(mods[:len(mods)-1], ", ") + " and " + mods[len(mods)-1]
+}
+
 func discoveryLoopPrompt(d model.Domain, req Request, keys []string, measure string, turn int) string {
+	modulesLine := discoveryStarlarkModulesPrompt(d)
 	return strings.TrimSpace(fmt.Sprintf(`You search a dataset for real patterns (turn %d of %d). The user gives a goal and data. You work out where to look.
 Goal: %s
 
@@ -714,7 +741,7 @@ Rules:
 - For an event that ended, such as a run of zeros or a burst, use "tests", not "findings".
 - Do not repeat a ledger entry. After a rejection, try something different or stop.
 
-Starlark is not Python: no imports, classes, "is", "**", f-strings, try, or list.sort (use sorted). sum, min, max, len and the stats, math, time, json and re modules work (math.log/exp/sqrt/pow/floor/ceil/round, time.parse_time/days_between/add_days/day_of_week/week_of_year, json.encode/decode, re.match/search/findall/sub). Set result to a list of {"mechanism", "slice", "measure", "support", "effect"} computed from records. Globals: records, tables, table_schemas, detectors, slice_keys, group_by, measure, time_fields, mechanism. Every row is in records, including a table column that names the source table. tables holds the same rows split by table name, with numbers, booleans, and dates kept as typed values. SQL is one SELECT that may JOIN the named tables, or read the records union. The query is run as written. A column whose name is a reserved word is also available under a safe alias, such as sql_table for table. Use that alias, or quote the original name.`, turn, discoveryLoopMaxTurns, req.Question, keys, measure))
+Starlark is not Python: no imports, classes, "is", "**", f-strings, try, or list.sort (use sorted). sum, min, max, len and the %s modules work (math.log/exp/sqrt/pow/floor/ceil/round, time.parse_time/days_between/add_days/day_of_week/week_of_year, json.encode/decode, re.match/search/findall/sub). Set result to a list of {"mechanism", "slice", "measure", "support", "effect"} computed from records. Globals: records, tables, table_schemas, detectors, slice_keys, group_by, measure, time_fields, mechanism. Every row is in records, including a table column that names the source table. tables holds the same rows split by table name, with numbers, booleans, and dates kept as typed values. SQL is one SELECT that may JOIN the named tables, or read the records union. The query is run as written. A column whose name is a reserved word is also available under a safe alias, such as sql_table for table. Use that alias, or quote the original name.`, turn, discoveryLoopMaxTurns, req.Question, keys, measure, modulesLine))
 }
 
 const discoveryMaxScript = 32768

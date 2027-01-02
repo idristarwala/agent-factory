@@ -462,6 +462,9 @@ code_mode:
   timeout_ms: 2000
   cpu_seconds: 1
   memory_mb: 2048
+  # Optional: grant only named built-in Starlark modules (stats, pattern, retail, text).
+  # Omit/null grants all built-in modules; [] withholds all of them.
+  granted_modules: [stats, pattern, retail, text]
 ```
 
 Put role instructions in `prompts/worker.md`, `prompts/steward.md`, `prompts/judge.md`, `prompts/verifier.md`, or `prompts/arbiter.md`. Propose compiles `allowed_answers` and `answer_fields` into a strict provider `json_schema`.
@@ -724,7 +727,7 @@ Package shared checks and read-only HTTP/MCP tools in `addon.yaml` with `name`, 
 
 ## Pattern-finding domains
 
-A domain that looks for patterns across a dataset declares `pattern_vocab`, with its `slice_keys`, `mechanisms`, `time_fields`, `data_mappings`, `tasks`, `tools`, and generic `detectors`. The available detectors are `mean_shift`, `zero_run`, `threshold_cross`, `cluster_count`, `residual_bias`, `pelt_level`, `pelt_slope`, `pelt_seasonality`, `pelt_variance`, and `pelt_intermittency`. The task `forecasting` gives the agents the forecasting tools, and `tools` limits them to the ones it names. The task `investigation` marks a discovery domain. It may omit `allowed_answers`, `case_definition`, `h_max`, and `expert_time_limit`, and `tools` may name investigation tools such as `query_sql`, `run_script`, `compare_records`, `score_anomalies`, `detect_changepoints`, `discover_causal_graph`, `estimate_causal_effect`, and `localize_multidim_rca`.
+A domain that looks for patterns across a dataset declares `pattern_vocab`, with its `slice_keys`, `mechanisms`, `time_fields`, `data_mappings`, `tasks`, `tools`, and generic `detectors`. The available detectors are `mean_shift`, `zero_run`, `threshold_cross`, `cluster_count`, `residual_bias`, `pelt_level`, `pelt_slope`, `pelt_seasonality`, `pelt_variance`, and `pelt_intermittency`. The task `forecasting` gives the agents the forecasting tools, and `tools` limits them to the ones it names. The task `investigation` marks a discovery domain. It may omit `allowed_answers`, `case_definition`, `h_max`, and `expert_time_limit`, and `tools` may name investigation tools such as `query_sql`, `run_script`, `compare_records`, `score_anomalies`, `detect_changepoints`, `discover_causal_graph`, `estimate_causal_effect`, and `localize_multidim_rca`, or built-in Starlark analytics modules (`stats`, `pattern`, `retail`, `text`).
 
 A pack that only looks for patterns can be this short. `mode: investigation` does the same as the `investigation` task:
 

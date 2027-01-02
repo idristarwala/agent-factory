@@ -251,6 +251,12 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 		if err != nil {
 			return nil, err
 		}
+		var embedder codemode.TextEmbedder
+		if l != nil && l.Host != nil {
+			if eh, ok := l.Host.(interface{ TextEmbedder() codemode.TextEmbedder }); ok {
+				embedder = eh.TextEmbedder()
+			}
+		}
 		result, err := l.evalDiscoveryScript(ctx, d, records, script, map[string]any{
 			"records":       typed,
 			"tables":        tables,
@@ -261,7 +267,16 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 			"measure":       plan.Measure,
 			"time_fields":   timeFields,
 			"mechanism":     first(plan.Mechanism, "slice_difference"),
-		}, codemode.Limits{Timeout: 15 * time.Second, MaxSteps: codemode.HardAnalyticsMaxSteps, MemoryMB: 64, MaxRows: source.CatalogSQLMaxRows, MaxScript: discoveryMaxScript, Analytics: true})
+		}, codemode.Limits{
+			Timeout:        15 * time.Second,
+			MaxSteps:       codemode.HardAnalyticsMaxSteps,
+			MemoryMB:       64,
+			MaxRows:        source.CatalogSQLMaxRows,
+			MaxScript:      discoveryMaxScript,
+			Analytics:      true,
+			GrantedModules: discoveryGrantedModules(d),
+			Embedder:       embedder,
+		})
 		if err != nil {
 			return nil, fmt.Errorf("%s", redactDiscoveryError(err))
 		}

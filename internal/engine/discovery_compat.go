@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 
+	"github.com/idristarwala/agent-factory/internal/codemode"
 	"github.com/idristarwala/agent-factory/internal/discovery"
 	"github.com/idristarwala/agent-factory/internal/forecast"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -83,6 +84,34 @@ func (h factoryDiscoveryHost) RecordEvent(kind string, payload map[string]any) {
 		return
 	}
 	h.f.event(kind, payload)
+}
+
+func (h factoryDiscoveryHost) TextEmbedder() codemode.TextEmbedder {
+	if h.f == nil {
+		return nil
+	}
+	return h.f.codeModeEmbedder()
+}
+
+func (f *Factory) codeModeEmbedder() codemode.TextEmbedder {
+	if f == nil || f.Embedder == nil {
+		return nil
+	}
+	emb := f.Embedder
+	return func(ctx context.Context, texts []string) ([][]float64, error) {
+		out := make([][]float64, len(texts))
+		for i, text := range texts {
+			if ctx != nil && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			vec, err := emb.Embed(text)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = vec
+		}
+		return out, nil
+	}
 }
 
 type discoveryLoopKey struct{}

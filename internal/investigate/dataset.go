@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/idristarwala/agent-factory/internal/codemode"
 )
 
 const (
@@ -36,12 +38,14 @@ type Dataset interface {
 
 // Limits bound one investigation tool call.
 type Limits struct {
-	MaxRows   int
-	MaxBytes  int
-	TimeoutMS int
-	MaxSteps  int
-	MaxScript int
-	MemoryMB  int
+	MaxRows        int
+	MaxBytes       int
+	TimeoutMS      int
+	MaxSteps       int
+	MaxScript      int
+	MemoryMB       int
+	GrantedModules []string
+	Embedder       codemode.TextEmbedder
 }
 
 func (l Limits) withDefaults() Limits {
