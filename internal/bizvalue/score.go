@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/idristarwala/agent-factory/internal/answerkey"
 )
 
 const DecisionPolicy = "replenish_to_forecast_investigate_confirmed"
@@ -247,7 +249,6 @@ func Score(in Input, scenario string) (MeasureSet, error) {
 	if alerts == 0 {
 		alerts = len(in.Periods)
 	}
-	manualHours := float64(alerts) * cfg.Assumed.ManualMinutesPerAlert / 60.0
 	correct, falseDisc, reviewed := 0, 0, 0
 	for _, f := range in.Findings {
 		if !f.Confirmed && in.Method != "oracle" {
@@ -264,7 +265,9 @@ func Score(in Input, scenario string) (MeasureSet, error) {
 		reviewed, correct, falseDisc = 0, 0, 0
 	}
 	reviewHours := float64(reviewed)*cfg.Assumed.ReviewMinutesPerFind/60.0 + float64(falseDisc)*cfg.Assumed.FalseDiscoveryMinutes/60.0
-	saved := manualHours - reviewHours
+	// Only a correct finding spares an analyst the manual triage of one alert.
+	resolved := min(correct, alerts)
+	saved := float64(resolved)*cfg.Assumed.ManualMinutesPerAlert/60.0 - reviewHours
 	savedUSD := saved * cfg.Assumed.AnalystHourlyUSD
 
 	var costPer *float64
@@ -416,8 +419,8 @@ func ValidateManifest(repoRoot string) error {
 	return nil
 }
 
-// AgentVisibleCopy writes predictions without labels so the evaluated system
-// never receives ground truth from the scorer.
-func AgentVisibleCopy(predictions []byte) []byte {
-	return append([]byte(nil), predictions...)
+// AgentVisibleCopy returns JSON or JSON Lines predictions without labels so the
+// evaluated system never receives ground truth from the scorer.
+func AgentVisibleCopy(predictions []byte) ([]byte, error) {
+	return answerkey.StripJSON(predictions)
 }

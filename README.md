@@ -93,6 +93,14 @@ The latest live sweep ran v1.7.1 with seven model pairings on fixed item sets.
 
 Results by domain and model, including pattern discovery, are in [Benchmarks](benchmarks/README.md).
 
+`examples/exception-sensing` is the starter domain for detecting, deduplicating, attributing, and routing operational exceptions. Its offline eval needs no network and no API key:
+
+```bash
+python3 benchmarks/exception-sensing/eval/run.py --offline --out /tmp/exception-sensing-scorecard.json
+```
+
+The scorecard covers detection and dedup, attribution, and routing on the Heizen, DataCo, store-inventory, and perpetual-inventory slices. Dataset sources, licenses, and which labels are derived are in [Exception-sensing evaluation](docs/benchmarks/exception-sensing.md).
+
 ## Documentation
 
 | Guide | Contents |
