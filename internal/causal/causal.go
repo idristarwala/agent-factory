@@ -160,6 +160,9 @@ func estimateEffect(series map[string][]float64, treatment, outcome string, cont
 	}
 	start := lag
 	for _, name := range controls {
+		if name == treatment {
+			return Effect{}, fmt.Errorf("the treatment %s cannot also be a control", name)
+		}
 		if len(series[name]) != len(y) {
 			return Effect{}, fmt.Errorf("control %s must have the same length as the outcome", name)
 		}
@@ -344,7 +347,7 @@ func dot(a, b []float64) float64 {
 
 func residualize(y []float64, controls [][]float64) []float64 {
 	if len(controls) == 0 {
-		return append([]float64{}, y...)
+		return centered(y)
 	}
 	beta := olsMulti(y, controls)
 	out := make([]float64, len(y))
