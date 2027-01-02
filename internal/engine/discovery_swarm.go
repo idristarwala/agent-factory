@@ -89,6 +89,8 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 	stopReason := "max_rounds"
 	allFindings := []detectedPattern{}
 	team := f.newSwarmTeam(d, &run, req, rawDiscovery, snapHash)
+	searchCtx, endSearch := team.searchTime(ctx)
+	defer endSearch()
 
 	for round := startRound; round <= maxRounds; round++ {
 		if cancelled, current := f.investigationCancelled(run.ID); cancelled {
@@ -130,6 +132,11 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 			if partitionFinishedInRound(part, round) {
 				continue
 			}
+			if searchCtx.Err() != nil && ctx.Err() == nil {
+				// Only the time kept for the debate is left.
+				run.SkippedPartitions = appendUnique(run.SkippedPartitions, part.PartitionKey)
+				continue
+			}
 			if !guard.Reserve(item.EstimatedCost) {
 				run.SkippedPartitions = appendUnique(run.SkippedPartitions, part.PartitionKey)
 				continue
@@ -152,7 +159,7 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 			}
 			scope := searchScope(part.PartitionKey, followSlice)
 			req.Team = team.share(board, scope, round)
-			plan, found, execErr := f.runPartitionSearch(ctx, run, d, round, claimed, subset, snapHash, req)
+			plan, found, execErr := f.runPartitionSearch(searchCtx, run, d, round, claimed, subset, snapHash, req)
 			standing := team.observe(part.PartitionKey, scope, round, plan, found, subset)
 			team.store(&run)
 			actual := 0.0
@@ -285,6 +292,12 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 		}
 		_ = f.Store.PutRound(roundRec)
 		lastMetric = metric
+		if searchCtx.Err() != nil {
+			stopReason = "max_wall_time"
+			run.Status, run.State = model.InvestigationBudget, model.InvestigationBudget
+			run.Error = "investigation exceeded time budget"
+			break
+		}
 		if searchOver != "" {
 			stopReason = searchOver
 			run.Status, run.State = model.InvestigationBudget, model.InvestigationBudget

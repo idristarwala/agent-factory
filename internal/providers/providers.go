@@ -1483,6 +1483,12 @@ func buildPrompt(req Request) string {
 		"decision_memory":     req.DecisionMemory,
 	})
 	b, _ := json.Marshal(safe)
+	if strings.HasPrefix(req.Purpose, "discovery_") {
+		// These calls search data or judge findings. They do not decide a case, so the
+		// case answer format and its rule to answer cannot_answer on missing evidence
+		// do not apply.
+		return "Follow the instructions in the input and return only the JSON object they describe. Input: " + string(b)
+	}
 	switch req.Purpose {
 	case "interpret":
 		return "Return a JSON object with key readings (array). Each reading has statement (string), scope (object with kind string and optional field/equals/case_id), effect (object), and one_time (boolean). Do not use scope kind all unless the feedback clearly applies to every case in the domain. Use only the domain field names supplied in fields or answer_fields. If the feedback names a field that is not in that list, do not invent a lesson; the engine will ask a clarifying question. Input: " + string(b)
@@ -1504,10 +1510,6 @@ func buildPrompt(req Request) string {
 		return FindingPrompt + " Input: " + string(b)
 	case "assess":
 		return "Return a JSON object with keys verdict (string), notes (string). verdict must be one of supports, reject, needs_revision, undetermined, inconclusive. Input: " + string(b)
-	case "discovery_specialist", "discovery_critic":
-		// These search data. They do not decide a case, so the case answer format
-		// and its rule to answer cannot_answer on missing evidence do not apply.
-		return "Follow the instructions in the input and return only the JSON object they describe. Input: " + string(b)
 	default:
 		if len(req.AnswerFields) > 0 {
 			return "Return a JSON object with keys answer (object of field values), fields (array of {name, value, reason, cited_evidence}), reasons (array of strings), doubt (number), cited_evidence (array of evidence id strings). Propose every declared answer field. Each field needs its own reason and evidence citations. If check_retry_reasons is present, correct those exact failures. Active lessons are scoped guidance, not automatic answers. Lessons never override evidence-abstention: when critical evidence is failed, absent, or unknown, answer cannot_answer. Input: " + string(b)

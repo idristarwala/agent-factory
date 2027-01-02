@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/idristarwala/agent-factory/internal/discovery"
 	"github.com/idristarwala/agent-factory/internal/investigate"
@@ -59,6 +60,20 @@ func (f *Factory) newSwarmTeam(d model.Domain, run *model.InvestigationRun, req 
 		}
 	}
 	return t
+}
+
+// debateTimeShare is the part of the time limit that the search leaves for the debate
+// and the last test.
+const debateTimeShare = 0.3
+
+// searchTime ends the search early enough for the debate to judge what it found.
+func (t *swarmTeam) searchTime(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, limited := ctx.Deadline()
+	if !limited || !t.reviewing {
+		return context.WithCancel(ctx)
+	}
+	left := time.Until(deadline)
+	return context.WithTimeout(ctx, time.Duration(float64(left)*(1-debateTimeShare)))
 }
 
 func (t *swarmTeam) store(run *model.InvestigationRun) {

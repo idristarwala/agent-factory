@@ -25,7 +25,10 @@ type swarmModel struct {
 func (p *swarmModel) Name() string  { return "swarm-model" }
 func (p *swarmModel) Model() string { return p.id }
 
-func (p *swarmModel) Complete(_ context.Context, req providers.Request) (providers.Response, error) {
+func (p *swarmModel) Complete(ctx context.Context, req providers.Request) (providers.Response, error) {
+	if err := ctx.Err(); err != nil {
+		return providers.Response{}, err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.seen = append(p.seen, req)
@@ -399,4 +402,35 @@ func (p *greedyModel) Complete(ctx context.Context, req providers.Request) (prov
 	resp, err := p.swarmModel.Complete(ctx, req)
 	resp.Usage = providers.Usage{PromptTokens: 15000, CompletionTokens: 5000, TotalTokens: 20000}
 	return resp, err
+}
+
+func TestSwarmSearchLeavesTimeForTheDebate(t *testing.T) {
+	s := newDebateSwarm(t)
+	s.req.MaxWallMS, s.req.MaxRounds = 10000, 5
+	slow := &hangingModel{swarmModel: s.explorer}
+	s.f.Provider, s.f.Roles.Worker = slow, slow
+	run := s.run(t)
+	if run.StopReason != "max_wall_time" || run.Status != model.InvestigationBudget {
+		t.Fatalf("stop %s status %s", run.StopReason, run.Status)
+	}
+	if len(s.judge.seen) == 0 || len(run.ConfirmedPatterns) != 1 {
+		t.Fatalf("the finding made in time got no ruling: arbiter calls %d, confirmed %d", len(s.judge.seen), len(run.ConfirmedPatterns))
+	}
+}
+
+// hangingModel answers for the first region it sees and never for another.
+type hangingModel struct {
+	*swarmModel
+	region any
+}
+
+func (p *hangingModel) Complete(ctx context.Context, req providers.Request) (providers.Response, error) {
+	if p.region == nil {
+		p.region = req.Snapshot["partition"]
+	}
+	if req.Snapshot["partition"] != p.region {
+		<-ctx.Done()
+		return providers.Response{}, ctx.Err()
+	}
+	return p.swarmModel.Complete(ctx, req)
 }

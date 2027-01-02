@@ -250,3 +250,40 @@ func TestTheSearchCannotSpendWhatTheDebateNeeds(t *testing.T) {
 		t.Fatal("a cap that is used up stays used up")
 	}
 }
+
+func TestAFindingOnHoldGetsOneSecondLook(t *testing.T) {
+	tree, findings, a, _ := twoFindings()
+	in, _, falsifier, arbiter := debateInput(tree, findings)
+	loop := &Loop{Host: &fakeHost{}}
+	debate := func(round int) {
+		t.Helper()
+		in.Round = round
+		if _, err := loop.Debate(context.Background(), in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	arbiter.reply = ruleAll("hold")
+	debate(1)
+	debate(1)
+	if len(arbiter.seen) != 1 {
+		t.Fatalf("the same round asked %d times", len(arbiter.seen))
+	}
+	debate(2)
+	if got := falsifier.seen[len(falsifier.seen)-1]; len(arbiter.seen) != 2 || !strings.Contains(fmt.Sprint(dataIn(got)["findings"]), "because") {
+		t.Fatal("the falsifier did not see why the finding is on hold")
+	}
+	debate(3)
+	if node, _ := tree.Node(a); len(arbiter.seen) != 2 || node.Ruling != model.RulingHold {
+		t.Fatalf("arbiter calls %d, ruling %s", len(arbiter.seen), node.Ruling)
+	}
+}
+
+func TestDebatersAreToldWhatTheEngineMeasured(t *testing.T) {
+	past := measuredByEngine(Pattern{LevelShift: true, Basis: &Basis{Past: true}, Support: 84, Effect: 2.1, BeforeLevel: 3, AfterLevel: 5.1})
+	if past["points_in_time"] != 84 || past["before"] != 3.0 || past["after"] != 5.1 {
+		t.Fatalf("%v", past)
+	}
+	if plain := measuredByEngine(Pattern{Support: 12}); plain["rows_in_slice"] != 12 || plain["before"] != nil {
+		t.Fatalf("%v", plain)
+	}
+}

@@ -196,11 +196,13 @@ func stopDebate(ctx context.Context, err error) bool {
 	return ctx.Err() != nil || errors.Is(err, ErrBudgetExhausted)
 }
 
-// waiting lists the findings that passed the engine's checks and have no ruling.
+// waiting lists the findings that passed the engine's checks and have no ruling. One
+// that is on hold gets a second look in a later round, so that the falsifier can check
+// what the arbiter asked for.
 func (d *debate) waiting() []string {
 	out := []string{}
 	for _, node := range d.in.Tree.Nodes {
-		if node.State != model.HypothesisNodeTested || node.Ruling != "" {
+		if node.State != model.HypothesisNodeTested || node.Ruling != "" && !d.secondLook(node) {
 			continue
 		}
 		if _, known := d.in.Findings[node.ID]; known || node.Joined {
@@ -208,6 +210,16 @@ func (d *debate) waiting() []string {
 		}
 	}
 	return out
+}
+
+func (d *debate) secondLook(node model.HypothesisNode) bool {
+	rulings, last := 0, 0
+	for _, item := range node.Evidence {
+		if item.Kind == "ruling" {
+			rulings, last = rulings+1, item.Round
+		}
+	}
+	return node.Ruling == model.RulingHold && rulings == 1 && last < d.in.Round
 }
 
 func (d *debate) criticize(ctx context.Context, waiting []string) error {
@@ -516,6 +528,24 @@ func (d *debate) complete(ctx context.Context, provider providers.Provider, purp
 	return answer, size, nil
 }
 
+// measuredByEngine says what was compared, because bare numbers next to the averages in
+// a statement look like a contradiction.
+func measuredByEngine(hit Pattern) map[string]any {
+	out := map[string]any{"p_value": hit.PValue, "difference": hit.Effect}
+	switch {
+	case hit.LevelShift && hit.Basis != nil && hit.Basis.Past:
+		out["points_in_time"] = hit.Support
+	case hit.LevelShift:
+		out["readings"] = hit.Support
+	default:
+		out["rows_in_slice"] = hit.Support
+	}
+	if hit.LevelShift && (hit.BeforeLevel != 0 || hit.AfterLevel != 0) {
+		out["before"], out["after"] = hit.BeforeLevel, hit.AfterLevel
+	}
+	return out
+}
+
 // views describes the findings of a batch with the evidence so far.
 func (d *debate) views(batch []string, view debateView) []map[string]any {
 	out := make([]map[string]any, 0, len(batch))
@@ -535,7 +565,7 @@ func (d *debate) views(batch []string, view debateView) []map[string]any {
 			row["joins"] = node.ChildIDs
 		}
 		if hit, known := d.in.Findings[id]; known {
-			row["p_value"], row["effect"], row["support"] = hit.PValue, hit.Effect, hit.Support
+			row["engine_measured"] = measuredByEngine(hit)
 			if _, query := hit.EvidenceQuery(); query != "" {
 				row["query"] = clipDiscoveryText(query, view.text)
 			}
@@ -572,20 +602,20 @@ func contains(in []string, v string) bool {
 	return false
 }
 
-const debateCriticPrompt = `You are the critic in a team that looks for real problems in a dataset. Other agents each searched one part of the data. "findings" are what they found, with the numbers the engine measured. "other_ideas" are earlier ideas and where they stand.
+const debateCriticPrompt = `You are the critic in a team that looks for real problems in a dataset. Other agents each searched one part of the data. "findings" are what they found, with the numbers the engine measured. "engine_measured" is the engine's own test. It can average each point in time first and pick the break point itself, so a small gap to the averages or counts in the statement is no objection. "other_ideas" are earlier ideas and where they stand.
 Return JSON with these keys. Use empty lists when there is nothing to say.
 - "challenges": weak points, as [{"id", "reason"}]. Name a specific other explanation, a wrong comparison, a wrong name for what happened, or a contradiction with another finding. General doubt is no challenge.
 - "joins": findings from different partitions or tables that have one cause, as [{"ids": ["T1", "T4"], "statement"}]. The statement names the cause.
 - "ideas": up to 4 things worth testing next that nobody has tested, as [{"statement", "slice", "measure", "parent"}]. slice maps column names to exact values. parent is the id of the finding the idea came from, if any. When "search_stalled" is set, look at tables and columns that no idea has touched.`
 
-const debateFalsifierPrompt = `You are the falsifier in a team that looks for real problems in a dataset. Assume that each finding is wrong and work out which query would show it. Good checks: does the difference vanish inside one category, one period, or one entity; does another column explain it; do a few rows cause it; did it happen everywhere at the same time; is the comparison unfair; are rows missing or doubled.
+const debateFalsifierPrompt = `You are the falsifier in a team that looks for real problems in a dataset. Assume that each finding is wrong and work out which query would show it. Good checks: does the difference vanish inside one category, one period, or one entity; does another column explain it; do a few rows cause it; did it happen everywhere at the same time; is the comparison unfair; are rows missing or doubled. When the arbiter put a finding on hold, check first what it asked for.
 Return JSON {"checks": [{"id": "T1", "why": "...", "sql": "SELECT ..."}]} with up to 2 checks for each finding. Use "starlark" in place of "sql" when SQL cannot express it. SQL is one read-only SELECT over the named tables or the records union. Starlark sees records and tables and sets result. Group and aggregate, because you see only the first rows. You get the results next and then give your verdict.`
 
 const debateVerdictPrompt = `You are the falsifier in a team that looks for real problems in a dataset. "checks" are the queries you asked for and what they returned. Decide for each finding whether they disprove it.
 Return JSON {"verdicts": [{"id": "T1", "verdict": "falsified" or "survives", "checks": ["C1"], "reason": "..."}]} with one verdict for each finding.
 Say "falsified" only when a check that ran shows that the finding is not true, or that something else explains it. Name that check and quote its numbers. A check that failed or returned nothing shows nothing. When the checks fit the finding, say "survives" and what you tried.`
 
-const debateArbiterPrompt = `You are the arbiter of a team that looks for real problems in a dataset. For each finding you see what the engine measured, the critic's objections, and what the falsifier tried. You did not take part in the search. Findings you promote go to a last test on later data that nobody has seen. The others do not.
+const debateArbiterPrompt = `You are the arbiter of a team that looks for real problems in a dataset. For each finding you see what the engine measured, the critic's objections, and what the falsifier tried. "engine_measured" is the engine's own test. It can average each point in time first and pick the break point itself, so a small gap to the averages or counts in the statement is no objection. You did not take part in the search. Findings you promote go to a last test on later data that nobody has seen. The others do not.
 Return JSON {"rulings": [{"id": "T1", "ruling": "promote" or "reject" or "hold", "reason": "..."}], "direction": {"choice": "keep_lead" or "widen_search", "reason": "..."}} with one ruling for each finding.
 - promote: the evidence supports the finding and answers the objections.
 - reject: the evidence shows that it is wrong, or that it is normal for this data.
