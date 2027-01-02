@@ -2484,6 +2484,7 @@ type InvestigationPartition struct {
 	Findings        []map[string]any `json:"findings,omitempty"`
 	Error           string           `json:"error,omitempty"`
 	Round           int              `json:"round,omitempty"`
+	EverCompleted   bool             `json:"ever_completed,omitempty"`
 	CreatedAt       string           `json:"created_at"`
 	UpdatedAt       string           `json:"updated_at"`
 }

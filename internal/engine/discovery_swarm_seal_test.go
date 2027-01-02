@@ -2,8 +2,10 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/clock"
@@ -250,4 +252,271 @@ func TestConfirmSwarmPatternsUsesLedgerFamily(t *testing.T) {
 	if adjusted <= alone+1e-15 {
 		t.Fatalf("adjusted p %g ignored family %d; singleton is %g", adjusted, family, alone)
 	}
+}
+
+func confirmedKeys(patterns []map[string]any) map[string]bool {
+	out := map[string]bool{}
+	for _, pat := range patterns {
+		out[fmt.Sprintf("%v|%v|%v|%v", pat["mechanism"], pat["slice"], pat["event_over"], pat["confirmed"])] = true
+	}
+	return out
+}
+
+func sameConfirmed(a, b []map[string]any) bool {
+	left, right := confirmedKeys(a), confirmedKeys(b)
+	if len(left) != len(right) {
+		return false
+	}
+	for key := range left {
+		if !right[key] {
+			return false
+		}
+	}
+	return true
+}
+
+func resumeAfterLastRound(t *testing.T, f *Factory, run model.InvestigationRun, req InvestigationRequest, records, discoveryRows, holdoutRows []map[string]any) model.InvestigationRun {
+	t.Helper()
+	run.Status, run.State = model.InvestigationRunning, model.InvestigationRunning
+	run.ConfirmedPatterns = nil
+	run.Patterns = nil
+	run.NoPattern = false
+	run.FinishedAt = ""
+	run.StopReason = ""
+	if err := f.save("investigation_run", run.ID, run); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.runSwarmInvestigation(context.Background(), run, req, mapsToDiscovery(records), model.DatasetSnapshot{ID: run.SnapshotID}, mapsToDiscovery(discoveryRows), mapsToDiscovery(holdoutRows))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestSwarmRestartKeepsEventOverConfirmation(t *testing.T) {
+	f := swarmSealFactory(t)
+	d, _, err := f.Define(DefineInput{
+		Goal: "find patterns", Authorities: map[string][]string{"owner": {"decide", "act", "policy"}},
+		People: []model.Person{{ID: "owner-1", Name: "Owner", Authorities: []string{"owner"}}}, AllowedAnswers: []string{"yes", "no"}, AllowedActions: []string{"mark"},
+		CaseDefinition: "row", Risk: "low", SpendingLimit: 50, HMax: 0.05, ExpertTimeLimit: 20,
+		Sources: []map[string]any{{"name": "x"}}, Checks: []map[string]any{{"name": "format"}},
+		PatternVocab: model.PatternVocab{
+			SliceKeys: []string{"store_id"}, Mechanisms: []string{"ticket_burst"},
+			Detectors: []model.PatternDetector{{Mechanism: "ticket_burst", GroupBy: []string{"store_id"}, Metric: "ticket_count", Rule: "threshold_cross", Threshold: 8, MinRun: 3}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	discoveryRows, holdoutRows := ticketRows(1, 9)
+	for i := range discoveryRows {
+		discoveryRows[i]["id"] = fmt.Sprintf("d-%d", i)
+	}
+	for i := range holdoutRows {
+		holdoutRows[i]["id"] = fmt.Sprintf("h-%d", i)
+	}
+	records := append(append([]map[string]any{}, discoveryRows...), holdoutRows...)
+	req := InvestigationRequest{
+		DomainID: d.ID, Question: "ticket burst", Records: records, HoldoutRecords: holdoutRows,
+		Measures: []string{"ticket_count"}, GroupBy: []string{"store_id"},
+		Swarm: true, Wait: true, MaxRounds: 3,
+	}
+	run, err := f.StartInvestigation(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.NoPattern || len(run.ConfirmedPatterns) == 0 {
+		t.Fatalf("event that is over should confirm without a restart: %#v", run)
+	}
+	foundEvent := false
+	for _, pat := range run.ConfirmedPatterns {
+		if pat["event_over"] == true {
+			foundEvent = true
+		}
+	}
+	if !foundEvent {
+		t.Fatalf("expected event_over confirmation: %#v", run.ConfirmedPatterns)
+	}
+	resumed := resumeAfterLastRound(t, f, run, req, records, discoveryRows, holdoutRows)
+	if !sameConfirmed(resumed.ConfirmedPatterns, run.ConfirmedPatterns) {
+		t.Fatalf("restart changed confirmed patterns:\n before %#v\n after %#v", run.ConfirmedPatterns, resumed.ConfirmedPatterns)
+	}
+}
+
+type sqlSwarmProvider struct{}
+
+func (sqlSwarmProvider) Name() string { return "sql-swarm" }
+
+func (sqlSwarmProvider) Complete(_ context.Context, req providers.Request) (providers.Response, error) {
+	if req.Purpose != "discovery_specialist" {
+		return providers.Response{Parsed: map[string]any{"answer": "complete"}}, nil
+	}
+	plan := map[string]any{
+		"kind": "sql", "measure": "value",
+		"sql": "SELECT sql_group, AVG(CAST(value AS REAL)) AS effect, COUNT(*) AS n FROM records GROUP BY sql_group",
+	}
+	raw, _ := json.Marshal(plan)
+	return providers.Response{Text: string(raw), Parsed: plan}, nil
+}
+
+func TestSwarmRestartKeepsSQLConfirmation(t *testing.T) {
+	prov := sqlSwarmProvider{}
+	f, err := Open(filepath.Join(t.TempDir(), "sql-restart.db"), prov, clock.NewFrozen())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	f.Roles = providers.BindRoles(prov)
+	d := swarmSealDomain(t, f)
+	var discoveryRows, holdoutRows []map[string]any
+	for i := 0; i < 24; i++ {
+		discoveryRows = append(discoveryRows,
+			map[string]any{"id": fmt.Sprintf("a-%d", i), "group": "a", "value": 1.0},
+			map[string]any{"id": fmt.Sprintf("b-%d", i), "group": "b", "value": 20.0},
+		)
+		holdoutRows = append(holdoutRows,
+			map[string]any{"id": fmt.Sprintf("ha-%d", i), "group": "a", "value": 1.0},
+			map[string]any{"id": fmt.Sprintf("hb-%d", i), "group": "b", "value": 20.0},
+		)
+	}
+	records := append(append([]map[string]any{}, discoveryRows...), holdoutRows...)
+	req := InvestigationRequest{
+		DomainID: d.ID, Question: "sql groups", Records: records, HoldoutRecords: holdoutRows,
+		Measures: []string{"value"}, GroupBy: []string{"group"},
+		Swarm: true, Wait: true, MaxRounds: 3,
+	}
+	run, err := f.StartInvestigation(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(run.ConfirmedPatterns) == 0 {
+		t.Fatalf("SQL finding should confirm without a restart: %#v", run)
+	}
+	resumed := resumeAfterLastRound(t, f, run, req, records, discoveryRows, holdoutRows)
+	if !sameConfirmed(resumed.ConfirmedPatterns, run.ConfirmedPatterns) {
+		t.Fatalf("restart changed SQL confirmation:\n before %#v\n after %#v", run.ConfirmedPatterns, resumed.ConfirmedPatterns)
+	}
+}
+
+type roundAwareProvider struct {
+	failAfter int32
+	hangAfter int32
+	calls     atomic.Int32
+}
+
+func (p *roundAwareProvider) Name() string { return "round-aware" }
+
+func (p *roundAwareProvider) Complete(ctx context.Context, req providers.Request) (providers.Response, error) {
+	if req.Purpose != "discovery_specialist" {
+		return providers.Response{Parsed: map[string]any{"answer": "complete"}}, nil
+	}
+	n := p.calls.Add(1)
+	if p.hangAfter > 0 && n > p.hangAfter {
+		<-ctx.Done()
+		return providers.Response{}, ctx.Err()
+	}
+	if p.failAfter > 0 && n > p.failAfter {
+		return providers.Response{}, fmt.Errorf("discovery model unavailable")
+	}
+	plan := map[string]any{"kind": "starlark", "starlark": "result = []"}
+	raw, _ := json.Marshal(plan)
+	return providers.Response{Text: string(raw), Parsed: plan}, nil
+}
+
+func TestSwarmLastRoundTimeoutIsBudgetNotFailure(t *testing.T) {
+	prov := &roundAwareProvider{hangAfter: 1000}
+	f, err := Open(filepath.Join(t.TempDir(), "timeout.db"), prov, clock.NewFrozen())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	f.Roles = providers.BindRoles(prov)
+	d := swarmSealDomain(t, f)
+	records := supplierDelayRecordsEngine()
+	// Finish two rounds, then hang until the wall clock expires.
+	probe := &roundAwareProvider{}
+	probeFactory, err := Open(filepath.Join(t.TempDir(), "probe.db"), probe, clock.NewFrozen())
+	if err != nil {
+		t.Fatal(err)
+	}
+	probeFactory.Roles = providers.BindRoles(probe)
+	probeDomain := swarmSealDomain(t, probeFactory)
+	if _, err := probeFactory.StartInvestigation(InvestigationRequest{
+		DomainID: probeDomain.ID, Question: "probe", Records: records, Measures: []string{"delay_days"},
+		GroupBy: []string{"supplier"}, Swarm: true, Wait: true, MaxRounds: 2, MaxWallMS: 20000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = probeFactory.Close()
+	prov.hangAfter = probe.calls.Load()
+	run, err := f.StartInvestigation(InvestigationRequest{
+		DomainID: d.ID, Question: "timeout last round", Records: records, Measures: []string{"delay_days"},
+		GroupBy: []string{"supplier"}, Swarm: true, Wait: true, MaxRounds: 3, MaxWallMS: 4000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Status != model.InvestigationBudget || run.StopReason != "max_wall_time" {
+		t.Fatalf("last-round timeout should stop on the time limit, got status=%s stop=%s error=%s", run.Status, run.StopReason, run.Error)
+	}
+}
+
+func TestSwarmLastRoundErrorKeepsEarlierSearch(t *testing.T) {
+	prov := &roundAwareProvider{failAfter: 1000}
+	f, err := Open(filepath.Join(t.TempDir(), "error.db"), prov, clock.NewFrozen())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	f.Roles = providers.BindRoles(prov)
+	d := swarmSealDomain(t, f)
+	records := supplierDelayRecordsEngine()
+	probe := &roundAwareProvider{}
+	probeFactory, err := Open(filepath.Join(t.TempDir(), "probe-err.db"), probe, clock.NewFrozen())
+	if err != nil {
+		t.Fatal(err)
+	}
+	probeFactory.Roles = providers.BindRoles(probe)
+	probeDomain := swarmSealDomain(t, probeFactory)
+	if _, err := probeFactory.StartInvestigation(InvestigationRequest{
+		DomainID: probeDomain.ID, Question: "probe", Records: records, Measures: []string{"delay_days"},
+		GroupBy: []string{"supplier"}, Swarm: true, Wait: true, MaxRounds: 2, MaxWallMS: 20000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = probeFactory.Close()
+	prov.failAfter = probe.calls.Load()
+	run, err := f.StartInvestigation(InvestigationRequest{
+		DomainID: d.ID, Question: "error last round", Records: records, Measures: []string{"delay_days"},
+		GroupBy: []string{"supplier"}, Swarm: true, Wait: true, MaxRounds: 3, MaxWallMS: 20000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Status == model.InvestigationFailed {
+		t.Fatalf("an error in the last round must not fail a run whose earlier rounds searched: %#v", run)
+	}
+}
+
+func supplierDelayRecordsEngine() []map[string]any {
+	var out []map[string]any
+	n := 0
+	for _, storeName := range []string{"north", "south", "east"} {
+		for _, supplier := range []string{"acme", "delayco"} {
+			for i := 0; i < 8; i++ {
+				n++
+				delay := 1.0 + float64(i%2)
+				late := false
+				if supplier == "delayco" {
+					delay = 9.0 + float64(i%3)
+					late = true
+				}
+				out = append(out, map[string]any{
+					"id": fmt.Sprintf("d%d", n), "store": storeName, "supplier": supplier,
+					"delay_days": delay, "late": late,
+				})
+			}
+		}
+	}
+	return out
 }

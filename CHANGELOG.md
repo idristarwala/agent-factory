@@ -4,7 +4,7 @@
 
 ### Discovery
 
-- Swarm discovery reopens partitions for later rounds, keeps crash-resume inside the current round, searches only the discovery split, seals holdout until search ends, and corrects FDR and e-BH for the hypothesis-ledger family. Hypothesis lookup uses the same measure as registration. See #943.
+- Swarm discovery reopens partitions for later rounds, keeps crash-resume inside the current round, searches only the discovery split, seals holdout until search ends, and corrects FDR and e-BH for the hypothesis-ledger family. Hypothesis lookup uses the same measure as registration. A restart restores the full finding record, and a timeout in the last round stays a time-limit stop. See #943.
 
 ### Evaluation
 
