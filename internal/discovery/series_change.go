@@ -339,7 +339,7 @@ func oneNamePerChange(found []Pattern, records []map[string]any, fallbackMeasure
 	for i, hit := range found {
 		dropped := false
 		for j, other := range found {
-			dropped = dropped || i != j && rows[i] == rows[j] && loses(hit, other)
+			dropped = dropped || i != j && hit.Basis == nil && other.Basis == nil && rows[i] == rows[j] && loses(hit, other)
 		}
 		if !dropped {
 			out = append(out, hit)
@@ -448,7 +448,9 @@ func dropShadows(found []Pattern, records []map[string]any, fallbackMeasure stri
 				continue
 			}
 		}
-		if hit.LevelShift || len(kept) == 0 {
+		// What a pack check names was tested against the slice's own past as well.
+		event := hit.Path == discoveryPathDetector && hit.Mechanism != "slice_difference"
+		if hit.LevelShift || event || len(kept) == 0 {
 			kept = append(kept, hit)
 			continue
 		}

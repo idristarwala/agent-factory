@@ -141,6 +141,10 @@ func (b *Builder) prepareImprove(domainID, actorID string) (*run, error) {
 		PracticeCases: len(run.practice), HeldOutCases: len(run.heldOut), Agents: design.Draft.Agents, TeamKept: design.TeamKept, Rounds: []model.SwarmBuildRound{},
 		SpendingLimit: d.SpendingLimit, UnlimitedSpending: d.UnlimitedSpending, MaxTokens: in.MaxTokens,
 	}
+	run.noteOutcomes()
+	if run.build.TrackRecord, err = b.host.OutcomeTrackRecord(domainID); err != nil {
+		return nil, err
+	}
 	return run, nil
 }
 
@@ -167,7 +171,7 @@ func (r *run) improve(ctx context.Context) error {
 		return err
 	}
 	r.checkPractice(ctx, &score)
-	if all = score.all(); all.Correct == all.Total && len(asked) == 0 {
+	if all = score.all(); all.Correct == all.Total && len(asked) == 0 && !disappointing(r.build.TrackRecord) {
 		return r.unchanged("the current design gets every practice case right")
 	}
 	r.best, r.bestScore = current, score
@@ -178,8 +182,15 @@ func (r *run) improve(ctx context.Context) error {
 	if created := r.host.AgentsCreatedDuringRuns(r.build.DomainID, draft.Agents); len(created) > 0 {
 		feedback["agents_added_during_runs"] = created
 	}
+	if len(r.build.TrackRecord) > 0 {
+		feedback["results_of_discovered_problems"] = trackBrief(r.build.TrackRecord)
+	}
 	if len(asked) > 0 {
 		feedback["new_rules_about_the_team"] = ruleStatements(asked)
+		r.best = nil
+	}
+	if all.Correct == all.Total {
+		// No design can do better on practice, so the held-back cases decide.
 		r.best = nil
 	}
 	r.design(ctx, feedback)

@@ -703,6 +703,83 @@ func (c *Client) ListHypotheses(domainID, investigationID string) (any, error) {
 	return out, err
 }
 
+// InvestigationTree is GET /api/v1/investigations/{id}/tree: every idea with its debate and cost.
+func (c *Client) InvestigationTree(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/investigations/"+url.PathEscape(id)+"/tree", &out)
+	return out, err
+}
+
+// InvestigationTraces is GET /api/v1/investigations/{id}/traces.
+func (c *Client) InvestigationTraces(id string) (any, error) {
+	var out any
+	err := c.get("/api/v1/investigations/"+url.PathEscape(id)+"/traces", &out)
+	return out, err
+}
+
+// ListPatternsByImpact is GET /api/v1/patterns?sort=impact: what matters most in money comes first.
+func (c *Client) ListPatternsByImpact(domainID string) (any, error) {
+	var out any
+	err := c.get("/api/v1/patterns?domain_id="+url.QueryEscape(domainID)+"&sort=impact", &out)
+	return out, err
+}
+
+// ListDataRequests is GET /api/v1/data-requests?domain_id=.
+func (c *Client) ListDataRequests(domainID string) (any, error) {
+	var out any
+	err := c.get("/api/v1/data-requests?domain_id="+url.QueryEscape(domainID), &out)
+	return out, err
+}
+
+// ListExperiments is GET /api/v1/outcomes/experiments?domain_id=.
+func (c *Client) ListExperiments(domainID string) (any, error) {
+	var out any
+	err := c.get("/api/v1/outcomes/experiments?domain_id="+url.QueryEscape(domainID), &out)
+	return out, err
+}
+
+// RecordExperiment is POST /api/v1/outcomes/experiments. It measures a finished test from its rows.
+func (c *Client) RecordExperiment(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/outcomes/experiments", body, &out)
+	return out, err
+}
+
+// ListRollouts is GET /api/v1/rollouts?domain_id=.
+func (c *Client) ListRollouts(domainID string) (any, error) {
+	var out any
+	err := c.get("/api/v1/rollouts?domain_id="+url.QueryEscape(domainID), &out)
+	return out, err
+}
+
+// ProposeRollout is POST /api/v1/rollouts.
+func (c *Client) ProposeRollout(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/rollouts", body, &out)
+	return out, err
+}
+
+// StartRollout is POST /api/v1/rollouts/{id}/start. It counts as the approval of the caller.
+func (c *Client) StartRollout(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/rollouts/"+url.PathEscape(id)+"/start", map[string]any{}, &out)
+	return out, err
+}
+
+// ObserveRollout is POST /api/v1/rollouts/{id}/observe.
+func (c *Client) ObserveRollout(id string, rows []map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/rollouts/"+url.PathEscape(id)+"/observe", map[string]any{"rows": rows}, &out)
+	return out, err
+}
+
+// StopRollout is POST /api/v1/rollouts/{id}/stop. It undoes what was sent.
+func (c *Client) StopRollout(id, reason string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/rollouts/"+url.PathEscape(id)+"/stop", map[string]any{"reason": reason}, &out)
+	return out, err
+}
+
 // RecordOutcome is POST /api/v1/outcomes.
 func (c *Client) RecordOutcome(body map[string]any) (map[string]any, error) {
 	var out map[string]any

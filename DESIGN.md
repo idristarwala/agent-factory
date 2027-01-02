@@ -211,15 +211,21 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 ### Statistics come from the records
 
-**Decision:** Agents propose patterns. The engine computes every p-value and effect size from the data, corrects for the number of ideas tried, and confirms on held-back records. Holdout is chronological when records have timestamps. Without timestamps, rows are held out inside each entity so a finding about that entity can still be checked. The split is never an interleaved row split. A finding must also survive confounder, data-quality, out-of-sample, placebo, and query-faithfulness checks. A mechanism outside the pack list is kept unless the critic rejects it with a recorded reason. Detectors, profiling, SQL and Starlark checks, and the bounded hypothesis loop live in `internal/discovery`. Discovery SQL loads typed named tables through `internal/source` instead of a separate all-TEXT SQLite table. The engine keeps investigation storage, swarm coordination, and the model and tool host. Discovery prompts receive redacted, fenced data: personal values are masked, and untrusted free text cannot grant tools or change budgets. Swarm search stays on the discovery split; holdout rows are used only after the last round.
+**Decision:** Agents propose patterns. The engine computes every p-value and effect size from the data, corrects for the number of ideas tried, and confirms on held-back records. Holdout is chronological when records have timestamps. Without timestamps, rows are held out inside each entity so a finding about that entity can still be checked. The split is never an interleaved row split. A finding must also survive confounder, data-quality, out-of-sample, placebo, and query-faithfulness checks. A mechanism outside the pack list is kept unless the critic rejects it with a recorded reason. Agents explore for up to 15 turns under an enforced limit, and the correction counts every comparison they made. A finding may rest on a value the agent computed, such as a rate over two tables. The engine runs the same query on the later rows, and on rows with random slices and times, where the finding must disappear. A slice that differs from its peers no more than they differ from each other is not a finding. Agents explore first and see no ranked list of slices, because such a list decides where they look. They are told only which parts of the data they have not read. The detectors a pack declares are not part of discovery. They run separately as a baseline. Profiling, SQL and Starlark checks, and the loop live in `internal/discovery`. Discovery SQL loads typed named tables through `internal/source` instead of a separate all-TEXT SQLite table. The engine keeps investigation storage, swarm coordination, and the model and tool host. Discovery prompts receive redacted, fenced data: personal values are masked, and untrusted free text cannot grant tools or change budgets. Swarm search stays on the discovery split; holdout rows are used only after the last round.
 
-**Why:** Searching for long enough always finds something. Numbers reported by a model are not evidence. An interleaved holdout leaks later rows into discovery, and a pack vocabulary must not hide a real unnamed problem. A later round that can see holdout rows, or an FDR family that counts only the survivors, would confirm noise.
+**Why:** Searching for long enough always finds something. Numbers reported by a model are not evidence. An interleaved holdout leaks later rows into discovery, and a pack vocabulary must not hide a real unnamed problem. A later round that can see holdout rows would confirm noise. A ready-made check for the expected problem says nothing about whether agents can find an unexpected one, so the two are scored apart.
 
 ### Discovery spend is reserved before the call
 
 **Decision:** A discovery run reserves the worst-case cost and tokens of each model call before the call, stops when `max_cost_usd` or `max_tokens` would be crossed, and records the actual spend. Cross-run memory keeps code-verified claims apart from LLM synthesis.
 
 **Why:** A longer search without a hard stop can spend without bound, and a model sentence is not a verified finding.
+
+### One tree shows an investigation
+
+**Decision:** `GET /api/investigations/{id}/tree` joins ideas, debate, and cost when it is read. It stores nothing of its own. Held-back rows are removed from every investigation response.
+
+**Why:** A person who decides on a change needs the idea, the arguments against it, and what it cost in one place. A stored copy could disagree with the ledger and the traces. A cost that was not recorded is left out, because zero would claim that the idea was free.
 
 ### Investigation tools sit behind a dataset interface
 
@@ -274,6 +280,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 **Decision:** Realized outcomes score forecasts, findings, and actions. That track record sets trust and action scope for each finding type. New types start as canaries. Drift demotes them. A calibration, model, or verification change is kept only when holdout error does not worsen, and a kept change is applied to later forecasts and checks. Actions without a defined rollback are not executed, and a degrading action is rolled back automatically only in its own domain and only when the metric direction is known. The audit trail is a hash chain.
 
 **Why:** Emission-time checks cannot see what happened afterwards. Autonomy that does not shrink when results worsen is not safe to leave unattended. Feedback still cannot widen authority: promotion expands only within configured caps, and demotion or rollback only narrows.
+
+### Verified outcomes teach the swarm in autonomous mode
+
+**Decision:** In autonomous mode a verified outcome is a right answer, after a person's decision and before an answer the agents accepted themselves. Verified means it names its source and method, its time window has passed, and a claim other than observation points to a record that shows it. A new design still has to win on held-back cases. Results of earlier findings decide where discovery looks first, never what it confirms. Outcomes reserved for final scoring teach nothing.
+
+**Why:** Without people grading cases, a swarm that learns only from decisions learns from its own answers. What happened afterwards is the one source that can prove it wrong.
 
 ## Evaluation
 

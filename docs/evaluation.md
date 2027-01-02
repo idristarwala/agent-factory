@@ -84,6 +84,14 @@ The perpetual-inventory generator is `python3 benchmarks/exception-sensing/perpe
 
 Live outcomes are ingested with `POST /api/outcomes`. In an `autonomous` domain, or one that enables `outcome_autonomy`, those outcomes also score findings and actions, set per-type trust, apply learned calibration, and roll back degrading changes. Pass `higher_is_better` or set it on the domain before an action outcome can be scored. `control_pre` and `control_post`, or `counterfactual`, separate the action's effect from a season, and `guardrails` lists metrics that must not get worse. `GET /api/outcome-autonomy` and `agent-factory outcome-loop` show the closed loop.
 
+In an `autonomous` domain the steward also improves the agents from these outcomes, with no decision from a person. Say where each one comes from, or it is scored but never used as a right answer:
+
+```json
+{"case_id": "cse_1", "actual": 42, "source": "sales ledger", "method": "observed", "window_start": "2026-11-01T00:00:00Z", "window_end": "2026-11-07T23:59:59Z"}
+```
+
+Outcomes from a configured `outcome_pull` source carry this by themselves. Set `reserved` to `true` on outcomes that you keep for a final score.
+
 - [Latest scorecard](../benchmarks/PROVEIT_SCORECARD.md)
 - [Methodology](../benchmarks/proveit/METHODOLOGY.md): metrics, intervals, and holdout rules
 - [Pattern discovery benchmark](../benchmarks/phase13/README.md)

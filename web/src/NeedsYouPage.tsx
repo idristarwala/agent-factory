@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { postJSON } from "./api";
 import { AnswerCheck, type AnswerResult } from "./AnswerCheck";
+import { changeTitle, sentence } from "./findings";
+import { Line } from "./FindingsPage";
 import { needsCount, type Needs } from "./needs";
 import { countOf, plainName } from "./plain";
 import { ruleSource, ruleWhy } from "./rules";
@@ -16,10 +18,11 @@ type Props = {
   onOpen: (tab: TabId) => void;
   onOpenDetail: (row: Row) => void;
   onOpenRule: (id: string) => void;
+  onOpenChange: (id: string) => void;
 };
 
 /** Shows one answer at a time, plus any question or step the agents stopped at. */
-export function NeedsYouPage({ needs, loaded, domains, focusId, onChanged, onOpen, onOpenDetail, onOpenRule }: Props) {
+export function NeedsYouPage({ needs, loaded, domains, focusId, onChanged, onOpen, onOpenDetail, onOpenRule, onOpenChange }: Props) {
   const [currentId, setCurrentId] = useState(focusId);
   const [skipped, setSkipped] = useState<string[]>([]);
   const [result, setResult] = useState<AnswerResult | null>(null);
@@ -157,6 +160,16 @@ export function NeedsYouPage({ needs, loaded, domains, focusId, onChanged, onOpe
           </section>
         );
       })}
+      {needs.changes.length > 0 && (
+        <section aria-label="Changes waiting for you">
+          <h2 className="list-label">Changes waiting for you</h2>
+          <ul className="list">
+            {needs.changes.map((change) => (
+              <Line key={change.id} title={changeTitle(change)} detail={sentence(change.reason)} onClick={() => onOpenChange(String(change.id))} />
+            ))}
+          </ul>
+        </section>
+      )}
       {needs.rules.length > 0 && (
         <section aria-label="Rules waiting for you">
           <h2 className="list-label">Rules waiting for you</h2>
@@ -204,7 +217,7 @@ export function NeedsYouPage({ needs, loaded, domains, focusId, onChanged, onOpe
           The answer you opened is no longer waiting.
         </p>
       )}
-      {!focusId && stops}
+      {!focusId && current && stops}
       {current ? (
         <AnswerCheck
           key={nextId}
@@ -235,7 +248,7 @@ export function NeedsYouPage({ needs, loaded, domains, focusId, onChanged, onOpe
           </div>
         </header>
       )}
-      {focusId && stops}
+      {(focusId || !current) && stops}
     </div>
   );
 }

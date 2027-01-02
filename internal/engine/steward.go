@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/canonical"
+	"github.com/idristarwala/agent-factory/internal/discovery"
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/investigate"
@@ -84,6 +85,8 @@ func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, an
 		policy.MaxTotalTokens, policy.MaxTurnsPerSpecialist = 200000, 6
 	}
 	if in.Investigation() {
+		// The money limit ends a run. Tables take many turns to read.
+		policy.MaxTotalTokens = discovery.DefaultRunTokens
 		def.PatternVocab.Tasks = appendUnique(def.PatternVocab.Tasks, investigate.TaskName)
 		def.CaseDefinition = first(draft.CaseDefinition, "dataset")
 		def.CodeMode.Enabled = true

@@ -259,6 +259,39 @@ class AgentFactoryClient:
             path += "?" + "&".join(params)
         return self._request("GET", path)
 
+    def investigation_tree(self, investigation_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/investigations/" + urllib.parse.quote(investigation_id, safe="") + "/tree")
+
+    def investigation_traces(self, investigation_id: str) -> Any:
+        return self._request("GET", "/api/v1/investigations/" + urllib.parse.quote(investigation_id, safe="") + "/traces")
+
+    def list_patterns_by_impact(self, domain_id: str) -> Any:
+        return self._request("GET", "/api/v1/patterns?domain_id=" + urllib.parse.quote(domain_id, safe="") + "&sort=impact")
+
+    def list_data_requests(self, domain_id: str) -> Any:
+        return self._request("GET", "/api/v1/data-requests?domain_id=" + urllib.parse.quote(domain_id, safe=""))
+
+    def list_experiments(self, domain_id: str) -> Any:
+        return self._request("GET", "/api/v1/outcomes/experiments?domain_id=" + urllib.parse.quote(domain_id, safe=""))
+
+    def record_experiment(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/outcomes/experiments", body)
+
+    def list_rollouts(self, domain_id: str) -> Any:
+        return self._request("GET", "/api/v1/rollouts?domain_id=" + urllib.parse.quote(domain_id, safe=""))
+
+    def propose_rollout(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/rollouts", body)
+
+    def start_rollout(self, rollout_id: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/rollouts/" + urllib.parse.quote(rollout_id, safe="") + "/start", {})
+
+    def observe_rollout(self, rollout_id: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/rollouts/" + urllib.parse.quote(rollout_id, safe="") + "/observe", {"rows": rows})
+
+    def stop_rollout(self, rollout_id: str, reason: str = "") -> dict[str, Any]:
+        return self._request("POST", "/api/v1/rollouts/" + urllib.parse.quote(rollout_id, safe="") + "/stop", {"reason": reason})
+
     def record_outcome(self, body: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/api/v1/outcomes", body)
 

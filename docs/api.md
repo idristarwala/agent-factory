@@ -152,7 +152,7 @@
 | POST | `/api/discovery-runs/{id}/close` | Close the family |
 | GET | `/api/discovery-runs/{id}` | Raw and adjusted p-values for every recorded hypothesis |
 | POST | `/api/patterns/validate` | Holdout, harm, FDR, and matched-control validation for a candidate pattern |
-| GET | `/api/patterns` | List discovered and submitted patterns for review |
+| GET | `/api/patterns` | List discovered and submitted patterns for review. `sort=impact` puts the ones worth the most money first |
 | GET | `/api/patterns/{id}` | Read a pattern validation or review record |
 | POST | `/api/patterns/{id}/review` | Approve, reject, annotate, investigate, pause, or withdraw a pattern. Approval captures a field-scoped lesson and does not activate it |
 | GET | `/api/patterns/{id}/audit` | Pattern review audit trail |
@@ -177,7 +177,8 @@
 | POST | `/api/check-drafts/{id}/confirm` | Backtest the draft against historical decisions, then confirm it into a new domain configuration |
 | GET | `/api/check-drafts/{id}/backtest` | Alias. Same handler as the POST route |
 | POST | `/api/check-drafts/{id}/backtest` `/api/checks/backtest` | Score a candidate check: precision, recall, false-positive/false-negative rates, and decision flips. These reports set `historical_cutoff_enforced: false` |
-| GET/POST | `/api/outcomes` `/api/outcomes/batch` `/api/outcomes/pull` | Ingest realized actuals, batches, or a scheduled source pull and join them to live predictions. An action outcome may carry `control_pre` and `control_post`, `counterfactual`, and `guardrails`. `loop_errors` in the reply lists learning steps that failed after the outcome was saved |
+| GET/POST | `/api/outcomes` `/api/outcomes/batch` `/api/outcomes/pull` | Ingest realized actuals, batches, or a scheduled source pull and join them to live predictions. An action outcome may carry `control_pre` and `control_post`, `counterfactual`, and `guardrails`. `loop_errors` in the reply lists learning steps that failed after the outcome was saved. `source` and `method` (`observed`, `backtest`, `holdout_validation`, `experiment`), with optional `window_start`, `window_end`, and `verification_ids`, make an outcome verified. In an autonomous domain the swarm learns from verified outcomes. `reserved: true` keeps one for final scoring |
+| GET/POST | `/api/outcomes/experiments` | List experiment readouts, or measure the lift of a finished test from its rows. A conclusive readout is recorded as an outcome |
 | GET | `/api/predictions` `/api/calibration` | List persisted live predictions and forecast calibration, including censored and unmatched counts |
 | GET | `/api/outcome-autonomy` `/trust` `/audit` | Finding-type trust, live calibration policy, open rollback alerts, and the tamper-evident outcome audit trail |
 | POST | `/api/outcome-autonomy/tick` `/confirm` | Run the closed outcome loop, or confirm a pending trust promotion in hybrid or human-governed mode |
@@ -193,9 +194,15 @@
 | GET | `/api/investigations` `/api/investigations/{id}` `/api/investigations/{id}/results` | List investigations, read status, and fetch ranked patterns, `no_pattern`, or a discovery execution failure |
 | POST | `/api/investigations/{id}/cancel` | Cancel a queued or running investigation |
 | GET/POST | `/api/investigations/{id}/findings` | Read or challenge the shared discovery blackboard |
+| GET | `/api/investigations/{id}/tree` | Every idea of a run with its parents, the arguments for and against it, and its cost, plus the spending, the limits, and the governance mode of the run |
 | GET | `/api/investigations/{id}/hypotheses` `/rounds` `/partitions` `/traces` | Read the tried-hypothesis ledger, coordinator rounds, search partitions, and per-hypothesis traces |
 | GET/POST | `/api/domains/{id}/discovery-memory` | Read or write cross-run discovery memory. Validated writes need verification |
 | GET | `/api/hypotheses` | List durable hypotheses for a domain or investigation |
+| GET/POST | `/api/rollouts` | List rollouts, or propose a change that fixes a verified finding |
+| POST | `/api/rollouts/{id}/start` | Approve a rollout that waits for a person, and send its next stage |
+| POST | `/api/rollouts/{id}/observe` | Measure a rollout from `rows`, then expand, finish, or undo it |
+| POST | `/api/rollouts/{id}/stop` | Undo a rollout |
+| GET | `/api/data-requests` | List the data that investigations asked for to settle a hypothesis. Nothing is fetched. Filter by `domain_id` and `investigation_id` |
 | GET | `/api/proveit/catalog` | List Prove It domains and sealed-holdout commitments |
 | GET/POST | `/api/proveit/baselines` | List or record baseline comparison runs |
 | GET | `/api/proveit/baselines/{id}` | Read one baseline comparison run |

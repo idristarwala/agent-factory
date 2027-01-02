@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -168,8 +169,8 @@ func TestDiscoveryRecordsEmptyUnparseableAndMissingPlanFallbacks(t *testing.T) {
 			host := &fakeHost{worker: prov}
 			loop := &Loop{Host: host}
 			plan, _, err := loop.RunDiscoverySpecialist(context.Background(), d, Request{Question: tc.name, Measures: []string{"sales_qty"}}, discoveryStarlarkFixtureRecords(), "all")
-			if err != nil {
-				t.Fatal(err)
+			if !errors.Is(err, ErrDidNotRun) {
+				t.Fatalf("a run in which nothing ran must say so, got %v", err)
 			}
 			if plan.Fallback == "" && plan.Recovery == "" && !plan.Recovered {
 				t.Fatalf("%s fallback was not recorded: %#v", tc.name, plan)
@@ -182,7 +183,7 @@ func TestDiscoveryRecordsEmptyUnparseableAndMissingPlanFallbacks(t *testing.T) {
 	}
 }
 
-func TestDiscoveryPlanSchemaDeclaresSliceKeyItems(t *testing.T) {
+func TestDiscoveryPlanSchemaDeclaresListItems(t *testing.T) {
 	prov := &recordingDiscoveryProvider{handler: func(n int, req providers.Request) (providers.Response, error) {
 		if req.Purpose == "discovery_critic" {
 			return providers.Response{Parsed: map[string]any{"blocked": []any{}}}, nil
@@ -201,11 +202,22 @@ func TestDiscoveryPlanSchemaDeclaresSliceKeyItems(t *testing.T) {
 	if len(prov.schemas) == 0 {
 		t.Fatal("expected a discovery schema")
 	}
-	props, _ := prov.schemas[0]["properties"].(map[string]any)
-	sliceKeys, _ := props["slice_keys"].(map[string]any)
-	items, _ := sliceKeys["items"].(map[string]any)
-	if items["type"] != "string" {
-		t.Fatalf("slice_keys schema missing items: %#v", sliceKeys)
+	lists := 0
+	for _, schema := range append(prov.schemas, discoveryPlanSchema(true, false)) {
+		props, _ := schema["properties"].(map[string]any)
+		for name, raw := range props {
+			prop, _ := raw.(map[string]any)
+			if prop["type"] != "array" {
+				continue
+			}
+			lists++
+			if items, _ := prop["items"].(map[string]any); items["type"] == nil {
+				t.Fatalf("%s does not say what it lists: %#v", name, prop)
+			}
+		}
+	}
+	if lists == 0 {
+		t.Fatal("the schema has no lists")
 	}
 }
 
@@ -250,8 +262,8 @@ func TestDiscoveryTruncationRetriesThenRecordsFallback(t *testing.T) {
 	host := &fakeHost{worker: prov}
 	loop := &Loop{Host: host}
 	plan, _, err := loop.RunDiscoverySpecialist(context.Background(), d, Request{Question: "truncated", Measures: []string{"sales_qty"}}, discoveryStarlarkFixtureRecords(), "all")
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, ErrDidNotRun) {
+		t.Fatalf("a run in which nothing ran must say so, got %v", err)
 	}
 	if prov.calls.Load() < 2 {
 		t.Fatalf("truncated discovery should retry, calls=%d", prov.calls.Load())
@@ -265,7 +277,7 @@ func TestDiscoveryTruncationRetriesThenRecordsFallback(t *testing.T) {
 	}
 }
 
-func TestDiscoveryKeepsDetectorMechanismsOutsideVocabList(t *testing.T) {
+func TestDiscoveryKeepsMechanismsOutsideVocabList(t *testing.T) {
 	d := loadDiscoveryPack(t, "sku")
 	var records []map[string]any
 	for hour := 0; hour < 72; hour++ {
@@ -286,19 +298,32 @@ func TestDiscoveryKeepsDetectorMechanismsOutsideVocabList(t *testing.T) {
 			"store_id": "S2", "category": "dairy", "sku": "SKU-D2", "sales_qty": qty,
 		})
 	}
-	prov := scriptedDiscoveryProvider{plan: map[string]any{"kind": "starlark", "starlark": "result = []", "measure": "sales_qty"}}
-	host := &fakeHost{worker: prov}
-	loop := &Loop{Host: host}
-	_, found, err := loop.RunDiscoverySpecialist(context.Background(), d, Request{Question: "detector mechanisms", Measures: []string{"sales_qty"}, GroupBy: d.PatternVocab.SliceKeys}, records, "all")
+	d.PatternVocab.Mechanisms = []string{"slice_difference"}
+	prov := scriptedDiscoveryProvider{plan: map[string]any{
+		"findings": []any{map[string]any{"mechanism": "regime_shift", "slice": map[string]any{"series_id": "chain-demand"}, "measure": "value"}},
+		"tests":    []any{map[string]any{"mechanism": "phantom_inventory", "slice": map[string]any{"store_id": "S2", "sku": "SKU-D2"}, "measure": "sales_qty", "rule": "zero_run", "min_run": 12}},
+	}}
+	loop := &Loop{Host: &fakeHost{worker: prov}}
+	req := Request{Question: "what changed", Measures: []string{"sales_qty"}, GroupBy: d.PatternVocab.SliceKeys}
+	_, found, err := loop.RunDiscoverySpecialist(context.Background(), d, req, records, "all")
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen := map[string]bool{}
-	for _, hit := range found {
-		seen[hit.Mechanism] = true
+	_, baseline, err := loop.RunDetectorBaseline(context.Background(), d, req, records)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !seen["phantom_inventory"] || !seen["regime_shift"] {
-		t.Fatalf("detector mechanisms must survive the critic: %#v", found)
+	for name, hits := range map[string][]Pattern{"model_plan": found, "pack_detector": baseline} {
+		seen := map[string]bool{}
+		for _, hit := range hits {
+			seen[hit.Mechanism] = true
+			if hit.Path != name {
+				t.Errorf("%s finding is tagged %s", name, hit.Path)
+			}
+		}
+		if !seen["phantom_inventory"] || !seen["regime_shift"] {
+			t.Errorf("%s lost a mechanism that is not on the pack's list: %#v", name, hits)
+		}
 	}
 }
 

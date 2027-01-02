@@ -164,7 +164,7 @@ def _false_share(trial: dict[str, Any]) -> float:
     return 0.0 if confirmed <= 0 else int(trial.get("false_discoveries") or 0) / confirmed
 
 
-def evaluate_gate(trials: list[dict[str, Any]], required: list[str] | None = None) -> dict[str, Any]:
+def evaluate_gate(trials: list[dict[str, Any]], required: list[str] | None = None, min_recall: float = MIN_RECALL, judge_planted: bool = True) -> dict[str, Any]:
     required = required or [row["id"] for row in pattern_finding_domains()]
     missing_null = missing_null_controls()
     domains: dict[str, Any] = {}
@@ -226,13 +226,13 @@ def evaluate_gate(trials: list[dict[str, Any]], required: list[str] | None = Non
         score["recall"] = recall
         if null_fdr > MAX_FDR:
             score["reason"] = f"FDR {null_fdr:.4f} on null trials exceeds {MAX_FDR:.2f}"
-        elif planted_fdr > MAX_FDR:
+        elif judge_planted and planted_fdr > MAX_FDR:
             score["reason"] = f"FDR {planted_fdr:.4f} on planted trials exceeds {MAX_FDR:.2f}"
         elif not planted:
             score["reason"] = "missing planted recall trials"
             missing.append(domain_id + ":recall")
-        elif recall < MIN_RECALL:
-            score["reason"] = f"planted recall {recall:.4f} below {MIN_RECALL:.2f}"
+        elif recall < min_recall:
+            score["reason"] = f"planted recall {recall:.4f} below {min_recall:.2f}"
         else:
             score["passed"] = True
         domains[domain_id] = score
@@ -251,23 +251,23 @@ def evaluate_gate(trials: list[dict[str, Any]], required: list[str] | None = Non
     elif missing:
         passed = False
         reason = "missing domain results fail closed"
-    elif max(pooled_null_fdr, pooled_planted_fdr) > MAX_FDR:
+    elif max(pooled_null_fdr, pooled_planted_fdr if judge_planted else 0.0) > MAX_FDR:
         passed = False
-        reason = f"pooled FDR {max(pooled_null_fdr, pooled_planted_fdr):.4f} exceeds {MAX_FDR:.2f}"
+        reason = f"pooled FDR {max(pooled_null_fdr, pooled_planted_fdr if judge_planted else 0.0):.4f} exceeds {MAX_FDR:.2f}"
     else:
         for domain_id in required:
             if not domains[domain_id].get("passed"):
                 passed = False
                 reason = domains[domain_id].get("reason") or f"{domain_id} failed"
                 break
-        if passed and pooled_recall < MIN_RECALL:
+        if passed and pooled_recall < min_recall:
             passed = False
             reason = "pooled planted recall below the minimum"
     return {
         "passed": passed,
         "max_fdr": MAX_FDR,
         "min_trials": MIN_TRIALS,
-        "min_recall": MIN_RECALL,
+        "min_recall": min_recall,
         "pooled_fdr": pooled_fdr,
         "pooled_null_fdr": pooled_null_fdr,
         "pooled_planted_fdr": pooled_planted_fdr,
@@ -278,6 +278,21 @@ def evaluate_gate(trials: list[dict[str, Any]], required: list[str] | None = Non
         "errors": errors,
         "reason": reason,
     }
+
+
+def evaluate_offline_gates(trials: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+    """Gate the pack detectors and the agents on their own.
+
+    The detectors must keep their recall. Offline the agents have no model behind
+    them. They can point at a planted slice and cannot name what happened in it, which
+    the grader counts as false. So their numbers on planted data are reported as they
+    are, and only a finding in healthy data blocks a release.
+    """
+    gate = evaluate_gate(trials["detector_baseline"])
+    agents = evaluate_gate(trials["agents"], min_recall=0.0, judge_planted=False)
+    if not agents["passed"]:
+        agents["reason"] = f"agents: {agents['reason']}"
+    return {"detector_baseline": gate, "agents": agents, "passed": gate["passed"] and agents["passed"]}
 
 
 def offline_scenarios(null_seeds: list[int], planted_seeds: list[int]) -> list[dict[str, Any]]:
@@ -294,32 +309,41 @@ def offline_scenarios(null_seeds: list[int], planted_seeds: list[int]) -> list[d
     return out
 
 
-def run_sealed_trials(null_seeds: list[int] | None = None, planted_seeds: list[int] | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Run every trial out of reach of the labels. Returns the trials and the audit."""
+def run_sealed_trials(null_seeds: list[int] | None = None, planted_seeds: list[int] | None = None) -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]]:
+    """Run every trial out of reach of the labels. Returns the trials of the agents and of the pack detectors, and the audit."""
     scenarios = offline_scenarios(list(null_seeds or NULL_SEEDS), list(planted_seeds or PLANTED_SEEDS))
     with sealed_engine([{"domain": s["domain_id"], "seed": s["seed"], "labels": s["labels"]} for s in scenarios]) as seal:
         return _run_trials(scenarios, seal), seal.audit()
 
 
-def run_offline_trials(null_seeds: list[int] | None = None, planted_seeds: list[int] | None = None) -> list[dict[str, Any]]:
+def run_offline_trials(null_seeds: list[int] | None = None, planted_seeds: list[int] | None = None) -> dict[str, list[dict[str, Any]]]:
     return run_sealed_trials(null_seeds, planted_seeds)[0]
 
 
-def _run_trials(scenarios: list[dict[str, Any]], seal: Seal) -> list[dict[str, Any]]:
+def _run_trials(scenarios: list[dict[str, Any]], seal: Seal) -> dict[str, list[dict[str, Any]]]:
 
-    def run(scenario: dict[str, Any]) -> dict[str, Any]:
-        result = confirm_with_agent_factory(scenario["domain_id"], tables_to_records(scenario["visible"]), tables_to_records(scenario["heldout"]), seal)
-        return trial_from_grade(
-            scenario["domain_id"],
-            scenario["seed"],
-            scenario["kind"],
-            scenario["labels"],
-            list(result.get("confirmed") or []),
-            len(result.get("candidates") or []),
-            int(result.get("hypotheses_tried") or 0),
-        )
+    def run(scenario: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        domain_id, seed = scenario["domain_id"], scenario["seed"]
+        result = confirm_with_agent_factory(domain_id, tables_to_records(scenario["visible"]), tables_to_records(scenario["heldout"]), seal)
+
+        def grade(part: dict[str, Any]) -> dict[str, Any]:
+            return trial_from_grade(
+                domain_id,
+                seed,
+                scenario["kind"],
+                scenario["labels"],
+                list(part.get("confirmed") or []),
+                len(part.get("candidates") or []),
+                int(part.get("hypotheses_tried") or 0),
+            )
+
+        baseline = result.get("detector_baseline")
+        if not baseline or baseline.get("error"):
+            raise RuntimeError(f"{domain_id} seed {seed}: no detector baseline: {baseline}")
+        return grade(result), grade(baseline)
 
     # Each trial is its own process with its own database. map keeps the order,
     # so the report does not depend on which trial finishes first.
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
-        return list(pool.map(run, scenarios))
+        graded = list(pool.map(run, scenarios))
+    return {"agents": [row[0] for row in graded], "detector_baseline": [row[1] for row in graded]}

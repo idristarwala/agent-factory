@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -60,7 +61,21 @@ type DiscoveryConfirmResult struct {
 	OriginalError   string                          `json:"original_error,omitempty"`
 	Path            string                          `json:"path,omitempty"`
 	Fallback        string                          `json:"fallback_reason,omitempty"`
+	StopReason      string                          `json:"stop_reason,omitempty"`
+	Turns           int                             `json:"turns,omitempty"`
 	BySource        map[string]DiscoverySourceScore `json:"by_source,omitempty"`
+	// DetectorBaseline is what the pack's own checks find on the same rows. It runs
+	// after the agents finish and is never part of their result.
+	DetectorBaseline *DetectorBaselineResult `json:"detector_baseline,omitempty"`
+}
+
+// DetectorBaselineResult is the fixed-detector score to compare the agents with.
+type DetectorBaselineResult struct {
+	Detector        string           `json:"detector"`
+	Candidates      []map[string]any `json:"candidates"`
+	Confirmed       []map[string]any `json:"confirmed"`
+	HypothesesTried int              `json:"hypotheses_tried"`
+	Error           string           `json:"error,omitempty"`
 }
 
 // DiscoverySourceScore is planted-pattern confirmation counted by finding source.
@@ -193,14 +208,15 @@ func catalogByID(id string) (ProveItDomain, bool) {
 	return ProveItDomain{}, false
 }
 
-// ConfirmDiscovery runs the Agent Factory detector, hypothesis ledger, FDR
-// correction, and holdout confirmation. It does not call oracle.py.
+// ConfirmDiscovery runs the discovery agents, hypothesis ledger, FDR correction,
+// and holdout confirmation. Then it runs the pack's own detectors through the same
+// gates and reports them on their own, as a baseline. It does not call oracle.py.
 func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[string]any) (DiscoveryConfirmResult, error) {
 	if domainID == "" {
 		domainID = "pattern-discovery"
 	}
 	result := DiscoveryConfirmResult{
-		DomainID: domainID, Correction: learning.DefaultCorrection, Alpha: learning.DefaultAlpha,
+		DomainID: domainID, Correction: discoveryCorrection, Alpha: learning.DefaultAlpha,
 		Detector: "engine.discovery.specialist", Candidates: []map[string]any{}, Confirmed: []map[string]any{},
 		BySource: map[string]DiscoverySourceScore{},
 	}
@@ -233,72 +249,149 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 	if plan.Recovered && plan.Recovery != "" {
 		result.Detector = "engine.discovery.specialist+" + plan.Recovery
 	}
-	raw := make([]float64, 0, len(candidates))
-	snap := snapshotHashOf(discovery)
-	invID := "proveit-" + domainID
-	for _, cand := range candidates {
-		raw = append(raw, patternRawP(cand))
-		_, _, err := f.RegisterHypothesis(domainID, invID, snap, cand.Slice, cand.Mechanism, "proveit", cand.Mechanism, "proveit", 1, false)
-		if err != nil {
-			return result, err
-		}
+	result.StopReason, result.Turns = plan.StopReason, plan.Turns
+	if len(holdout) == 0 {
+		return result, f.refuse("ConfirmDiscovery", "holdout records are required")
 	}
-	adjusted := learning.AdjustPValues(raw, learning.DefaultCorrection)
-	ebh := learning.EBHFromP(raw, learning.DefaultAlpha)
-	tried, err := f.ListHypotheses(domainID, invID)
+	split := learning.SplitHoldout(domainID, domainID, holdoutIndex(discovery, holdout), true)
+	result.HoldoutSplitID = split.ID
+	trial := confirmTrial{domain: d, req: req, invID: "proveit-" + domainID, path: result.Path, snap: snapshotHashOf(discovery), discovery: discovery, holdout: holdout}
+	result.Candidates, result.Confirmed, result.HypothesesTried, err = f.confirmCandidates(ctx, trial, plan, candidates)
 	if err != nil {
 		return result, err
 	}
-	result.HypothesesTried = len(tried)
-	holdoutRecords := holdout
-	if len(holdoutRecords) == 0 {
-		return result, f.refuse("ConfirmDiscovery", "holdout records are required")
+	result.BySource = scoreDiscoverySources(result.Confirmed)
+	if len(d.PatternVocab.Detectors) > 0 {
+		result.DetectorBaseline = f.detectorBaseline(ctx, trial)
 	}
-	split := learning.SplitHoldout(domainID, domainID, holdoutIndex(discovery, holdoutRecords), true)
-	result.HoldoutSplitID = split.ID
+	return result, nil
+}
+
+// discoveryCorrection holds for tests that depend on each other, as slices of the
+// same rows do.
+const discoveryCorrection = "benjamini_yekutieli"
+
+// confirmTrial is what a confirmation run needs besides its candidates.
+type confirmTrial struct {
+	domain             model.Domain
+	req                InvestigationRequest
+	invID, path, snap  string
+	discovery, holdout []map[string]any
+}
+
+// DetectorsOnly runs a pack's fixed checks and nothing else. It calls no model. The
+// findings are what the checks report, before any holdout repeats them.
+func (f *Factory) DetectorsOnly(ctx context.Context, domainID string, records []map[string]any) ([]map[string]any, error) {
+	d, err := f.getDomain(domainID)
+	if err != nil {
+		return nil, err
+	}
+	if len(d.PatternVocab.Detectors) == 0 {
+		return nil, f.refuse("DetectorsOnly", "the domain declares no detectors")
+	}
+	loop, done := f.discoveryLoopFrom(ctx)
+	defer done()
+	req := InvestigationRequest{DomainID: domainID, GroupBy: d.PatternVocab.SliceKeys, CleanMemory: true}
+	_, found, err := loop.RunDetectorBaseline(ctx, d, discoveryRequest(req), records)
+	if err != nil {
+		return nil, err
+	}
+	out := []map[string]any{}
+	for _, p := range found {
+		out = append(out, map[string]any{"mechanism": p.Mechanism, "slice": p.Slice, "measure": p.Measure, "onset": p.Onset, "effect": p.Effect, "raw_p": patternRawP(p), "statement": p.Statement})
+	}
+	return out, nil
+}
+
+func (f *Factory) detectorBaseline(ctx context.Context, trial confirmTrial) *DetectorBaselineResult {
+	out := &DetectorBaselineResult{Detector: discoveryPathDetector, Candidates: []map[string]any{}, Confirmed: []map[string]any{}}
+	loop, done := f.discoveryLoopFrom(ctx)
+	defer done()
+	plan, candidates, err := loop.RunDetectorBaseline(ctx, trial.domain, discoveryRequest(trial.req), trial.discovery)
+	if err == nil {
+		trial.invID += "-baseline"
+		trial.path = discoveryPathDetector
+		out.Candidates, out.Confirmed, out.HypothesesTried, err = f.confirmCandidates(ctx, trial, plan, candidates)
+	}
+	if err != nil {
+		out.Error = err.Error()
+	}
+	return out
+}
+
+// confirmCandidates corrects the candidates for every comparison the run made and
+// repeats each of them on the holdout rows.
+func (f *Factory) confirmCandidates(ctx context.Context, trial confirmTrial, plan DiscoveryQueryPlan, candidates []detectedPattern) (rows, confirmed []map[string]any, tested int, err error) {
+	rows, confirmed = []map[string]any{}, []map[string]any{}
+	domainID := trial.domain.ID
+	raw := make([]float64, 0, len(candidates))
+	for _, cand := range candidates {
+		raw = append(raw, patternRawP(cand))
+		_, _, err := f.RegisterHypothesis(domainID, trial.invID, trial.snap, cand.Slice, cand.Mechanism, "proveit", cand.Mechanism, "proveit", 1, false)
+		if err != nil {
+			return rows, confirmed, 0, err
+		}
+	}
+	tried, err := f.ListHypotheses(domainID, trial.invID)
+	if err != nil {
+		return rows, confirmed, 0, err
+	}
+	tested = max(max(len(tried), plan.HypothesesTested), len(candidates))
+	adjusted := learning.AdjustPValuesInFamily(raw, discoveryCorrection, tested)
+	ebh := learning.EBHFromP(raw, learning.DefaultAlpha)
 	for i, cand := range candidates {
 		cand.Measure = first(cand.Measure, plan.Measure)
-		path := first(cand.Path, result.Path)
+		path := first(cand.Path, trial.path)
+		checks := append([]findingCheck{}, cand.Checks...)
+		queryKind, query := cand.EvidenceQuery()
 		row := map[string]any{
-			"mechanism": cand.Mechanism, "slice": cand.Slice, "onset": cand.Onset,
-			"support": cand.Support, "raw_p": raw[i], "adjusted_p": adjusted[i],
-			"correction": learning.DefaultCorrection, "confirmed": false,
-			"query_kind": first(cand.QueryKind, plan.Kind), "path": path, "source": discoveryFindingSource(path),
+			"mechanism": cand.Mechanism, "slice": cand.Slice, "measure": cand.Measure, "onset": cand.Onset,
+			"support": cand.Support, "effect": cand.Effect, "raw_p": raw[i], "adjusted_p": adjusted[i],
+			"correction": discoveryCorrection, "hypotheses_tested": tested, "confirmed": false,
+			"query_kind": first(queryKind, plan.Kind), "query": query, "statement": cand.Statement, "path": path, "source": discoveryFindingSource(path),
+			"checks": checks, "impact": cand.Impact,
 		}
-		result.Candidates = append(result.Candidates, row)
-		if adjusted[i] > learning.DefaultAlpha || !ebh[i] || !discoveryEffectPasses(cand, discovery, first(cand.Measure, plan.Measure)) {
-			_ = f.markHypothesisBySlice(domainID, invID, snap, cand, "rejected", raw[i], adjusted[i])
+		rows = append(rows, row)
+		check := func(name string, passed bool, reason string) bool {
+			if passed {
+				reason = ""
+			}
+			checks = append(checks, findingCheck{Name: name, Passed: passed, Reason: reason})
+			row["checks"] = checks
+			if !passed {
+				row["reason"] = reason
+				_ = f.markHypothesisBySlice(domainID, trial.invID, trial.snap, cand, "rejected", raw[i], adjusted[i])
+			}
+			return passed
+		}
+		if !check("false_discovery", adjusted[i] <= learning.DefaultAlpha && ebh[i], "the finding could be chance, given how many comparisons were made") ||
+			!check("effect_size", discoveryEffectPasses(cand, trial.discovery, cand.Measure), "the difference is too small to matter") {
 			continue
 		}
-		holdPlan := candidateQueryPlan(cand, plan.SliceKeys)
 		holdCand := cand
 		if !holdCand.LevelShift {
-			holdCand.Effect = meanDifferenceEffect(holdCand, discovery)
+			holdCand.Effect = meanDifferenceEffect(holdCand, trial.discovery)
 		}
-		fillShiftLevels(&holdCand, discovery, first(holdCand.Measure, plan.Measure))
-		holdOK, _, holdErr := f.replicateDiscoveryHoldout(ctx, holdPlan, holdCand, holdoutRecords, d, req)
-		if holdErr != nil || !holdOK {
-			_ = f.markHypothesisBySlice(domainID, invID, snap, cand, "rejected", raw[i], adjusted[i])
+		fillShiftLevels(&holdCand, trial.discovery, holdCand.Measure)
+		holdOK, _, holdErr := f.replicateDiscoveryHoldout(ctx, candidateQueryPlan(cand, plan.SliceKeys), holdCand, trial.holdout, trial.domain, trial.req)
+		if !check("holdout", holdErr == nil && holdOK, "the holdout rows did not show the same pattern") {
 			continue
 		}
 		subject := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)
-		f.rememberReplicationHoldout(domainID, subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdoutRecords, Vocab: vocab, SliceKeys: plan.SliceKeys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: first(cand.Measure, plan.Measure), Effect: holdCand.Effect, LevelShift: cand.LevelShift || holdCand.BeforeLevel != holdCand.AfterLevel, EventOver: cand.EventOver, SQLSchema: cand.SQLSchema, BeforeLevel: holdCand.BeforeLevel, AfterLevel: holdCand.AfterLevel})
+		f.rememberReplicationHoldout(domainID, subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: trial.holdout, Vocab: trial.domain.PatternVocab, SliceKeys: plan.SliceKeys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: cand.Measure, Effect: holdCand.Effect, LevelShift: cand.LevelShift || holdCand.BeforeLevel != holdCand.AfterLevel, EventOver: cand.EventOver, SQLSchema: cand.SQLSchema, BeforeLevel: holdCand.BeforeLevel, AfterLevel: holdCand.AfterLevel, Finding: computedFinding(holdCand)})
 		gate, gateErr := f.RunReplicationGate(domainID, "pattern", subject, 1, true)
 		row["replication"] = gate
-		if gateErr != nil || !gate.Passed {
-			row["reason"] = replicationRefuseReason(gate)
-			_ = f.markHypothesisBySlice(domainID, invID, snap, cand, "rejected", raw[i], adjusted[i])
+		if !check("replication", gateErr == nil && gate.Passed, replicationRefuseReason(gate)) {
 			continue
 		}
 		row["confirmed"] = true
 		if cand.EventOver {
 			row["event_over"], row["reason"] = true, eventOverReason
 		}
-		result.Confirmed = append(result.Confirmed, row)
-		_ = f.markHypothesisBySlice(domainID, invID, snap, cand, "confirmed", raw[i], adjusted[i])
+		confirmed = append(confirmed, row)
+		_ = f.markHypothesisBySlice(domainID, trial.invID, trial.snap, cand, "confirmed", raw[i], adjusted[i])
 	}
-	result.BySource = scoreDiscoverySources(result.Confirmed)
-	return result, nil
+	return rows, confirmed, tested, nil
 }
 
 func scoreDiscoverySources(confirmed []map[string]any) map[string]DiscoverySourceScore {
@@ -339,6 +432,15 @@ func (f *Factory) patternVocab(domainID string) model.PatternVocab {
 		return model.PatternVocab{}
 	}
 	return loaded.PatternVocab
+}
+
+// computedFinding keeps a whole finding when its readings come from a query, and
+// nothing for one about a plain column.
+func computedFinding(cand detectedPattern) *detectedPattern {
+	if cand.Basis == nil {
+		return nil
+	}
+	return &cand
 }
 
 // patternRawP returns the p-value the detector tested. A candidate without one

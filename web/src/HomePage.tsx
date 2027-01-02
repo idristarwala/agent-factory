@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { currentScore } from "./agents";
 import { asRows, getJSON } from "./api";
 import { openBuilds, plainStep } from "./builds";
+import { changeTitle } from "./findings";
 import { needsCount, type Needs } from "./needs";
 import { countOf, isPractice, requestTitle } from "./plain";
 import { starters } from "./StartPage";
@@ -133,6 +134,13 @@ export function HomePage({ needs, loaded, domains, finished, canChangeMode, onOp
               <HomeRow
                 title={`Approve ${countOf(needs.steps.length, "step")}`}
                 detail="Your agents have stopped until you decide."
+                onClick={() => onOpen("needs-you")}
+              />
+            )}
+            {needs.changes.length > 0 && (
+              <HomeRow
+                title={`Decide on ${countOf(needs.changes.length, "change")}`}
+                detail={changeTitle(needs.changes[0])}
                 onClick={() => onOpen("needs-you")}
               />
             )}

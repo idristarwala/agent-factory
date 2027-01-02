@@ -116,8 +116,9 @@ The menu shows only what your role can use:
 | Menu item | What it is for |
 | --- | --- |
 | **Home** | The goal, what is waiting for a person, the latest test result, and the **Practice only** switch |
-| **Needs you** | Answers to check, steps to approve, and questions to answer |
+| **Needs you** | Answers to check, steps and changes to approve, and questions to answer |
 | **Agents** | The agents that work together on a case |
+| **Findings** | Problems your agents found in your data, what each one costs, and the tests and changes that came from it |
 | **Rules** | What Agent Factory learned from corrections, with test results |
 | **Advanced** | Every other screen, such as bulk review, patterns, forecasts, people, and permissions |
 

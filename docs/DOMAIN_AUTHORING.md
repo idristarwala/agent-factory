@@ -299,6 +299,21 @@ Outcome autonomy is on by default in an `autonomous` domain; set `disabled: true
 
 `control_field` is the same metric for a group the actions do not touch. With it, a seasonal rise or fall that both groups share is not counted as the action's effect. `guardrails` are metrics that must not get worse while the main one improves: a breach rolls the action back, and a breach or a missing reading blocks promotion. `max_degrade` is a share of the earlier value and defaults to `rollback_degrade`. When a rollback fails it is retried up to six times, its finding type takes no new actions until it is settled, and an alert shows on `GET /api/outcome-autonomy`.
 
+### Rollout limits
+
+`rollout` limits the changes that the factory makes because of a finding. Every limit is optional. These are the defaults:
+
+```yaml
+rollout:
+  materiality_usd: 1000
+  canary_share: 0.2
+  canary_units: 10
+  canary_cost_usd: 500
+  cost_usd: 5000
+```
+
+A canary changes at most `canary_share` of the units and at most `canary_units`, and needs at least two. In `autonomous` mode the arbiter judges every stage and nobody is asked. `destructive_policy: allow` does not skip that call, and `deny` refuses every rollout. In `hybrid` mode a person decides when the amount at stake or the cost reaches `materiality_usd`, or when the value is unknown. In `human_governed` mode a person signs off each stage.
+
 ## Governance and tool permissions
 
 `governance_mode` decides when a person must act:
@@ -712,7 +727,7 @@ Package shared checks and read-only HTTP/MCP tools in `addon.yaml` with `name`, 
 
 ## Pattern-finding domains
 
-A domain that looks for patterns across a dataset declares `pattern_vocab`, with its `slice_keys`, `mechanisms`, `time_fields`, `data_mappings`, `tasks`, `tools`, and generic `detectors`. The available detectors are `mean_shift`, `zero_run`, `threshold_cross`, `cluster_count`, `residual_bias`, `pelt_level`, `pelt_slope`, `pelt_seasonality`, `pelt_variance`, and `pelt_intermittency`. The task `forecasting` gives the agents the forecasting tools, and `tools` limits them to the ones it names. The task `investigation` marks a discovery domain. It may omit `allowed_answers`, `case_definition`, `h_max`, and `expert_time_limit`, and `tools` may name investigation tools such as `query_sql`, `run_script`, `compare_records`, `score_anomalies`, `detect_changepoints`, `discover_causal_graph`, `estimate_causal_effect`, and `localize_multidim_rca`.
+A domain that looks for patterns across a dataset declares `pattern_vocab`, with its `slice_keys`, `mechanisms`, `time_fields`, `data_mappings`, `tasks`, `tools`, and generic `detectors`. The available detectors are `mean_shift`, `zero_run`, `threshold_cross`, `cluster_count`, `residual_bias`, `pelt_level`, `pelt_slope`, `pelt_seasonality`, `pelt_variance`, and `pelt_intermittency`. The task `forecasting` gives the agents the forecasting tools, and `tools` limits them to the ones it names. The task `investigation` marks a discovery domain. It may omit `allowed_answers`, `case_definition`, `h_max`, and `expert_time_limit`, and `tools` may name investigation tools such as `query_sql`, `run_script`, `compare_records`, `score_anomalies`, `detect_changepoints`, `discover_causal_graph`, `estimate_causal_effect`, `localize_multidim_rca`, `estimate_impact`, and the others listed in [Patterns and forecasting](patterns-and-forecasting.md#analysis-tools).
 
 These domains receive the [analysis tools](patterns-and-forecasting.md#analysis-tools). In a forecasting domain, tell the agent in `SKILL.md` to call `forecast_series` and related tools for numbers. Examples are in [`benchmarks/phase13/domains`](../benchmarks/phase13/domains).
 

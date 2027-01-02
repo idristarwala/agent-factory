@@ -233,6 +233,9 @@ func (h factoryStewardHost) WithPictures(ctx context.Context) context.Context {
 func (h factoryStewardHost) RecordModelCall(domainID, role string, provider providers.Provider, resp providers.Response) {
 	h.f.recordModelCall(domainID, role, provider, resp)
 }
+func (h factoryStewardHost) OutcomeTrackRecord(domainID string) ([]model.OutcomeTrack, error) {
+	return h.f.lessons().OutcomeTrackRecord(domainID)
+}
 func (h factoryStewardHost) AgentsCreatedDuringRuns(domainID string, team []model.SpecialistTemplate) []map[string]any {
 	return h.f.agentsCreatedDuringRuns(domainID, team)
 }

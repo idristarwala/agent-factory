@@ -131,6 +131,12 @@ export function BuildPage({ id, request, canBuild, onStarted, onStartOver, onAge
           </ul>
         </section>
       )}
+      {build.status === "ready" && (build.outcome_cases ?? 0) > 0 && (
+        <p className="row-detail">
+          {build.outcome_cases === 1 ? "1 example was" : `${build.outcome_cases} examples were`} graded by what really happened, according to{" "}
+          {[...new Set(build.outcome_sources?.map((from) => from.source))].filter(Boolean).join(", ")}.
+        </p>
+      )}
       {build.status === "ready" && build.domain_id && (build.answer_checks?.length ?? 0) > 0 && <PastAnswers domainId={build.domain_id} canChange={canBuild} />}
       {build.status === "ready" && (
         <div className="actions">

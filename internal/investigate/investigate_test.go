@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/codemode"
+	"github.com/idristarwala/agent-factory/internal/economics"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
@@ -221,7 +222,7 @@ func TestSQLHonorsCallerTimeout(t *testing.T) {
 	data := sampleDataset(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
 	defer cancel()
-	time.Sleep(time.Millisecond)
+	<-ctx.Done() // a coarse clock, as on Windows, can take longer than a short sleep
 	if _, err := data.Query(ctx, `SELECT store_id FROM sales`, Limits{TimeoutMS: 5000}); err == nil {
 		t.Fatal("expired context should stop SQL")
 	}
@@ -472,7 +473,7 @@ func TestInvestigationRunRecordsSQLScriptAndPatternTools(t *testing.T) {
 func TestInvestigationWithoutAFinalAnswerIsIncomplete(t *testing.T) {
 	data := sampleDataset(t)
 	session := &Session{Data: data, Budget: &Budget{MaxCalls: 32}, Limits: Limits{}}
-	turns := make([]providers.Response, 8)
+	turns := make([]providers.Response, maxInvestigationTurns)
 	for i := range turns {
 		turns[i] = providers.Response{ToolCalls: []providers.ToolCall{{
 			ID: "c", Function: providers.ToolCallFunction{Name: ToolListTables, Arguments: `{}`},
@@ -506,5 +507,76 @@ func TestSQLTruncationIsExplicit(t *testing.T) {
 	}
 	if !got.Truncated || got.RowCount != 1 || got.Warning == "" {
 		t.Fatalf("expected explicit truncation, got %#v", got)
+	}
+}
+
+func TestImpactToolReadsOnlyTheTablesItMayRead(t *testing.T) {
+	tables := map[string][]map[string]any{"products": {{"item_id": "A", "unit_price": 5, "unit_cost": 3}}}
+	for day := range 40 {
+		for store, units := range map[string]int{"S1": 20, "S2": 14} {
+			tables["sales"] = append(tables["sales"], map[string]any{"store_id": store, "item_id": "A", "units": units + day%2})
+		}
+	}
+	args := map[string]any{"table": "sales", "measure": "units", "slice": map[string]any{"store_id": "S2"}}
+	call := func(hidden []string, args map[string]any) (*economics.Impact, error) {
+		data, err := OpenRecordsHidden(tables, hidden)
+		if err != nil {
+			t.Fatal(err)
+		}
+		session := &Session{Data: data, Budget: &Budget{MaxCalls: 8}, Granted: []string{ToolEstimateImpact}}
+		got, err := session.Call(context.Background(), ToolEstimateImpact, args)
+		impact, _ := got.(*economics.Impact)
+		return impact, err
+	}
+	got, err := call(nil, args)
+	if err != nil || !got.Known() || got.Amount.Expected != -480 {
+		t.Fatalf("impact = %+v, %v", got, err)
+	}
+	if got, err = call([]string{"unit_cost"}, args); err != nil || got.Known() || !strings.Contains(got.Reason, "unit_cost") {
+		t.Fatalf("a hidden cost was used: %+v, %v", got, err)
+	}
+	args["rates"] = map[string]any{"unit_margin": 1}
+	if got, err = call([]string{"unit_cost"}, args); err != nil || got.Amount.Expected != -240 || !strings.Contains(strings.Join(got.Inputs, ","), "given unit_margin") {
+		t.Fatalf("impact = %+v, %v", got, err)
+	}
+	for _, bad := range []map[string]any{
+		{"table": "sales"}, {"table": "sales", "measure": "units", "slice": map[string]any{"store_id": "S2"}, "rates": map[string]any{"unit_cost": "x"}},
+		{"table": "sales", "measure": "units", "slice": map[string]any{"store_id": "S2"}, "columns": map[string]any{"color": "x"}}, {"table": "none", "measure": "units"},
+	} {
+		if _, err := call(nil, bad); err == nil {
+			t.Errorf("%v was accepted", bad)
+		}
+	}
+}
+
+// recordingProvider keeps calling a tool until it is told to finish.
+type recordingProvider struct {
+	scriptedProvider
+	asked []providers.Request
+}
+
+func (p *recordingProvider) Complete(_ context.Context, req providers.Request) (providers.Response, error) {
+	p.asked = append(p.asked, req)
+	if req.Messages[len(req.Messages)-1].Content == lastTurnNotice {
+		return providers.Response{Text: `{"findings":[{"statement":"late"}]}`}, nil
+	}
+	return providers.Response{ToolCalls: []providers.ToolCall{{ID: "c", Function: providers.ToolCallFunction{Name: ToolListTables, Arguments: `{}`}}}}, nil
+}
+
+func TestTheLastTurnAsksForAnAnswerAndSamplingIsFixed(t *testing.T) {
+	zero := 0.0
+	session := &Session{Data: sampleDataset(t), Budget: &Budget{}, Temperature: &zero, Seed: 7}
+	provider := &recordingProvider{}
+	got, err := session.Run(context.Background(), provider, "what stands out?", []string{ToolListTables})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Incomplete || len(got.Findings) != 1 || got.Turns != maxInvestigationTurns {
+		t.Fatalf("result %#v", got)
+	}
+	for _, req := range provider.asked {
+		if !req.TemperatureSet || req.Temperature == nil || *req.Temperature != 0 || req.Seed != 7 {
+			t.Fatalf("sampling was not fixed: %+v", req)
+		}
 	}
 }

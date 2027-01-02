@@ -56,6 +56,9 @@ func (s *Server) patternList(w http.ResponseWriter, r *http.Request) {
 	}
 	minConf, _ := strconv.ParseFloat(r.URL.Query().Get("min_confidence"), 64)
 	rows, err := s.fac(r).ListPatternReviews(r.URL.Query().Get("domain_id"), r.URL.Query().Get("status"), r.URL.Query().Get("since"), minConf)
+	if r.URL.Query().Get("sort") == "impact" {
+		engine.RankPatternsByImpact(rows)
+	}
 	writeResult(w, rows, err)
 }
 

@@ -329,6 +329,7 @@ type Domain struct {
 	EdgeCompress                 EdgeCompressConfig     `json:"edge_compress,omitempty"`
 	WebSearch                    WebSearchConfig        `json:"web_search,omitempty"`
 	OutcomeAutonomy              OutcomeAutonomyConfig  `json:"outcome_autonomy,omitempty"`
+	Rollout                      RolloutPolicy          `json:"rollout,omitempty"`
 }
 
 // PersonRequired names answer conditions that must wait for a person.
@@ -2079,39 +2080,43 @@ type DeferredToolResult struct {
 
 // InvestigationRun is a durable dataset-level discovery question.
 type InvestigationRun struct {
-	ID                string           `json:"id"`
-	DomainID          string           `json:"domain_id"`
-	TenantID          string           `json:"tenant_id,omitempty"`
-	Question          string           `json:"question"`
-	Status            string           `json:"status"`
-	State             string           `json:"state"`
-	Sources           []string         `json:"sources,omitempty"`
-	Filters           map[string]any   `json:"filters,omitempty"`
-	TimeRange         map[string]any   `json:"time_range,omitempty"`
-	Measures          []string         `json:"measures,omitempty"`
-	GroupBy           []string         `json:"group_by,omitempty"`
-	SnapshotID        string           `json:"snapshot_id,omitempty"`
-	SnapshotVersion   int              `json:"snapshot_version,omitempty"`
-	DiscoveryIDs      []string         `json:"discovery_ids,omitempty"`
-	HoldoutIDs        []string         `json:"holdout_ids,omitempty"`
-	Patterns          []map[string]any `json:"patterns,omitempty"`
-	NoPattern         bool             `json:"no_pattern"`
-	Truncated         bool             `json:"truncated,omitempty"`
-	Warning           string           `json:"warning,omitempty"`
-	Budget            map[string]any   `json:"budget,omitempty"`
-	TokensUsed        int              `json:"tokens_used,omitempty"`
-	CostUSD           float64          `json:"cost_usd,omitempty"`
-	CostPerFinding    float64          `json:"cost_per_confirmed_finding,omitempty"`
-	CancelRequested   bool             `json:"cancel_requested,omitempty"`
-	Error             string           `json:"error,omitempty"`
-	Swarm             bool             `json:"swarm,omitempty"`
-	Seed              int64            `json:"seed,omitempty"`
-	PartitionBy       []string         `json:"partition_by,omitempty"`
-	PartitionKind     string           `json:"partition_kind,omitempty"`
-	MaxRounds         int              `json:"max_rounds,omitempty"`
-	CurrentRound      int              `json:"current_round,omitempty"`
-	StopReason        string           `json:"stop_reason,omitempty"`
-	HypothesisCount   int              `json:"hypothesis_count,omitempty"`
+	ID              string           `json:"id"`
+	DomainID        string           `json:"domain_id"`
+	TenantID        string           `json:"tenant_id,omitempty"`
+	Question        string           `json:"question"`
+	Status          string           `json:"status"`
+	State           string           `json:"state"`
+	Sources         []string         `json:"sources,omitempty"`
+	Filters         map[string]any   `json:"filters,omitempty"`
+	TimeRange       map[string]any   `json:"time_range,omitempty"`
+	Measures        []string         `json:"measures,omitempty"`
+	GroupBy         []string         `json:"group_by,omitempty"`
+	SnapshotID      string           `json:"snapshot_id,omitempty"`
+	SnapshotVersion int              `json:"snapshot_version,omitempty"`
+	DiscoveryIDs    []string         `json:"discovery_ids,omitempty"`
+	HoldoutIDs      []string         `json:"holdout_ids,omitempty"`
+	Patterns        []map[string]any `json:"patterns,omitempty"`
+	NoPattern       bool             `json:"no_pattern"`
+	Truncated       bool             `json:"truncated,omitempty"`
+	Warning         string           `json:"warning,omitempty"`
+	Budget          map[string]any   `json:"budget,omitempty"`
+	TokensUsed      int              `json:"tokens_used,omitempty"`
+	CostUSD         float64          `json:"cost_usd,omitempty"`
+	Turns           int              `json:"turns,omitempty"`
+	CostPerFinding  float64          `json:"cost_per_confirmed_finding,omitempty"`
+	CancelRequested bool             `json:"cancel_requested,omitempty"`
+	Error           string           `json:"error,omitempty"`
+	Swarm           bool             `json:"swarm,omitempty"`
+	Seed            int64            `json:"seed,omitempty"`
+	PartitionBy     []string         `json:"partition_by,omitempty"`
+	PartitionKind   string           `json:"partition_kind,omitempty"`
+	MaxRounds       int              `json:"max_rounds,omitempty"`
+	CurrentRound    int              `json:"current_round,omitempty"`
+	StopReason      string           `json:"stop_reason,omitempty"`
+	HypothesisCount int              `json:"hypothesis_count,omitempty"`
+	// HypothesesTested counts every comparison the agents made or chose from.
+	// False-discovery control uses it.
+	HypothesesTested  int              `json:"hypotheses_tested,omitempty"`
 	ConfirmedPatterns []map[string]any `json:"confirmed_patterns,omitempty"`
 	FailedPartitions  []string         `json:"failed_partitions,omitempty"`
 	SkippedPartitions []string         `json:"skipped_partitions,omitempty"`
@@ -2227,6 +2232,14 @@ type LiveOutcome struct {
 	Guardrails      []GuardrailReading `json:"guardrails,omitempty"`
 	ModelName       string             `json:"model_name,omitempty"`
 	VerificationIDs []string           `json:"verification_ids,omitempty"`
+	// Source, Method and the window say where the actual comes from. Without a
+	// source and a method the outcome is not verified and never counts as truth.
+	Source      string `json:"source,omitempty"`
+	Method      string `json:"method,omitempty"`
+	WindowStart string `json:"window_start,omitempty"`
+	WindowEnd   string `json:"window_end,omitempty"`
+	// Reserved keeps the outcome for final scoring. Nothing learns from it.
+	Reserved bool `json:"reserved,omitempty"`
 	// LoopErrors are steps of the closed loop that failed after the outcome was
 	// stored, such as a rollback that will be retried.
 	LoopErrors []string `json:"loop_errors,omitempty"`

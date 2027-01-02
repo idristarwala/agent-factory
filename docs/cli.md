@@ -22,7 +22,7 @@ Run `agent-factory --help` for the full list. A command that takes flags prints 
 | `feedback --case ID --answer TEXT --words TEXT` | Correct a result and say why. The reason can become a rule |
 | `rules --domain ID [--add TEXT] [--learn] [--approve ID] [--pause ID] [--choose ID]` | List the rules with their source and score, or change them |
 | `spending --domain ID [--limit USD \| --unlimited]` | Show what a domain has spent, or change its limit. `--unlimited` means no limit |
-| `improve --domain ID` | Let the steward change the agents from settled answers |
+| `improve --domain ID` | Let the steward change the agents from settled answers, and from verified outcomes in an autonomous domain |
 
 ## Domains
 

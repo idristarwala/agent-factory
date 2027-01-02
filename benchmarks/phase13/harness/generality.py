@@ -157,8 +157,18 @@ def best_baseline(labels: dict[str, Any], rows: list[dict[str, Any]], vocab: dic
 
 
 def discover(pack_id: str, scenario: dict[str, Any], seal: Seal | None = None) -> dict[str, Any]:
-    """Run the engine's discovery on the visible rows and confirm on the held-out rows."""
-    return confirm_with_agent_factory(pack_id, visible_rows(scenario, "visible"), visible_rows(scenario, "heldout"), seal)
+    """Run the pack's own checks on the visible rows and confirm on the held-out rows.
+
+    The engine reports them apart from what its agents find. Offline the agents have
+    no model behind them, so the pack's checks are what this index can score.
+    """
+    result = confirm_with_agent_factory(pack_id, visible_rows(scenario, "visible"), visible_rows(scenario, "heldout"), seal)
+    checks = result.get("detector_baseline")
+    if not checks:
+        return result
+    if checks.get("error"):
+        raise RuntimeError(f"{pack_id}: the pack's checks failed: {checks['error']}")
+    return {**result, "candidates": checks.get("candidates") or [], "confirmed": checks.get("confirmed") or []}
 
 
 def future_stays_hidden(pack_id: str, scenario: dict[str, Any], before: dict[str, Any], seal: Seal | None = None) -> bool:
@@ -179,7 +189,7 @@ def evaluate_pack(pack: Path, binary: str | None = None) -> dict[str, Any]:
         "field": str(vocab.get("field") or pack.name),
         "retail": bool(vocab.get("retail")),
         "tasks": list(vocab.get("tasks") or []),
-        "detector": "agent-factory proveit discover",
+        "detector": "agent-factory proveit discover, pack checks",
         "runnable": False,
         "score": 0.0,
         "baseline": 0.0,

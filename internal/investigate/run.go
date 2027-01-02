@@ -10,7 +10,13 @@ import (
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
-const maxInvestigationTurns = 8
+const (
+	// maxInvestigationTurns is a backstop. The call, token, and cost limits of the
+	// run usually end it first.
+	maxInvestigationTurns = 24
+	maxAnswerTokens       = 4000
+	lastTurnNotice        = "This is your last turn. Return JSON with your findings now, and call no more tools. Use an empty list if nothing stands out."
+)
 
 // Result is one open investigation: findings, transcript, and budget use.
 type Result struct {
@@ -22,6 +28,7 @@ type Result struct {
 	Audit      string           `json:"audit,omitempty"`
 	Incomplete bool             `json:"incomplete,omitempty"`
 	Warning    string           `json:"warning,omitempty"`
+	Turns      int              `json:"turns,omitempty"`
 	Answered   bool             `json:"answered,omitempty"`
 }
 
@@ -50,6 +57,7 @@ func (s *Session) Run(ctx context.Context, provider providers.Provider, question
 	answered := false
 	readable := false
 	retried := false
+	turns := 0
 	var traced obs.Series
 	defer traced.End()
 	for turn := 0; turn < maxInvestigationTurns; turn++ {
@@ -65,12 +73,17 @@ func (s *Session) Run(ctx context.Context, provider providers.Provider, question
 				return Result{Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, CostUSD: cost, Findings: findings}, err
 			}
 		}
+		if turn == maxInvestigationTurns-1 {
+			messages = append(messages, providers.Message{Role: "user", Content: lastTurnNotice})
+		}
 		resp, err := provider.Complete(ctx, providers.Request{
-			Purpose: "investigation", Messages: messages, Tools: tools, MaxTokens: 2000,
+			Purpose: "investigation", Messages: messages, Tools: tools, MaxTokens: maxAnswerTokens,
+			Temperature: s.Temperature, TemperatureSet: s.Temperature != nil, Seed: s.Seed,
 		})
 		if err != nil {
 			return Result{Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, CostUSD: cost}, err
 		}
+		turns++
 		tokens += resp.Usage.TotalTokens
 		callCost := resp.Usage.CostUSD
 		if s.Spend != nil {
@@ -125,7 +138,7 @@ func (s *Session) Run(ctx context.Context, provider providers.Provider, question
 	if s.Data != nil {
 		hidden = s.Data.HiddenColumns()
 	}
-	result := Result{Findings: findings, Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, CostUSD: cost, Answered: answered && readable}
+	result := Result{Findings: findings, Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, CostUSD: cost, Turns: turns, Answered: answered && readable}
 	if !answered || !readable {
 		result.Incomplete = true
 		result.Warning = "the investigation ended without a readable findings list"

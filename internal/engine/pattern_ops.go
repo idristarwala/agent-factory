@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/idristarwala/agent-factory/internal/economics"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
 )
@@ -39,6 +40,12 @@ type PatternReviewView struct {
 	Alerts           []model.PatternAlert        `json:"alerts,omitempty"`
 	Audit            []model.PatternReviewAction `json:"audit,omitempty"`
 	LessonID         string                      `json:"lesson_id,omitempty"`
+	Summary          string                      `json:"summary,omitempty"`
+	Scope            map[string]any              `json:"scope,omitempty"`
+	Measure          string                      `json:"measure,omitempty"`
+	Onset            string                      `json:"onset,omitempty"`
+	Impact           *economics.Impact           `json:"impact,omitempty"`
+	InvestigationID  string                      `json:"investigation_id,omitempty"`
 	CreatedAt        string                      `json:"created_at"`
 	UpdatedAt        string                      `json:"updated_at,omitempty"`
 }
@@ -209,7 +216,10 @@ func (f *Factory) findingForReview(view PatternReviewView) (model.FindingSubmiss
 	if view.FindingID != "" {
 		return f.GetFinding(view.FindingID)
 	}
-	return f.GetFinding(view.ID)
+	if finding, err := f.GetFinding(view.ID); err == nil {
+		return finding, nil
+	}
+	return f.GetFinding(patternFindingID(view.ID))
 }
 
 func (f *Factory) patternReviewFromFinding(finding model.FindingSubmission) (PatternReviewView, error) {
@@ -230,6 +240,7 @@ func (f *Factory) patternReviewFromFinding(finding model.FindingSubmission) (Pat
 			view.Reason, view.EventOver = pattern.Reason, pattern.EventOver
 			view.Match = pattern.Match
 			view.Harm = pattern.Harm
+			view.addPlainFacts(pattern)
 			if pattern.DiscoveryRunID != "" {
 				if run, err := f.getDiscoveryRun(pattern.DiscoveryRunID); err == nil {
 					view.Hypotheses = run.Hypotheses
@@ -245,11 +256,12 @@ func (f *Factory) patternReviewFromFinding(finding model.FindingSubmission) (Pat
 
 func (f *Factory) patternReviewFromValidation(pattern PatternValidation) PatternReviewView {
 	view := PatternReviewView{
-		ID: pattern.ID, DomainID: pattern.DomainID, Statement: pattern.Statement, Slice: pattern.Slice,
+		ID: pattern.ID, DomainID: pattern.DomainID, Statement: pattern.Statement, Slice: pattern.Slice, Mechanism: pattern.Mechanism,
 		Status: pattern.Verdict, Verdict: pattern.Verdict, ValidationStatus: pattern.Verdict, Confidence: 1 - pattern.AdjustedP,
 		RawP: pattern.RawP, AdjustedP: pattern.AdjustedP, Holdout: pattern.Holdout, Match: pattern.Match, Harm: pattern.Harm,
 		Reason: pattern.Reason, EventOver: pattern.EventOver, CreatedAt: pattern.CreatedAt,
 	}
+	view.addPlainFacts(pattern)
 	if view.Confidence < 0 {
 		view.Confidence = 0
 	}
@@ -265,6 +277,20 @@ func (f *Factory) patternReviewFromValidation(pattern PatternValidation) Pattern
 		view.LessonID = linked[0].ID
 	}
 	return view
+}
+
+func (v *PatternReviewView) addPlainFacts(pattern PatternValidation) {
+	v.Summary, v.Scope, v.Measure, v.Onset, v.Impact = pattern.Summary, pattern.Scope, pattern.Measure, pattern.Onset, pattern.Impact
+	v.Mechanism = first(v.Mechanism, pattern.Mechanism)
+	if strings.HasPrefix(pattern.DiscoveryRunID, "inv") {
+		v.InvestigationID = pattern.DiscoveryRunID
+	}
+}
+
+// RankPatternsByImpact puts what matters most in money first. Findings nobody can
+// value come before those that are known to be worth little.
+func RankPatternsByImpact(rows []PatternReviewView) {
+	sort.SliceStable(rows, func(i, j int) bool { return economics.Compare(rows[i].Impact, rows[j].Impact) < 0 })
 }
 
 // patternLessons are the lessons captured from a pattern, the one in use first
