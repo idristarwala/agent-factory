@@ -85,7 +85,7 @@ func TestSpanCountDoesNotGrowWithTheRows(t *testing.T) {
 	}
 	for _, span := range recorder.Spans() {
 		for _, attr := range span.Attributes {
-			if strings.Contains(attr.Value.Emit(), "delayco") && strings.Contains(string(attr.Key), "record") {
+			if strings.Contains(attr.Value.String(), "delayco") && strings.Contains(string(attr.Key), "record") {
 				t.Errorf("%s carries a row: %v", span.Name, attr)
 			}
 		}

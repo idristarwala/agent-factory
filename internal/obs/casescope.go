@@ -115,7 +115,7 @@ func branched(ctx context.Context) bool {
 
 // Detach keeps the trace, tenant, domain and case of ctx and leaves its
 // cancellation, deadline and other values behind.
-func Detach(ctx context.Context) context.Context { return Rejoin(nil, ctx) }
+func Detach(ctx context.Context) context.Context { return Rejoin(context.Background(), ctx) }
 
 // NewRoot makes the next span in ctx the first one of the given trace.
 func NewRoot(ctx context.Context, traceID string) context.Context {
