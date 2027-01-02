@@ -88,6 +88,18 @@ func Generate(routes []Route) ([]byte, error) {
 	components["Investigation"] = objectSchema([]string{"id"}, schemaDoc{
 		"id": schemaDoc{"type": "string"}, "domain_id": schemaDoc{"type": "string"}, "question": schemaDoc{"type": "string"},
 		"status": schemaDoc{"type": "string"}, "created_at": schemaDoc{"type": "string"},
+		"patterns": schemaDoc{"type": "array", "items": schemaDoc{"type": "object", "additionalProperties": true}},
+		"warning":  schemaDoc{"type": "string"}, "cost_usd": schemaDoc{"type": "number"},
+	})
+	components["InvestigationRequest"] = objectSchema([]string{"domain_id", "question"}, schemaDoc{
+		"domain_id": schemaDoc{"type": "string"}, "question": schemaDoc{"type": "string"},
+		"records":    schemaDoc{"type": "array", "items": schemaDoc{"type": "object", "additionalProperties": true}},
+		"datasets":   schemaDoc{"type": "object", "additionalProperties": schemaDoc{"type": "array", "items": schemaDoc{"type": "object", "additionalProperties": true}}},
+		"open_ended": schemaDoc{"type": "boolean"}, "swarm": schemaDoc{"type": "boolean"},
+		"hidden_columns": schemaDoc{"type": "array", "items": schemaDoc{"type": "string"}},
+		"canaries":       schemaDoc{"type": "array", "items": schemaDoc{"type": "string"}},
+		"max_tokens":     schemaDoc{"type": "integer"}, "max_cost_usd": schemaDoc{"type": "number"},
+		"wait": schemaDoc{"type": "boolean"},
 	})
 	components["Backtest"] = objectSchema([]string{"id"}, schemaDoc{
 		"id": schemaDoc{"type": "string"}, "domain_id": schemaDoc{"type": "string"}, "as_of": schemaDoc{"type": "string"},
@@ -189,6 +201,8 @@ func requestSchema(route Route) schemaDoc {
 		return ref("SwarmBuildRequest")
 	case route.Path == "/api/actors":
 		return ref("Person")
+	case route.Path == "/api/investigations" && route.Method == "POST":
+		return ref("InvestigationRequest")
 	case route.Path == "/api/investigations":
 		return ref("Investigation")
 	case route.Path == "/api/backtests" || route.Path == "/api/backtests/rolling":

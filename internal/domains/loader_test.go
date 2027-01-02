@@ -147,6 +147,33 @@ mcp:
 	}
 }
 
+func TestInvestigationPackLoadsWithoutCaseFields(t *testing.T) {
+	dir := t.TempDir()
+	body := `id: open-scan
+goal: Find unusual store sales
+pattern_vocab:
+  tasks: [investigation]
+  tools: [query_sql, run_script]
+spending_limit: 10
+`
+	if err := os.WriteFile(filepath.Join(dir, "domain.yaml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("# Investigate\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := domains.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.CaseDefinition != "dataset" || loaded.HMax <= 0 || loaded.ExpertTimeLimit <= 0 {
+		t.Fatalf("investigation defaults %#v", loaded)
+	}
+	if len(loaded.AllowedAnswers) != 0 {
+		t.Fatalf("answers %#v", loaded.AllowedAnswers)
+	}
+}
+
 func TestLoadDomainRefusesInvalidMCPEnvNames(t *testing.T) {
 	for _, name := range []string{"", "FOO=BAR", "FOO-BAR", "1BAD"} {
 		dir := t.TempDir()

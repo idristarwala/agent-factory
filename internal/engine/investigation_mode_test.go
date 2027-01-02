@@ -112,6 +112,15 @@ func TestBuildSwarmInvestigationNeedsNoLabeledCases(t *testing.T) {
 	if !sawSQL || !sawScript || !sawPattern {
 		t.Fatalf("transcript missed a required tool: %#v", run.Transcript)
 	}
+	if len(run.Patterns) == 0 {
+		t.Fatal("expected unverified findings")
+	}
+	if run.Patterns[0]["verified"] != false || run.Patterns[0]["status"] != "unverified" {
+		t.Fatalf("findings were stored as confirmed: %#v", run.Patterns[0])
+	}
+	if run.Patterns[0]["agent_id"] != "scout" {
+		t.Fatalf("designed agent did not run: %#v", run.Patterns[0])
+	}
 }
 
 func TestStewardRejectsAToolItMayNotGrant(t *testing.T) {
@@ -173,12 +182,99 @@ func TestRuntimeStartsAnOpenInvestigation(t *testing.T) {
 	if _, err := f.StartDatasetInvestigation(context.Background(), d.ID, "what stands out?", investigationTables()); err != nil {
 		t.Fatal(err)
 	}
-	run, err := f.StartRuntimeInvestigation(d.ID, "what stands out?")
+	run, err := f.StartRuntimeInvestigation(context.Background(), d.ID, "what stands out?")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(run.Transcript) < 3 {
 		t.Fatalf("runtime transcript %#v", run.Transcript)
+	}
+}
+
+func TestDiscoveryDomainKeepsTheSwarm(t *testing.T) {
+	f, err := engine.Open(t.TempDir()+"/swarm-keep.db", providers.NewOffline(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	d, _, err := f.LoadDomainDefinitionFromAPI("", &domains.Domain{
+		ID: "keep-swarm", Version: "0.1.0", Goal: "Find unusual store sales",
+		Skill: "Investigate the tables.", PatternVocab: model.PatternVocab{Tasks: []string{"investigation", "discovery"}},
+		SpendingLimit: 10,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.CaseDefinition == "" || d.HMax <= 0 || d.ExpertTimeLimit <= 0 {
+		t.Fatalf("investigation defaults missing: %#v", d)
+	}
+	run, err := f.StartInvestigation(engine.InvestigationRequest{
+		DomainID: d.ID, Question: "which store is responsible?", Records: investigationTables()["sales"],
+		Swarm: true, Wait: true, MaxRounds: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !run.Swarm {
+		t.Fatalf("discovery domain lost the swarm: %#v", run)
+	}
+	rounds, err := f.ListInvestigationRounds(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rounds) == 0 {
+		t.Fatal("swarm run stored no rounds")
+	}
+}
+
+func TestOpenEndedInvestigationRefusesSwarmOptions(t *testing.T) {
+	f, err := engine.Open(t.TempDir()+"/open-refuse.db", providers.NewOffline(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	d, _, err := f.LoadDomainDefinitionFromAPI("", investigationDomainDef(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := f.StartInvestigation(engine.InvestigationRequest{
+		DomainID: d.ID, Question: "what stands out?", Datasets: investigationTables(),
+		OpenEnded: true, Swarm: true, Wait: true,
+	})
+	if err == nil || !strings.Contains(err.Error(), "cannot honor swarm") {
+		t.Fatalf("expected a refusal, got %#v %v", run, err)
+	}
+}
+
+func TestOpenInvestigationHonorsCostLimit(t *testing.T) {
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{
+			"content": `{"findings":[{"statement":"ok"}]}`,
+		}}}, "usage": map[string]any{"prompt_tokens": 50, "completion_tokens": 50, "total_tokens": 100, "cost": 1.5}})
+	}))
+	t.Cleanup(llm.Close)
+	t.Setenv("AGENT_FACTORY_PROVIDER", "openai-compatible")
+	t.Setenv("OPENAI_COMPATIBLE_BASE_URL", llm.URL)
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "test")
+	t.Setenv("OPENAI_COMPATIBLE_MODEL", "cost-invest")
+	f, err := engine.Open(t.TempDir()+"/cost-invest.db", providers.SelectFromEnv(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	d, _, err := f.LoadDomainDefinitionFromAPI("", investigationDomainDef(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := f.StartInvestigation(engine.InvestigationRequest{
+		DomainID: d.ID, Question: "what stands out?", Datasets: investigationTables(),
+		OpenEnded: true, Wait: true, MaxCostUSD: 0.0001,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Status != model.InvestigationBudget {
+		t.Fatalf("expected budget stop, got %#v", run)
 	}
 }
 
@@ -188,6 +284,7 @@ func investigationDomainDef() *domains.Domain {
 		Skill: "Investigate the tables.", Authorities: map[string][]string{"owner": {"decide", "policy"}},
 		Risk: "low", HMax: 0.05, SpendingLimit: 10, ExpertTimeLimit: 40,
 		PatternVocab: model.PatternVocab{Tasks: []string{"investigation"}, Tools: []string{"query_sql", "run_script", "detect_changepoints"}},
+		Specialists:  []model.SpecialistTemplate{{ID: "scout", Role: "scout", Prompt: "Look at store sales.", Tools: []string{"query_sql", "run_script", "detect_changepoints"}, ModelTier: "worker"}},
 	}
 }
 

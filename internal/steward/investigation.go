@@ -48,10 +48,15 @@ func (r *run) createInvestigation(ctx context.Context) error {
 	}
 	run, err := r.host.StartDatasetInvestigation(ctx, r.build.DomainID, r.in.Goal, datasets)
 	if err != nil {
+		r.build.Status = model.SwarmBuildFailed
 		r.build.Reason = strings.TrimSpace(r.build.Reason + "; the investigation could not start: " + err.Error())
 		return nil
 	}
 	r.build.Reason = strings.TrimSpace(r.build.Reason + fmt.Sprintf("; investigation %s finished as %s", run.ID, run.Status))
+	if run.Status == model.InvestigationFailed || run.Status == model.InvestigationBudget || run.Status == model.InvestigationIncomplete {
+		r.build.Status = model.SwarmBuildFailed
+		r.build.Reason = strings.TrimSpace(r.build.Reason + "; the investigation did not finish cleanly")
+	}
 	return nil
 }
 

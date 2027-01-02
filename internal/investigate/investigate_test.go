@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
@@ -13,8 +14,8 @@ func sampleDataset(t *testing.T) *CurrentRecords {
 	t.Helper()
 	data, err := OpenRecords(map[string][]map[string]any{
 		"sales": {
-			{"id": "1", "store_id": "S1", "qty": 4, "period": "baseline", "label": "SECRET_LABEL"},
-			{"id": "2", "store_id": "S2", "qty": 9, "period": "actual", "answer": "hidden"},
+			{"id": "1", "store_id": "S1", "qty": 4, "period": "baseline", "label": "store-a"},
+			{"id": "2", "store_id": "S2", "qty": 9, "period": "actual", "answer": "keep"},
 			{"id": "3", "store_id": "S1", "qty": 5, "period": "actual"},
 			{"id": "4", "store_id": "S2", "qty": 3, "period": "baseline"},
 		},
@@ -29,9 +30,9 @@ func sampleDataset(t *testing.T) *CurrentRecords {
 	return data
 }
 
-func TestSQLJoinsNamedTablesAndHidesLabels(t *testing.T) {
+func TestSQLJoinsNamedTablesAndKeepsBusinessColumns(t *testing.T) {
 	data := sampleDataset(t)
-	got, err := data.Query(`SELECT sales.store_id, stores.region, sales.qty FROM sales JOIN stores ON sales.store_id = stores.store_id ORDER BY sales.store_id`, Limits{})
+	got, err := data.Query(context.Background(), `SELECT sales.store_id, stores.region, sales.qty, sales.label FROM sales JOIN stores ON sales.store_id = stores.store_id ORDER BY sales.store_id`, Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,20 +42,67 @@ func TestSQLJoinsNamedTablesAndHidesLabels(t *testing.T) {
 	if fmt.Sprint(got.Rows[0]["region"]) != "north" {
 		t.Fatalf("join rows %#v", got.Rows)
 	}
-	for _, table := range data.Tables() {
-		for _, col := range table.Columns {
-			if forbiddenColumn(col) {
-				t.Fatalf("label column %s was exposed", col)
-			}
-		}
-		for _, row := range table.Rows {
-			if _, ok := row["label"]; ok {
-				t.Fatal("label value was exposed")
-			}
-			if _, ok := row["answer"]; ok {
-				t.Fatal("answer value was exposed")
-			}
-		}
+	if fmt.Sprint(got.Rows[0]["label"]) != "store-a" {
+		t.Fatalf("business column label was hidden: %#v", got.Rows[0])
+	}
+}
+
+func TestHiddenColumnsAreNamedAndOmitted(t *testing.T) {
+	data, err := OpenRecordsHidden(map[string][]map[string]any{
+		"sales": {{"id": "1", "qty": 4, "gold_label": "SECRET"}},
+	}, []string{"gold_label"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := data.Schema()
+	if len(schema) != 1 {
+		t.Fatalf("schema %#v", schema)
+	}
+	hidden, _ := schema[0]["hidden_columns"].([]string)
+	if len(hidden) != 1 || hidden[0] != "gold_label" {
+		t.Fatalf("hidden columns %#v", schema[0])
+	}
+	got, err := data.Query(context.Background(), `SELECT * FROM sales`, Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got.Rows[0]["gold_label"]; ok {
+		t.Fatalf("hidden column was returned: %#v", got.Rows[0])
+	}
+	if fmt.Sprint(got.Rows[0]["qty"]) != "4" {
+		t.Fatalf("visible column missing: %#v", got.Rows[0])
+	}
+}
+
+func TestSQLNumbersCompareNumerically(t *testing.T) {
+	rows := make([]map[string]any, 0, 12)
+	for i := 0; i <= 11; i++ {
+		rows = append(rows, map[string]any{"qty": i})
+	}
+	data, err := OpenOneTable(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	maxed, err := data.Query(context.Background(), `SELECT MAX(qty) AS qty FROM records`, Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(maxed.Rows[0]["qty"]) != "11" {
+		t.Fatalf("MAX(qty) = %#v", maxed.Rows[0]["qty"])
+	}
+	ordered, err := data.Query(context.Background(), `SELECT qty FROM records ORDER BY qty DESC`, Limits{MaxRows: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(ordered.Rows[0]["qty"]) != "11" {
+		t.Fatalf("ORDER BY qty DESC = %#v", ordered.Rows[0]["qty"])
+	}
+	filtered, err := data.Query(context.Background(), `SELECT qty FROM records WHERE qty > 9 ORDER BY qty`, Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filtered.RowCount != 2 {
+		t.Fatalf("qty > 9 returned %#v", filtered)
 	}
 }
 
@@ -69,7 +117,7 @@ func TestSQLRefusesWritesDDLAndAttach(t *testing.T) {
 		`ATTACH DATABASE 'file:x' AS other`,
 		`SELECT 1; DROP TABLE sales`,
 	} {
-		if _, err := data.Query(query, Limits{}); err == nil {
+		if _, err := data.Query(context.Background(), query, Limits{}); err == nil {
 			t.Fatalf("query %q should have been refused", query)
 		}
 	}
@@ -78,13 +126,13 @@ func TestSQLRefusesWritesDDLAndAttach(t *testing.T) {
 func TestScriptBudgetAndNoNetwork(t *testing.T) {
 	data := sampleDataset(t)
 	session := &Session{Data: data, Budget: &Budget{MaxCalls: 8}, Limits: Limits{MaxSteps: 50, MaxScript: 200}}
-	if _, err := session.Call(ToolRunScript, map[string]any{"script": "x = 0\nfor i in range(100000):\n    x = x + 1\nresult = x"}); err == nil {
+	if _, err := session.Call(context.Background(), ToolRunScript, map[string]any{"script": "x = 0\nfor i in range(100000):\n    x = x + 1\nresult = x"}); err == nil {
 		t.Fatal("a script over the step budget should fail")
 	}
-	if _, err := session.Call(ToolRunScript, map[string]any{"script": strings.Repeat("x = 1\n", 80)}); err == nil {
+	if _, err := session.Call(context.Background(), ToolRunScript, map[string]any{"script": strings.Repeat("x = 1\n", 80)}); err == nil {
 		t.Fatal("a script over the size budget should fail")
 	}
-	if _, err := session.Call(ToolRunScript, map[string]any{"script": "load('http', 'http')\nresult = 1"}); err == nil {
+	if _, err := session.Call(context.Background(), ToolRunScript, map[string]any{"script": "load('http', 'http')\nresult = 1"}); err == nil {
 		t.Fatal("sandbox load should be refused")
 	}
 }
@@ -92,13 +140,13 @@ func TestScriptBudgetAndNoNetwork(t *testing.T) {
 func TestEveryToolCallCountsAgainstTheBudget(t *testing.T) {
 	data := sampleDataset(t)
 	session := &Session{Data: data, Budget: &Budget{MaxCalls: 2}, Limits: Limits{}}
-	if _, err := session.Call(ToolListTables, nil); err != nil {
+	if _, err := session.Call(context.Background(), ToolListTables, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := session.Call(ToolQuerySQL, map[string]any{"query": "SELECT store_id FROM sales"}); err != nil {
+	if _, err := session.Call(context.Background(), ToolQuerySQL, map[string]any{"query": "SELECT store_id FROM sales"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := session.Call(ToolScoreAnomalies, map[string]any{"values": []any{1.0, 1.0, 1.0, 8.0}}); err == nil {
+	if _, err := session.Call(context.Background(), ToolScoreAnomalies, map[string]any{"values": []any{1.0, 1.0, 1.0, 8.0}}); err == nil {
 		t.Fatal("the third call should exhaust the budget")
 	}
 	if session.Budget.UsedCalls != 2 {
@@ -106,25 +154,93 @@ func TestEveryToolCallCountsAgainstTheBudget(t *testing.T) {
 	}
 }
 
+func TestGrantedToolsAreEnforced(t *testing.T) {
+	data := sampleDataset(t)
+	session := &Session{Data: data, Budget: &Budget{MaxCalls: 8}, Limits: Limits{}, Granted: []string{ToolCompareRecords}}
+	if _, err := session.Call(context.Background(), ToolQuerySQL, map[string]any{"query": "SELECT store_id FROM sales"}); err == nil {
+		t.Fatal("query_sql should be refused when it was not granted")
+	}
+	if _, err := session.Call(context.Background(), ToolRunScript, map[string]any{"script": "result = call('query_sql', {'query': 'SELECT 1'})"}); err == nil {
+		t.Fatal("a script should not call a tool that was not granted")
+	}
+	if _, err := session.Call(context.Background(), ToolCompareRecords, map[string]any{"table": "sales", "group_by": []any{"store_id"}, "measure": "qty"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPromptResultCapsRowsAndMasksPersonalFields(t *testing.T) {
+	rows := make([]map[string]any, 0, 80)
+	for i := 0; i < 80; i++ {
+		rows = append(rows, map[string]any{"id": i, "email": "person@example.com", "qty": i})
+	}
+	data, err := OpenOneTable(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := &Session{Data: data, Budget: &Budget{MaxCalls: 4}, Limits: Limits{}}
+	got, err := session.Call(context.Background(), ToolQuerySQL, map[string]any{"query": "SELECT id, email, qty FROM records"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, ok := got.(map[string]any)
+	if !ok {
+		t.Fatalf("result %#v", got)
+	}
+	shown, _ := result["rows"].([]any)
+	if len(shown) != 50 {
+		t.Fatalf("shown %d rows", len(shown))
+	}
+	if result["truncated"] != true {
+		t.Fatalf("expected truncation note: %#v", result)
+	}
+	first, _ := shown[0].(map[string]any)
+	if first["email"] != "[masked]" {
+		t.Fatalf("email was not masked: %#v", first)
+	}
+}
+
+func TestCancelStopsSQLAndScripts(t *testing.T) {
+	data := sampleDataset(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := data.Query(ctx, `SELECT store_id FROM sales`, Limits{}); err == nil {
+		t.Fatal("cancelled SQL should stop")
+	}
+	session := &Session{Data: data, Budget: &Budget{MaxCalls: 4}, Limits: Limits{}}
+	if _, err := session.Call(ctx, ToolRunScript, map[string]any{"script": "result = 1"}); err == nil {
+		t.Fatal("cancelled script should stop")
+	}
+}
+
+func TestSQLHonorsCallerTimeout(t *testing.T) {
+	data := sampleDataset(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
+	defer cancel()
+	time.Sleep(time.Millisecond)
+	if _, err := data.Query(ctx, `SELECT store_id FROM sales`, Limits{TimeoutMS: 5000}); err == nil {
+		t.Fatal("expired context should stop SQL")
+	}
+}
+
 func TestPatternAndCompareToolsRun(t *testing.T) {
 	data := sampleDataset(t)
 	session := &Session{Data: data, Budget: &Budget{MaxCalls: 16}, Limits: Limits{}}
-	if _, err := session.Call(ToolCompareRecords, map[string]any{"table": "sales", "group_by": []any{"store_id"}, "measure": "qty"}); err != nil {
+	if _, err := session.Call(context.Background(), ToolCompareRecords, map[string]any{"table": "sales", "group_by": []any{"store_id"}, "measure": "qty"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := session.Call(ToolScoreAnomalies, map[string]any{"table": "sales", "column": "qty"}); err != nil {
+	if _, err := session.Call(context.Background(), ToolScoreAnomalies, map[string]any{"table": "sales", "column": "qty"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := session.Call(ToolDetectChangepoints, map[string]any{"values": []any{1.0, 1.0, 1.0, 1.0, 9.0, 9.0, 9.0, 9.0}}); err != nil {
+	if _, err := session.Call(context.Background(), ToolDetectChangepoints, map[string]any{"values": []any{1.0, 1.0, 1.0, 1.0, 9.0, 9.0, 9.0, 9.0}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := session.Call(ToolDiscoverCausal, map[string]any{"series": map[string]any{"a": []any{1.0, 2.0, 3.0, 4.0, 5.0, 6.0}, "b": []any{1.0, 2.0, 2.5, 4.0, 5.5, 6.0}}}); err != nil {
+	if _, err := session.Call(context.Background(), ToolDiscoverCausal, map[string]any{"series": map[string]any{"a": []any{1.0, 2.0, 3.0, 4.0, 5.0, 6.0}, "b": []any{1.0, 2.0, 2.5, 4.0, 5.5, 6.0}}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := session.Call(ToolLocalizeRCA, map[string]any{"table": "sales", "dimensions": []any{"store_id"}, "kpi": "qty", "period_field": "period", "baseline": "baseline", "actual": "actual"}); err != nil {
+	if _, err := session.Call(context.Background(), ToolLocalizeRCA, map[string]any{"table": "sales", "dimensions": []any{"store_id"}, "kpi": "qty", "period_field": "period", "baseline": "baseline", "actual": "actual"}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := session.Call(ToolRunScript, map[string]any{"script": "rows = call('query_sql', {'query': 'SELECT store_id FROM sales'})\nresult = rows"})
+	got, err := session.Call(context.Background(), ToolRunScript, map[string]any{"script": "rows = call('query_sql', {'query': 'SELECT store_id FROM sales'})\nresult = rows"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,8 +250,8 @@ func TestPatternAndCompareToolsRun(t *testing.T) {
 }
 
 func TestTranscriptAuditCatchesLeaks(t *testing.T) {
-	if err := AuditTranscript([]Call{{Tool: ToolQuerySQL, Result: map[string]any{"label": "x"}}}, nil); err == nil {
-		t.Fatal("label column should fail the audit")
+	if err := AuditTranscript([]Call{{Tool: ToolQuerySQL, Result: map[string]any{"gold_label": "x"}}}, nil, []string{"gold_label"}); err == nil {
+		t.Fatal("hidden column should fail the audit")
 	}
 	if err := AuditTranscript([]Call{{Tool: ToolQuerySQL, Result: "see heldout/labels.jsonl"}}, nil); err == nil {
 		t.Fatal("answer path should fail the audit")
@@ -143,7 +259,7 @@ func TestTranscriptAuditCatchesLeaks(t *testing.T) {
 	if err := AuditTranscript([]Call{{Tool: ToolQuerySQL, Result: "CANARY-ANSWER-42"}}, []string{"CANARY-ANSWER-42"}); err == nil {
 		t.Fatal("canary should fail the audit")
 	}
-	if err := AuditTranscript([]Call{{Tool: ToolQuerySQL, Result: map[string]any{"qty": 4}}}, nil); err != nil {
+	if err := AuditTranscript([]Call{{Tool: ToolQuerySQL, Result: map[string]any{"label": "store-a", "qty": 4}}}, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -195,6 +311,27 @@ func TestInvestigationRunRecordsSQLScriptAndPatternTools(t *testing.T) {
 	if got.Audit != "passed" {
 		t.Fatalf("audit %s", got.Audit)
 	}
+	if len(got.Findings) != 1 || got.Findings[0]["verified"] != false {
+		t.Fatalf("findings should stay unverified: %#v", got.Findings)
+	}
+}
+
+func TestInvestigationWithoutAFinalAnswerIsIncomplete(t *testing.T) {
+	data := sampleDataset(t)
+	session := &Session{Data: data, Budget: &Budget{MaxCalls: 32}, Limits: Limits{}}
+	turns := make([]providers.Response, 8)
+	for i := range turns {
+		turns[i] = providers.Response{ToolCalls: []providers.ToolCall{{
+			ID: "c", Function: providers.ToolCallFunction{Name: ToolListTables, Arguments: `{}`},
+		}}, Usage: providers.Usage{TotalTokens: 4}}
+	}
+	got, err := session.Run(context.Background(), &scriptedProvider{turns: turns}, "what stands out?", []string{ToolListTables})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Incomplete || got.Warning == "" {
+		t.Fatalf("expected incomplete run, got %#v", got)
+	}
 }
 
 func TestOpenOneTableKeepsSingleTableInput(t *testing.T) {
@@ -210,7 +347,7 @@ func TestOpenOneTableKeepsSingleTableInput(t *testing.T) {
 
 func TestSQLTruncationIsExplicit(t *testing.T) {
 	data := sampleDataset(t)
-	got, err := data.Query(`SELECT store_id FROM sales`, Limits{MaxRows: 1})
+	got, err := data.Query(context.Background(), `SELECT store_id FROM sales`, Limits{MaxRows: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

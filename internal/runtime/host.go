@@ -16,8 +16,8 @@ import (
 
 // StartDatasetInvestigation starts an open investigation for a domain whose
 // dataset tables were saved by the steward or a previous investigation.
-func (r *Runner) StartDatasetInvestigation(domainID, question string) (model.InvestigationRun, error) {
-	return r.host.StartDatasetInvestigation(domainID, question)
+func (r *Runner) StartDatasetInvestigation(ctx context.Context, domainID, question string) (model.InvestigationRun, error) {
+	return r.host.StartDatasetInvestigation(ctx, domainID, question)
 }
 
 // Runner executes work-queue claims, case advance, propose, the tool loop,
@@ -173,8 +173,8 @@ type Host interface {
 	NamedForecastTools(d model.Domain, names []string) []RegisteredTool
 	InvestigationBuiltinTools(d model.Domain) []RegisteredTool
 	NamedInvestigationTools(d model.Domain, names []string) []RegisteredTool
-	HandleInvestigationTool(d model.Domain, name string, args map[string]any) (any, bool, error)
-	StartDatasetInvestigation(domainID, question string) (model.InvestigationRun, error)
+	HandleInvestigationTool(ctx context.Context, d model.Domain, name string, args map[string]any) (any, bool, error)
+	StartDatasetInvestigation(ctx context.Context, domainID, question string) (model.InvestigationRun, error)
 	AdvertiseTools(tools []RegisteredTool) []providers.ToolDef
 	HandlePatternTool(name string, args map[string]any) (any, bool, error)
 	HandleForecastTool(name string, args map[string]any) (any, bool, error)

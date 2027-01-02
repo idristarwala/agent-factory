@@ -55,7 +55,8 @@ func sqlLooksReadOnly(query string) error {
 	return nil
 }
 
-// PreflightStarlark parses, optionally repairs, and dry-runs a script on a tiny sample.
+// PreflightStarlark parses a script and optionally repairs it. It does not
+// execute the script. A script that parses can still fail at runtime.
 func PreflightStarlark(script string, sample []map[string]any) PreflightResult {
 	out := PreflightResult{Kind: "starlark", ExecutionStatus: modelStatusError()}
 	candidate := script

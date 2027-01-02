@@ -2962,6 +2962,9 @@
       "Investigation": {
         "additionalProperties": false,
         "properties": {
+          "cost_usd": {
+            "type": "number"
+          },
           "created_at": {
             "type": "string"
           },
@@ -2971,15 +2974,85 @@
           "id": {
             "type": "string"
           },
+          "patterns": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
           "question": {
             "type": "string"
           },
           "status": {
             "type": "string"
+          },
+          "warning": {
+            "type": "string"
           }
         },
         "required": [
           "id"
+        ],
+        "type": "object"
+      },
+      "InvestigationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "canaries": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "datasets": {
+            "additionalProperties": {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "type": "object"
+          },
+          "domain_id": {
+            "type": "string"
+          },
+          "hidden_columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "max_cost_usd": {
+            "type": "number"
+          },
+          "max_tokens": {
+            "type": "integer"
+          },
+          "open_ended": {
+            "type": "boolean"
+          },
+          "question": {
+            "type": "string"
+          },
+          "records": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "swarm": {
+            "type": "boolean"
+          },
+          "wait": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "domain_id",
+          "question"
         ],
         "type": "object"
       },
@@ -14926,7 +14999,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Investigation"
+                "$ref": "#/components/schemas/InvestigationRequest"
               }
             }
           },

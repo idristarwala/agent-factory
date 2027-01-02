@@ -34,3 +34,11 @@ func (b *Budget) ChargeTokens(n int) error {
 	b.UsedTokens += n
 	return nil
 }
+
+// WouldExceedTokens reports whether another call of n tokens would pass the cap.
+func (b *Budget) WouldExceedTokens(n int) bool {
+	if b == nil || b.MaxTokens <= 0 || n <= 0 {
+		return false
+	}
+	return b.UsedTokens+n > b.MaxTokens
+}

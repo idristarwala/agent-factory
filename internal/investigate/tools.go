@@ -1,6 +1,7 @@
 package investigate
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -85,15 +86,33 @@ func Tools() []Tool {
 
 // Session binds one dataset, budget, and limits for tool calls.
 type Session struct {
-	Data   Dataset
-	Budget *Budget
-	Limits Limits
+	Data     Dataset
+	Budget   *Budget
+	Limits   Limits
+	Granted  []string
+	Canaries []string
+	Spend    Spend
+}
+
+// Spend reserves cost before a model call and records the actual cost after.
+type Spend interface {
+	BeforeCall(estimateTokens int) error
+	AfterCall(tokens int, cost float64) error
 }
 
 // Call runs one investigation tool. Every call is charged to the budget first.
-func (s *Session) Call(name string, args map[string]any) (any, error) {
+func (s *Session) Call(ctx context.Context, name string, args map[string]any) (any, error) {
 	if s == nil || s.Data == nil {
 		return nil, fmt.Errorf("investigation dataset is required")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.allow(name); err != nil {
+		return nil, err
 	}
 	if err := s.Budget.Charge(); err != nil {
 		return nil, err
@@ -102,25 +121,29 @@ func (s *Session) Call(name string, args map[string]any) (any, error) {
 		args = map[string]any{}
 	}
 	lim := s.Limits.withDefaults()
+	var (
+		got any
+		err error
+	)
 	switch name {
 	case ToolListTables:
-		return schemaOf(s.Data), nil
+		got = schemaOf(s.Data)
 	case ToolQuerySQL:
 		query := strings.TrimSpace(fmt.Sprint(firstArg(args, "query", "sql")))
 		if query == "" || query == "<nil>" {
 			return nil, fmt.Errorf("query is required")
 		}
-		return s.Data.Query(query, lim)
+		got, err = s.Data.Query(ctx, query, lim)
 	case ToolRunScript:
-		return s.runScript(fmt.Sprint(args["script"]), lim)
+		got, err = s.runScript(ctx, fmt.Sprint(args["script"]), lim)
 	case ToolCompareRecords:
-		return s.compare(args)
+		got, err = s.compare(args)
 	case ToolScoreAnomalies:
 		values, err := s.series(args)
 		if err != nil {
 			return nil, err
 		}
-		return timeseries.ScoreAnomalies(values, nil, 3.5).ScoreMap(), nil
+		got = timeseries.ScoreAnomalies(values, nil, 3.5).ScoreMap()
 	case ToolDetectChangepoints:
 		values, err := s.series(args)
 		if err != nil {
@@ -135,7 +158,7 @@ func (s *Session) Call(name string, args map[string]any) (any, error) {
 		for _, cp := range cps {
 			rows = append(rows, map[string]any{"index": cp.Index, "score": cp.Score, "kind": cp.Kind, "method": cp.Method})
 		}
-		return map[string]any{"change_points": rows, "method": method, "n": len(values)}, nil
+		got = map[string]any{"change_points": rows, "method": method, "n": len(values)}
 	case ToolDiscoverCausal:
 		series, err := s.namedSeries(args)
 		if err != nil {
@@ -145,24 +168,70 @@ func (s *Session) Call(name string, args map[string]any) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return graph, nil
+		got = graph
 	case ToolEstimateCausal:
 		series, err := s.namedSeries(args)
 		if err != nil {
 			return nil, err
 		}
-		return causal.EstimateEffect(series, strings.TrimSpace(fmt.Sprint(args["treatment"])), strings.TrimSpace(fmt.Sprint(args["outcome"])), nil)
+		got, err = causal.EstimateEffect(series, strings.TrimSpace(fmt.Sprint(args["treatment"])), strings.TrimSpace(fmt.Sprint(args["outcome"])), nil)
 	case ToolLocalizeRCA:
-		return s.localize(args)
+		got, err = s.localize(args)
 	default:
 		return nil, fmt.Errorf("unknown investigation tool %s", name)
 	}
+	if err != nil {
+		return nil, err
+	}
+	return PromptResult(got), nil
+}
+
+func (s *Session) allow(name string) error {
+	if name == ToolListTables {
+		return nil
+	}
+	if len(s.Granted) == 0 {
+		if IsTool(name) {
+			return nil
+		}
+		return fmt.Errorf("unknown investigation tool %s", name)
+	}
+	for _, granted := range s.Granted {
+		if granted == name {
+			return nil
+		}
+	}
+	return fmt.Errorf("tool %q was not granted to this investigation", name)
+}
+
+func (s *Session) allowedTools() []string {
+	if len(s.Granted) == 0 {
+		return append(ToolNames(), ToolListTables)
+	}
+	out := []string{ToolListTables}
+	for _, name := range s.Granted {
+		if name != ToolListTables && IsTool(name) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 func schemaOf(data Dataset) []map[string]any {
+	if data == nil {
+		return nil
+	}
+	if records, ok := data.(*CurrentRecords); ok {
+		return records.Schema()
+	}
 	var out []map[string]any
+	hidden := data.HiddenColumns()
 	for _, table := range data.Tables() {
-		out = append(out, map[string]any{"name": table.Name, "columns": table.Columns, "rows": len(table.Rows)})
+		row := map[string]any{"name": table.Name, "columns": table.Columns, "rows": len(table.Rows)}
+		if len(hidden) > 0 {
+			row["hidden_columns"] = hidden
+		}
+		out = append(out, row)
 	}
 	return out
 }

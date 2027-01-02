@@ -739,7 +739,7 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 		trace.Result = map[string]any{"deferred": true, "kind": kind, "reason": args["reason"], "prompt": args["prompt"]}
 		return trace
 	}
-	if result, handled, err := r.host.HandleInvestigationTool(d, call.Function.Name, args); handled {
+	if result, handled, err := r.host.HandleInvestigationTool(ctx, d, call.Function.Name, args); handled {
 		trace.DurationMS = time.Since(started).Milliseconds()
 		if err != nil {
 			trace.IsError = true

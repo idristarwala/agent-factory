@@ -9,7 +9,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/codemode"
 )
 
-func (s *Session) runScript(script string, lim Limits) (any, error) {
+func (s *Session) runScript(ctx context.Context, script string, lim Limits) (any, error) {
 	script = strings.TrimSpace(script)
 	if script == "" || script == "<nil>" {
 		return nil, fmt.Errorf("script is required")
@@ -17,14 +17,17 @@ func (s *Session) runScript(script string, lim Limits) (any, error) {
 	if len(script) > lim.MaxScript {
 		return nil, fmt.Errorf("script exceeds %d bytes", lim.MaxScript)
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	host := func(tool string, args map[string]any) (any, error) {
 		if tool == ToolRunScript {
 			return nil, fmt.Errorf("run_script cannot nest another script")
 		}
-		return s.Call(tool, args)
+		return s.Call(ctx, tool, args)
 	}
-	allowed := append(ToolNames(), ToolListTables)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(lim.TimeoutMS)*time.Millisecond)
+	allowed := s.allowedTools()
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(lim.TimeoutMS)*time.Millisecond)
 	defer cancel()
 	return evalScript(ctx, script, allowed, host, schemaOf(s.Data), lim)
 }

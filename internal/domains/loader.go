@@ -460,6 +460,7 @@ func loadStandalone(pack *packFiles) (*Domain, error) {
 	if err != nil {
 		return nil, err
 	}
+	FillInvestigationDefaults(manifest)
 	if manifest.ID == "" || manifest.Goal == "" || manifest.CaseDefinition == "" {
 		return nil, fmt.Errorf("domain manifest is missing id, goal, or case_definition")
 	}

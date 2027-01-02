@@ -1087,7 +1087,10 @@ func parseStewardDraft(parsed map[string]any, maxAgents int, grants []string) (D
 		if err != nil {
 			return Draft{}, err
 		}
-		draft.Agents = append(draft.Agents, model.SpecialistTemplate{ID: id, Role: first(spec.Role, id), Prompt: spec.Prompt, Reports: model.ReportsFinding, CreatedBy: "steward", Tools: kept, After: after[id]})
+		if err := honorAgentLimits(spec); err != nil {
+			return Draft{}, err
+		}
+		draft.Agents = append(draft.Agents, model.SpecialistTemplate{ID: id, Role: first(spec.Role, id), Prompt: spec.Prompt, Reports: model.ReportsFinding, CreatedBy: "steward", Tools: kept, After: after[id], ModelTier: spec.ModelTier})
 		draft.Tools = append(draft.Tools, spec.Tools...)
 	}
 	kept, err := requireGranted(draft.Tools, grants)
@@ -1128,6 +1131,15 @@ func refuseWidenedPower(parsed map[string]any) error {
 		return fmt.Errorf("the steward may not grant authorities")
 	}
 	return nil
+}
+
+func honorAgentLimits(spec model.SpecialistTemplate) error {
+	switch strings.ToLower(strings.TrimSpace(spec.ModelTier)) {
+	case "", "worker", "steward", "arbiter", "critic":
+		return nil
+	default:
+		return fmt.Errorf("model tier %q is not allowed", spec.ModelTier)
+	}
 }
 
 func boundedToolSteps(value any) int {

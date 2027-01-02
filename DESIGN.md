@@ -211,7 +211,7 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 ### Investigation tools sit behind a dataset interface
 
-**Decision:** Open-ended investigation reads tables through `internal/investigate`. The current implementation loads named record tables. SQL is read-only, scripts stay in the CodeMode sandbox with no network, and every tool call counts against the budget. The steward may grant those tools, and a tool it may not grant is refused. A later typed multi-table layer can replace the records implementation without changing the tools.
+**Decision:** Open-ended investigation reads tables through `internal/investigate`. The current implementation loads named record tables. SQL is read-only, scripts stay in the CodeMode sandbox with no network, and every tool call counts against the budget. The steward may grant those tools, and a tool it may not grant is refused. Only caller-declared hidden columns are omitted. Findings from an open investigation stay unverified until a holdout check confirms them. The case swarm and the dataset investigation share the run record, budget guard, and tool host, and they keep separate agent loops. A later typed multi-table layer can replace the records implementation without changing the tools.
 
 **Why:** Agents cannot find unlabeled problems if they can only forecast or classify one labeled case. Binding the tools to an interface keeps this work independent of the data-layer rewrite.
 

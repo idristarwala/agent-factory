@@ -4,7 +4,7 @@
 
 ### Engine
 
-- The steward can design an investigation swarm from a goal and datasets, without labeled cases or `allowed_answers`. It may grant read-only SQL, sandboxed Starlark, segment comparison, anomaly, change-point, correlation/causal, and RCA tools. A tool it may not grant is refused with an error. SQL writes, DDL, and `ATTACH` are refused. Script step and size budgets are enforced, and every tool call counts against the budget. Investigation tools read a data-layer interface; the current records implementation can move to the typed multi-table layer later. See #859.
+- The steward can design an investigation swarm from a goal and datasets, without labeled cases or `allowed_answers`. It may grant read-only SQL, sandboxed Starlark, segment comparison, anomaly, change-point, correlation/causal, and RCA tools. A tool it may not grant is refused with an error, including when an agent later calls it. SQL writes, DDL, and `ATTACH` are refused, and number columns compare as numbers. Script step and size budgets are enforced, and every tool call counts against the budget. Open investigations honor the spending and token limits, store findings as unverified, and end as incomplete when no final answer arrives. A discovery domain still runs the swarm unless the request sets `open_ended`. Investigation tools read a data-layer interface; the current records implementation can move to the typed multi-table layer later. See #859.
 
 ### Evaluation
 

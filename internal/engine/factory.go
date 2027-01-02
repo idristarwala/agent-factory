@@ -1172,6 +1172,7 @@ func (f *Factory) LoadDomainDefinitionAs(callerID string, loaded *domains.Domain
 	if loaded == nil {
 		return model.Domain{}, model.Configuration{}, f.refuse("Define", "domain definition is required")
 	}
+	domains.FillInvestigationDefaults(loaded)
 	if loaded.ID == "" || loaded.Goal == "" || loaded.CaseDefinition == "" {
 		return model.Domain{}, model.Configuration{}, fmt.Errorf("domain manifest is missing id, goal, or case_definition")
 	}
@@ -1200,6 +1201,7 @@ func (f *Factory) LoadDomainDefinitionFromAPI(callerID string, loaded *domains.D
 	if loaded == nil {
 		return model.Domain{}, model.Configuration{}, f.refuse("Define", "domain definition is required")
 	}
+	domains.FillInvestigationDefaults(loaded)
 	if loaded.ID == "" || loaded.Goal == "" || loaded.CaseDefinition == "" {
 		return model.Domain{}, model.Configuration{}, fmt.Errorf("domain manifest is missing id, goal, or case_definition")
 	}

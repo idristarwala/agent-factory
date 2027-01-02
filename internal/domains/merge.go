@@ -275,6 +275,7 @@ func materialize(merged *mergedPack) (*Domain, error) {
 	if err := json.Unmarshal(encoded, &d); err != nil {
 		return nil, fmt.Errorf("merged domain: %w", err)
 	}
+	FillInvestigationDefaults(&d)
 	if d.ID == "" || d.Goal == "" || d.CaseDefinition == "" {
 		return nil, fmt.Errorf("domain manifest is missing id, goal, or case_definition")
 	}

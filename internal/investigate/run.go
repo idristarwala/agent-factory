@@ -17,7 +17,11 @@ type Result struct {
 	Transcript []Call           `json:"transcript"`
 	Calls      int              `json:"calls"`
 	Tokens     int              `json:"tokens"`
+	CostUSD    float64          `json:"cost_usd,omitempty"`
 	Audit      string           `json:"audit,omitempty"`
+	Incomplete bool             `json:"incomplete,omitempty"`
+	Warning    string           `json:"warning,omitempty"`
+	Answered   bool             `json:"answered,omitempty"`
 }
 
 // Run asks the worker to investigate the dataset with the granted tools.
@@ -32,6 +36,7 @@ func (s *Session) Run(ctx context.Context, provider providers.Provider, question
 	if strings.TrimSpace(question) == "" {
 		return Result{}, fmt.Errorf("question is required")
 	}
+	s.Granted = append([]string{}, granted...)
 	tools := grantedTools(granted)
 	var transcript []Call
 	messages := []providers.Message{
@@ -40,22 +45,40 @@ func (s *Session) Run(ctx context.Context, provider providers.Provider, question
 	}
 	var findings []map[string]any
 	tokens := 0
+	cost := 0.0
+	answered := false
 	for turn := 0; turn < maxInvestigationTurns; turn++ {
 		if err := ctx.Err(); err != nil {
-			return Result{Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens}, err
+			return Result{Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, CostUSD: cost}, err
+		}
+		if s.Budget.WouldExceedTokens(2000) {
+			return Result{Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, CostUSD: cost, Findings: findings}, fmt.Errorf("investigation token budget exhausted")
+		}
+		if s.Spend != nil {
+			if err := s.Spend.BeforeCall(2000); err != nil {
+				return Result{Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, CostUSD: cost, Findings: findings}, err
+			}
 		}
 		resp, err := provider.Complete(ctx, providers.Request{
 			Purpose: "investigation", Messages: messages, Tools: tools, MaxTokens: 2000,
 		})
 		if err != nil {
-			return Result{Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens}, err
+			return Result{Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, CostUSD: cost}, err
 		}
 		tokens += resp.Usage.TotalTokens
+		callCost := resp.Usage.CostUSD
+		cost += callCost
+		if s.Spend != nil {
+			if err := s.Spend.AfterCall(resp.Usage.TotalTokens, callCost); err != nil {
+				return Result{Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, CostUSD: cost, Findings: findings}, err
+			}
+		}
 		if err := s.Budget.ChargeTokens(resp.Usage.TotalTokens); err != nil {
-			return Result{Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, Findings: findings}, err
+			return Result{Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, CostUSD: cost, Findings: findings}, err
 		}
 		if len(resp.ToolCalls) == 0 {
 			findings = parseFindings(resp)
+			answered = true
 			break
 		}
 		messages = append(messages, providers.Message{Role: "assistant", Content: resp.Text, ToolCalls: resp.ToolCalls})
@@ -64,7 +87,7 @@ func (s *Session) Run(ctx context.Context, provider providers.Provider, question
 			if strings.TrimSpace(call.Function.Arguments) != "" {
 				_ = json.Unmarshal([]byte(call.Function.Arguments), &args)
 			}
-			raw, callErr := s.Call(call.Function.Name, args)
+			raw, callErr := s.Call(ctx, call.Function.Name, args)
 			entry := Call{Tool: call.Function.Name, Args: args, Result: raw}
 			if callErr != nil {
 				entry.Error = callErr.Error()
@@ -74,10 +97,24 @@ func (s *Session) Run(ctx context.Context, provider providers.Provider, question
 			messages = append(messages, providers.Message{Role: "tool", Content: string(payload), ToolCallID: call.ID, Name: call.Function.Name})
 		}
 	}
-	if err := AuditTranscript(transcript, nil); err != nil {
-		return Result{Findings: findings, Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, Audit: err.Error()}, err
+	hidden := []string{}
+	if s.Data != nil {
+		hidden = s.Data.HiddenColumns()
 	}
-	return Result{Findings: findings, Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, Audit: "passed"}, nil
+	result := Result{Findings: findings, Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, CostUSD: cost, Answered: answered}
+	if !answered {
+		result.Incomplete = true
+		result.Warning = "the investigation ended without a final answer"
+	}
+	if hiddenNote := hiddenWarning(hidden); hiddenNote != "" {
+		result.Warning = strings.TrimSpace(result.Warning + " " + hiddenNote)
+	}
+	if err := AuditTranscript(transcript, s.Canaries, hidden); err != nil {
+		result.Audit = err.Error()
+		return result, err
+	}
+	result.Audit = "passed"
+	return result, nil
 }
 
 func grantedTools(granted []string) []providers.ToolDef {
@@ -112,6 +149,8 @@ func parseFindings(resp providers.Response) []map[string]any {
 	var out []map[string]any
 	for _, item := range raw {
 		if row, ok := item.(map[string]any); ok {
+			row["verified"] = false
+			row["status"] = "unverified"
 			out = append(out, row)
 		}
 	}
@@ -123,4 +162,11 @@ func budgetCalls(b *Budget) int {
 		return 0
 	}
 	return b.UsedCalls
+}
+
+func hiddenWarning(hidden []string) string {
+	if len(hidden) == 0 {
+		return ""
+	}
+	return "hidden columns: " + strings.Join(hidden, ", ")
 }

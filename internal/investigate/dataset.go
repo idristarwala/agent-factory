@@ -4,6 +4,7 @@
 package investigate
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -25,12 +26,12 @@ type Table struct {
 }
 
 // Dataset is the read-only investigation data layer. Tools see only the tables
-// given to the run. Held-out answers, planted truths, and label columns are
-// stripped before a table is exposed.
+// given to the run. Columns the caller declared hidden are omitted.
 type Dataset interface {
 	Tables() []Table
 	Table(name string) (Table, error)
-	Query(query string, lim Limits) (QueryResult, error)
+	Query(ctx context.Context, query string, lim Limits) (QueryResult, error)
+	HiddenColumns() []string
 }
 
 // Limits bound one investigation tool call.
@@ -76,12 +77,18 @@ type QueryResult struct {
 // CurrentRecords holds named tables of records. It is the current data layer.
 type CurrentRecords struct {
 	tables map[string]Table
+	hidden map[string]bool
 }
 
 // OpenRecords builds a dataset from named tables. Empty names are refused.
-// Label and answer columns are removed. A nil or empty map is an empty dataset.
+// Ordinary columns stay visible. A nil or empty map is an empty dataset.
 func OpenRecords(tables map[string][]map[string]any) (*CurrentRecords, error) {
-	out := &CurrentRecords{tables: map[string]Table{}}
+	return OpenRecordsHidden(tables, nil)
+}
+
+// OpenRecordsHidden builds a dataset and hides only the named columns.
+func OpenRecordsHidden(tables map[string][]map[string]any, hidden []string) (*CurrentRecords, error) {
+	out := &CurrentRecords{tables: map[string]Table{}, hidden: hiddenSet(hidden)}
 	if len(tables) == 0 {
 		return out, nil
 	}
@@ -98,7 +105,7 @@ func OpenRecords(tables map[string][]map[string]any) (*CurrentRecords, error) {
 		if !tableNameOK(clean) {
 			return nil, fmt.Errorf("dataset table name %q is refused", name)
 		}
-		rows, columns := scrubRows(tables[name])
+		rows, columns := scrubRows(tables[name], out.hidden)
 		out.tables[clean] = Table{Name: clean, Columns: columns, Rows: rows}
 	}
 	return out, nil
@@ -138,12 +145,30 @@ func (d *CurrentRecords) Table(name string) (Table, error) {
 	return cloneTable(table), nil
 }
 
-// Schema is the table and column list shown to agents. It never includes
-// label columns, because those were stripped when the dataset opened.
+// HiddenColumns returns the caller-declared columns this dataset hides.
+func (d *CurrentRecords) HiddenColumns() []string {
+	if d == nil {
+		return nil
+	}
+	var out []string
+	for name := range d.hidden {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Schema is the table and column list shown to agents. Hidden columns are
+// named so a run can warn that they were left out.
 func (d *CurrentRecords) Schema() []map[string]any {
 	var out []map[string]any
+	hidden := d.HiddenColumns()
 	for _, table := range d.Tables() {
-		out = append(out, map[string]any{"name": table.Name, "columns": append([]string{}, table.Columns...), "rows": len(table.Rows)})
+		row := map[string]any{"name": table.Name, "columns": append([]string{}, table.Columns...), "rows": len(table.Rows)}
+		if len(hidden) > 0 {
+			row["hidden_columns"] = hidden
+		}
+		out = append(out, row)
 	}
 	return out
 }
@@ -176,27 +201,29 @@ func tableNameOK(name string) bool {
 	return true
 }
 
-// ForbiddenColumns are label, answer, and planted-truth fields that tools
-// must never expose. Matching is case-insensitive.
-var ForbiddenColumns = map[string]bool{
-	"mechanism": true, "planted": true, "ground_truth": true, "gold_label": true,
-	"injection": true, "failure_mode": true, "root_cause_label": true, "is_anomaly_label": true,
-	"label": true, "labels": true, "answer": true, "answers": true, "holdout": true,
-	"scenario": true, "scenario_name": true, "planted_truth": true, "answer_file": true,
+func hiddenSet(names []string) map[string]bool {
+	out := map[string]bool{}
+	for _, name := range names {
+		name = strings.ToLower(strings.TrimSpace(name))
+		if name != "" {
+			out[name] = true
+		}
+	}
+	return out
 }
 
-func forbiddenColumn(name string) bool {
-	return ForbiddenColumns[strings.ToLower(strings.TrimSpace(name))]
+func hiddenColumn(hidden map[string]bool, name string) bool {
+	return hidden[strings.ToLower(strings.TrimSpace(name))]
 }
 
-func scrubRows(rows []map[string]any) ([]map[string]any, []string) {
+func scrubRows(rows []map[string]any, hidden map[string]bool) ([]map[string]any, []string) {
 	seen := map[string]bool{}
 	var columns []string
 	out := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		clean := map[string]any{}
 		for key, value := range row {
-			if forbiddenColumn(key) {
+			if hiddenColumn(hidden, key) {
 				continue
 			}
 			clean[key] = value

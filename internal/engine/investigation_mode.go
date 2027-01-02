@@ -7,6 +7,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/investigate"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
 func investigationDomain(d model.Domain) bool {
@@ -48,22 +49,22 @@ func (f *Factory) namedInvestigationTools(d model.Domain, names []string) []regi
 	return out
 }
 
-func (f *Factory) handleInvestigationTool(d model.Domain, name string, args map[string]any) (any, bool, error) {
+func (f *Factory) handleInvestigationTool(ctx context.Context, d model.Domain, name string, args map[string]any) (any, bool, error) {
 	if !investigate.IsTool(name) {
 		return nil, false, nil
 	}
-	session, err := f.investigationSession(d.ID)
+	session, err := f.investigationSession(d)
 	if err != nil {
 		return nil, true, err
 	}
-	got, err := session.Call(name, args)
+	got, err := session.Call(ctx, name, args)
 	return got, true, err
 }
 
-func (f *Factory) investigationSession(domainID string) (*investigate.Session, error) {
-	raw, err := f.Store.Get("investigation_dataset", domainID)
+func (f *Factory) investigationSession(d model.Domain) (*investigate.Session, error) {
+	raw, err := f.Store.Get("investigation_dataset", d.ID)
 	if err != nil || raw == nil {
-		return nil, fmt.Errorf("investigation dataset is not loaded for domain %s", domainID)
+		return nil, fmt.Errorf("investigation dataset is not loaded for domain %s", d.ID)
 	}
 	tables := map[string][]map[string]any{}
 	if stored, ok := raw["tables"].(map[string]any); ok {
@@ -71,43 +72,47 @@ func (f *Factory) investigationSession(domainID string) (*investigate.Session, e
 			tables[name] = rowsFromValue(rows)
 		}
 	}
-	data, err := investigate.OpenRecords(tables)
+	hidden := stringSlice(raw["hidden_columns"])
+	data, err := investigate.OpenRecordsHidden(tables, hidden)
 	if err != nil {
 		return nil, err
 	}
+	key := f.Store.CurrentTenant() + "/" + d.ID
 	f.investMu.Lock()
 	if f.investBudget == nil {
 		f.investBudget = map[string]*investigate.Budget{}
 	}
-	budget := f.investBudget[domainID]
+	budget := f.investBudget[key]
 	if budget == nil {
 		budget = &investigate.Budget{MaxCalls: 32}
-		f.investBudget[domainID] = budget
+		f.investBudget[key] = budget
 	}
 	f.investMu.Unlock()
-	return &investigate.Session{Data: data, Budget: budget, Limits: investigate.Limits{}}, nil
+	granted := d.PatternVocab.Tools
+	return &investigate.Session{Data: data, Budget: budget, Limits: investigate.Limits{}, Granted: granted}, nil
 }
 
-func (f *Factory) saveInvestigationDataset(domainID string, datasets map[string][]map[string]any) error {
+func (f *Factory) saveInvestigationDataset(domainID string, datasets map[string][]map[string]any, hidden []string) error {
 	tables := map[string]any{}
 	for name, rows := range datasets {
 		copied := make([]map[string]any, len(rows))
 		copy(copied, rows)
 		tables[name] = copied
 	}
-	return f.save("investigation_dataset", domainID, map[string]any{"id": domainID, "domain_id": domainID, "tables": tables})
+	return f.save("investigation_dataset", domainID, map[string]any{"id": domainID, "domain_id": domainID, "tables": tables, "hidden_columns": hidden})
 }
 
 // StartDatasetInvestigation starts an open investigation for a domain.
 func (f *Factory) StartDatasetInvestigation(ctx context.Context, domainID, question string, datasets map[string][]map[string]any) (model.InvestigationRun, error) {
-	if err := f.saveInvestigationDataset(domainID, datasets); err != nil {
+	if err := f.saveInvestigationDataset(domainID, datasets, nil); err != nil {
 		return model.InvestigationRun{}, err
 	}
+	key := f.Store.CurrentTenant() + "/" + domainID
 	f.investMu.Lock()
 	if f.investBudget == nil {
 		f.investBudget = map[string]*investigate.Budget{}
 	}
-	f.investBudget[domainID] = &investigate.Budget{MaxCalls: 32}
+	f.investBudget[key] = &investigate.Budget{MaxCalls: 32}
 	f.investMu.Unlock()
 	req := InvestigationRequest{DomainID: domainID, Question: question, Datasets: datasets, Wait: true, OpenEnded: true}
 	if len(datasets) == 1 {
@@ -115,11 +120,11 @@ func (f *Factory) StartDatasetInvestigation(ctx context.Context, domainID, quest
 			req.Records = rows
 		}
 	}
-	return f.StartInvestigation(req)
+	return f.StartInvestigationContext(ctx, req)
 }
 
 // StartRuntimeInvestigation is the runtime entry point for an investigation.
-func (f *Factory) StartRuntimeInvestigation(domainID, question string) (model.InvestigationRun, error) {
+func (f *Factory) StartRuntimeInvestigation(ctx context.Context, domainID, question string) (model.InvestigationRun, error) {
 	raw, err := f.Store.Get("investigation_dataset", domainID)
 	if err != nil || raw == nil {
 		return model.InvestigationRun{}, f.refuse("Investigate", "investigation dataset is not loaded for domain "+domainID)
@@ -130,10 +135,13 @@ func (f *Factory) StartRuntimeInvestigation(domainID, question string) (model.In
 			tables[name] = rowsFromValue(rows)
 		}
 	}
-	return f.StartDatasetInvestigation(context.Background(), domainID, question, tables)
+	return f.StartDatasetInvestigation(ctx, domainID, question, tables)
 }
 
 func (f *Factory) runOpenInvestigation(ctx context.Context, run model.InvestigationRun, req InvestigationRequest) (model.InvestigationRun, error) {
+	if req.Swarm || len(req.HoldoutRecords) > 0 || len(req.PartitionBy) > 0 || req.MaxRounds > 1 {
+		return f.failInvestigation(run, fmt.Errorf("open-ended investigation cannot honor swarm, holdout, or partition options"))
+	}
 	datasets := req.Datasets
 	if len(datasets) == 0 && len(req.Records) > 0 {
 		datasets = map[string][]map[string]any{investigate.DefaultTable: req.Records}
@@ -141,50 +149,147 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 	if len(datasets) == 0 {
 		return f.failInvestigation(run, fmt.Errorf("open investigation needs dataset tables"))
 	}
-	if err := f.saveInvestigationDataset(run.DomainID, datasets); err != nil {
+	if err := f.saveInvestigationDataset(run.DomainID, datasets, req.HiddenColumns); err != nil {
 		return f.failInvestigation(run, err)
 	}
-	data, err := investigate.OpenRecords(datasets)
+	data, err := investigate.OpenRecordsHidden(datasets, req.HiddenColumns)
 	if err != nil {
 		return f.failInvestigation(run, err)
 	}
-	session := &investigate.Session{Data: data, Budget: &investigate.Budget{MaxCalls: 32, MaxTokens: req.MaxTokens}, Limits: investigate.Limits{}}
 	d, err := f.getDomain(run.DomainID)
 	if err != nil {
 		return f.failInvestigation(run, err)
 	}
-	granted := d.PatternVocab.Tools
-	if len(granted) == 0 {
-		granted = investigate.ToolNames()
+	policy := normalizeSwarmDiscovery(d.SwarmPolicy)
+	limit := discoveryLimitUSD(d, policy, req.MaxCostUSD)
+	guard := NewBudgetGuard(limit)
+	maxTokens := req.MaxTokens
+	if maxTokens <= 0 {
+		maxTokens = d.SpecialistPolicy.MaxTotalTokens
 	}
-	provider := f.workerProvider()
-	if provider == nil {
-		provider = f.Provider
+	if maxTokens <= 0 {
+		maxTokens = 60000
 	}
-	got, err := session.Run(ctx, provider, first(req.Question, run.Question), granted)
-	run.Transcript = transcriptMaps(got.Transcript)
-	run.TokensUsed = got.Tokens
-	if err != nil {
-		if strings.Contains(err.Error(), "budget") {
-			run.Status, run.State = model.InvestigationBudget, model.InvestigationBudget
-			run.Error = err.Error()
-			run.FinishedAt = f.Clock.NowISO()
-			run.UpdatedAt = run.FinishedAt
-			_ = f.save("investigation_run", run.ID, run)
-			return run, nil
+	spend := &investigationSpend{factory: f, domain: d, guard: guard, reserved: 0}
+	agents := d.Specialists
+	if len(agents) == 0 {
+		granted := d.PatternVocab.Tools
+		if len(granted) == 0 {
+			granted = investigate.ToolNames()
 		}
-		return f.failInvestigation(run, err)
+		agents = []model.SpecialistTemplate{{ID: "investigator", Role: "investigator", Prompt: "Investigate the dataset.", Tools: granted, ModelTier: "worker"}}
 	}
-	run.Patterns = got.Findings
-	run.NoPattern = len(got.Findings) == 0
-	run.Status, run.State = model.InvestigationCompleted, model.InvestigationCompleted
+	var transcript []map[string]any
+	var findings []map[string]any
+	tokens := 0
+	cost := 0.0
+	incomplete := false
+	warning := ""
+	for _, agent := range agents {
+		if err := ctx.Err(); err != nil {
+			return f.failInvestigation(run, err)
+		}
+		granted := agent.Tools
+		if len(granted) == 0 {
+			granted = d.PatternVocab.Tools
+		}
+		session := &investigate.Session{
+			Data: data, Budget: &investigate.Budget{MaxCalls: 32, MaxTokens: maxTokens},
+			Limits: investigate.Limits{}, Granted: granted, Canaries: req.Canaries, Spend: spend,
+		}
+		provider := f.ProviderFor(first(agent.ModelTier, "worker"))
+		if provider == nil {
+			provider = f.workerProvider()
+		}
+		question := strings.TrimSpace(agent.Prompt + "\n" + first(req.Question, run.Question))
+		got, runErr := session.Run(ctx, provider, question, granted)
+		transcript = append(transcript, transcriptMaps(got.Transcript)...)
+		tokens += got.Tokens
+		cost += got.CostUSD
+		for _, finding := range got.Findings {
+			finding["verified"] = false
+			finding["status"] = "unverified"
+			finding["agent_id"] = agent.ID
+			findings = append(findings, finding)
+		}
+		if got.Incomplete {
+			incomplete = true
+			warning = first(warning, got.Warning)
+		}
+		if got.Warning != "" {
+			warning = strings.TrimSpace(warning + " " + got.Warning)
+		}
+		if runErr != nil {
+			run.Transcript = transcript
+			run.TokensUsed = tokens
+			run.CostUSD = cost
+			if strings.Contains(runErr.Error(), "budget") {
+				run.Status, run.State = model.InvestigationBudget, model.InvestigationBudget
+				run.Error = runErr.Error()
+				run.FinishedAt = f.Clock.NowISO()
+				run.UpdatedAt = run.FinishedAt
+				_ = f.save("investigation_run", run.ID, run)
+				return run, nil
+			}
+			return f.failInvestigation(run, runErr)
+		}
+	}
+	run.Transcript = transcript
+	run.TokensUsed = tokens
+	run.CostUSD = cost
+	run.Patterns = findings
+	run.NoPattern = false
+	run.Warning = strings.TrimSpace(warning)
+	if incomplete {
+		run.Status, run.State = model.InvestigationIncomplete, model.InvestigationIncomplete
+		run.Warning = first(run.Warning, "the investigation ended without a final answer")
+	} else {
+		run.Status, run.State = model.InvestigationCompleted, model.InvestigationCompleted
+	}
 	run.UpdatedAt = f.Clock.NowISO()
 	run.FinishedAt = run.UpdatedAt
 	if err := f.save("investigation_run", run.ID, run); err != nil {
 		return run, err
 	}
-	f.event("investigation_completed", map[string]any{"id": run.ID, "domain_id": run.DomainID, "open_ended": true, "calls": got.Calls, "audit": got.Audit})
+	f.event("investigation_completed", map[string]any{"id": run.ID, "domain_id": run.DomainID, "open_ended": true, "unverified": true, "cost_usd": cost})
 	return run, nil
+}
+
+type investigationSpend struct {
+	factory  *Factory
+	domain   model.Domain
+	guard    *BudgetGuard
+	reserved float64
+}
+
+func (s *investigationSpend) BeforeCall(estimateTokens int) error {
+	if s == nil || s.guard == nil {
+		return nil
+	}
+	estimate := s.factory.usageCostFor(s.domain, providers.Usage{TotalTokens: estimateTokens, PromptTokens: estimateTokens}, 0.002, s.factory.workerProvider())
+	if estimate <= 0 {
+		estimate = 0.002
+	}
+	if !s.guard.Reserve(estimate) {
+		return fmt.Errorf("investigation cost budget exhausted")
+	}
+	s.reserved = estimate
+	return nil
+}
+
+func (s *investigationSpend) AfterCall(tokens int, cost float64) error {
+	if s == nil || s.guard == nil {
+		return nil
+	}
+	if cost <= 0 {
+		cost = s.factory.usageCostFor(s.domain, providers.Usage{TotalTokens: tokens}, 0.002, s.factory.workerProvider())
+	}
+	s.guard.Commit(s.reserved, cost)
+	s.reserved = 0
+	if stopped, reason := s.guard.Stopped(); stopped {
+		return fmt.Errorf("investigation cost budget exhausted: %s", reason)
+	}
+	return nil
 }
 
 func transcriptMaps(calls []investigate.Call) []map[string]any {

@@ -15,14 +15,22 @@ type Call struct {
 }
 
 // AuditTranscript scans tool calls and results for label leakage. It looks
-// for forbidden column names, answer-file paths, and caller-supplied canaries.
+// for caller-declared hidden columns, answer-file paths, and canaries.
+// Ordinary business columns such as label or answer are not treated as leaks.
 // #857's sealed-run audit can reuse this check.
-func AuditTranscript(calls []Call, canaries []string) error {
+func AuditTranscript(calls []Call, canaries []string, hidden ...[]string) error {
 	needles := append([]string{}, canaries...)
-	needles = append(needles,
-		"ground_truth", "gold_label", "planted_truth", "answer_file",
-		"heldout/labels", "holdout/labels", "labels.jsonl",
-	)
+	needles = append(needles, "heldout/labels", "holdout/labels", "labels.jsonl", "answer_file")
+	hiddenCols := map[string]bool{}
+	for _, group := range hidden {
+		for _, name := range group {
+			name = strings.ToLower(strings.TrimSpace(name))
+			if name != "" {
+				hiddenCols[name] = true
+				needles = append(needles, name)
+			}
+		}
+	}
 	for i, call := range calls {
 		blob, _ := json.Marshal(call)
 		text := strings.ToLower(string(blob))
@@ -35,42 +43,42 @@ func AuditTranscript(calls []Call, canaries []string) error {
 				return fmt.Errorf("transcript call %d leaked %q", i+1, needle)
 			}
 		}
-		if err := leakInValue(call.Args); err != nil {
+		if err := leakInValue(call.Args, hiddenCols); err != nil {
 			return fmt.Errorf("transcript call %d args: %w", i+1, err)
 		}
-		if err := leakInValue(call.Result); err != nil {
+		if err := leakInValue(call.Result, hiddenCols); err != nil {
 			return fmt.Errorf("transcript call %d result: %w", i+1, err)
 		}
 	}
 	return nil
 }
 
-func leakInValue(value any) error {
+func leakInValue(value any, hidden map[string]bool) error {
 	switch v := value.(type) {
 	case map[string]any:
 		for key, item := range v {
-			if forbiddenColumn(key) {
-				return fmt.Errorf("label column %q", key)
+			if hidden[strings.ToLower(strings.TrimSpace(key))] {
+				return fmt.Errorf("hidden column %q", key)
 			}
-			if err := leakInValue(item); err != nil {
+			if err := leakInValue(item, hidden); err != nil {
 				return err
 			}
 		}
 	case []any:
 		for _, item := range v {
-			if err := leakInValue(item); err != nil {
+			if err := leakInValue(item, hidden); err != nil {
 				return err
 			}
 		}
 	case []map[string]any:
 		for _, item := range v {
-			if err := leakInValue(item); err != nil {
+			if err := leakInValue(item, hidden); err != nil {
 				return err
 			}
 		}
 	case QueryResult:
 		for _, row := range v.Rows {
-			if err := leakInValue(row); err != nil {
+			if err := leakInValue(row, hidden); err != nil {
 				return err
 			}
 		}
