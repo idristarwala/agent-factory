@@ -11,12 +11,13 @@ import (
 
 const (
 	// DefaultPromptTokens is how much one discovery turn may send to the model.
-	DefaultPromptTokens = 24000
+	DefaultPromptTokens = 40000
 	minPromptTokens     = 4000
 
-	explorePerTurn  = 4
-	exploreMaxRows  = 30
-	exploreMaxBytes = 3000
+	explorePerTurn  = 8
+	exploreMaxRows  = 40
+	exploreMaxBytes = 4000
+	maxNotes        = 4000
 )
 
 // observation is what one look at the data returned.
@@ -40,11 +41,40 @@ func (o observation) view(full bool) map[string]any {
 	}
 	out["rows"] = o.Rows
 	if full {
-		out["result"] = o.Result
+		out["result"] = compactRows(o.Result)
 	} else if raw, err := json.Marshal(o.Result); err == nil {
 		out["result_start"] = clipDiscoveryText(string(raw), 200)
 	}
 	return out
+}
+
+// compactRows names the columns once instead of on every row.
+func compactRows(result any) any {
+	rows, ok := result.([]any)
+	if !ok || len(rows) < 3 {
+		return result
+	}
+	cols := []string{}
+	lines := make([]any, 0, len(rows))
+	for i, item := range rows {
+		row, ok := item.(map[string]any)
+		if !ok {
+			return result
+		}
+		if i == 0 {
+			cols = sortedColumns(row)
+		}
+		line := make([]any, len(cols))
+		for n, col := range cols {
+			value, known := row[col]
+			if !known || len(row) != len(cols) {
+				return result
+			}
+			line[n] = value
+		}
+		lines = append(lines, line)
+	}
+	return map[string]any{"columns": cols, "rows": lines}
 }
 
 // promptView says how much of a run's history one prompt carries. Each level
@@ -56,24 +86,23 @@ type promptView struct {
 	older        int // earlier ones sent as one line
 	rejected     int // the newest rejected ideas sent in full
 	summaries    int // earlier rejected ideas sent as one line
-	scan         bool
+	synthesis    bool
 	tables       int // 2 is everything, 1 leaves out samples, 0 is names only
-	signals      int
 	// clipped also shortens the last turn's results. It is the last resort.
 	clipped bool
 }
 
 var promptViews = []promptView{
-	{observations: 24, older: 40, rejected: 24, summaries: 60, scan: true, tables: 2, signals: 24},
-	{observations: 16, older: 40, rejected: 16, summaries: 60, scan: true, tables: 2, signals: 24},
-	{observations: 12, older: 30, rejected: 12, summaries: 60, tables: 2, signals: 24},
-	{observations: 8, older: 20, rejected: 8, summaries: 60, tables: 2, signals: 16},
-	{observations: 8, older: 20, rejected: 8, summaries: 60, tables: 1, signals: 16},
-	{observations: 4, older: 12, rejected: 6, summaries: 60, tables: 1, signals: 12},
-	{observations: 0, older: 8, rejected: 3, summaries: 60, tables: 1, signals: 8},
-	{observations: 0, older: 4, rejected: 1, summaries: 40, tables: 0, signals: 6},
-	{observations: 1, older: 4, rejected: 0, summaries: 20, tables: 0, signals: 3, clipped: true},
-	{observations: 0, older: 1, rejected: 0, summaries: 20, tables: 0, signals: 3, clipped: true},
+	{observations: 24, older: 40, rejected: 24, summaries: 60, synthesis: true, tables: 2},
+	{observations: 16, older: 40, rejected: 16, summaries: 60, synthesis: true, tables: 2},
+	{observations: 12, older: 30, rejected: 12, summaries: 60, tables: 2},
+	{observations: 8, older: 20, rejected: 8, summaries: 60, tables: 2},
+	{observations: 8, older: 20, rejected: 8, summaries: 60, tables: 1},
+	{observations: 4, older: 12, rejected: 6, summaries: 60, tables: 1},
+	{observations: 0, older: 8, rejected: 3, summaries: 60, tables: 1},
+	{observations: 0, older: 4, rejected: 1, summaries: 40, tables: 0},
+	{observations: 1, older: 4, rejected: 0, summaries: 20, tables: 0, clipped: true},
+	{observations: 0, older: 1, rejected: 0, summaries: 20, tables: 0, clipped: true},
 }
 
 // fitPrompt builds the fullest request that stays within the token limit.
@@ -96,7 +125,7 @@ func ledgerView(ledger discoveryLedger, view promptView) map[string]any {
 	live, settled := []map[string]any{}, []discoveryLedgerEntry{}
 	for _, entry := range ledger.entries {
 		switch entry.Status {
-		case ledgerOpen, ledgerSupported, ledgerLead:
+		case ledgerOpen, ledgerSupported:
 			live = append(live, entry.view())
 		default:
 			settled = append(settled, entry)
@@ -154,72 +183,108 @@ func tableViews(tables []DiscoveryTable) [3][]map[string]any {
 	return out
 }
 
-func discoveryPlanSchema() map[string]any {
+// discoveryPlanSchema lists the keys an answer may have. A model fills in whatever
+// it is offered, so each part of a run is offered only what it is for.
+func discoveryPlanSchema(testing bool) map[string]any {
 	object := map[string]any{"type": "array", "items": map[string]any{"type": "object"}}
-	return map[string]any{
-		"type":                 "object",
-		"additionalProperties": false,
-		"properties": map[string]any{
-			"kind":       map[string]any{"type": "string"},
-			"starlark":   map[string]any{"type": "string"},
-			"sql":        map[string]any{"type": "string"},
-			"measure":    map[string]any{"type": "string"},
-			"mechanism":  map[string]any{"type": "string"},
-			"slice_keys": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-			"answer":     map[string]any{"type": "string"},
-			"findings":   object,
-			"tests":      object,
-			"explore":    object,
-			"hypotheses": object,
-			"dropped":    object,
-		},
+	keys := map[string]any{"notes": map[string]any{"type": "string"}, "explore": object, "hypotheses": object, "dropped": object}
+	if testing {
+		keys["findings"], keys["tests"] = object, object
 	}
+	schema := map[string]any{"type": "object", "additionalProperties": false, "properties": keys}
+	if !testing {
+		schema["required"] = []string{"explore", "hypotheses", "notes"}
+	}
+	return schema
 }
 
 // discoveryMechanisms is the pack's vocabulary plus the shapes any data can have.
 // It is a list of names to choose from. An agent may use a name of its own.
-func discoveryMechanisms(d model.Domain) []string {
-	names := append([]string{}, d.PatternVocab.Mechanisms...)
+func discoveryMechanisms(d model.Domain, packFits bool) []string {
+	names := []string{}
+	if packFits {
+		names = append(names, d.PatternVocab.Mechanisms...)
+	}
 	if len(uniqueNonEmpty(names)) == 0 {
 		names = append(names, sliceMechanisms...)
 	}
 	return uniqueNonEmpty(append(names, timeMechanisms...))
 }
 
-func discoveryLoopPrompt(req Request, keys []string, measure string, turn, turns int) string {
-	return strings.TrimSpace(fmt.Sprintf(`You investigate a dataset for real patterns. This is turn %d of at most %d. The user gives a goal and data. You work out where to look.
+func (x *exploration) instructions(turn int) string {
+	if x.testing {
+		return discoveryTestPrompt(x.req, x.keys, x.measure, turn, x.turns)
+	}
+	return discoveryLookPrompt(x.req, turn, x.turns)
+}
+
+const discoverySQLNotes = `SQL is one SELECT that may JOIN the named tables, or read the records union. A column whose name is a reserved word is also available under a safe alias, such as sql_table for table. Use that alias, or quote the original name.
+Starlark is not Python: no imports, classes, "is", "**", f-strings, try, or list.sort (use sorted). sum, min, max, len and the stats module work. Set result to what you want to see. Globals: records, tables, table_schemas, time_fields. Every row is in records, including a table column that names the source table. tables holds the same rows split by table name, with numbers, booleans, and dates kept as typed values.`
+
+// discoveryLookPrompt is for the turns in which the agent finds its own way around
+// the data. It says nothing about tests, so that the agent thinks about the
+// business and not about what is easy to test.
+func discoveryLookPrompt(req Request, turn, turns int) string {
+	return strings.TrimSpace(fmt.Sprintf(`You are an analyst with access to an organization's data. Something may be going wrong in it, or nothing. Find real problems and their causes. This is turn %d of %d, and the last third is for testing what you found.
 Goal: %s
 
-Work like an analyst. Look at the data, form an idea, test it, and use what you learn for the next idea. You get the results of every query and the reasons for every rejection on the next turn.
+What you have:
+- tables: every table with its columns, example values, and an example row.
+- not_looked_at: what none of your queries has read yet: tables, columns, tables that belong together and were never joined, tables never viewed over time or by weekday, and under "split_by" the columns, also of joined tables, that no query has broken a table down by. Problems hide there. Work through it.
+- observations: what your queries returned. "recent" holds full results. "earlier" holds only the start of each. To see one in full again, run the same query again.
+- notes: what you wrote down last time.
+- ledger: "current" holds the problems you suspect. "settled" holds what was dropped or rejected.
+
+Return one JSON object with these keys. Nothing happens on a turn without "explore", so every answer has it until you have looked everywhere.
+- "explore": up to %d queries, as [{"sql": "..."}] or [{"starlark": "..."}]. You see up to %d rows of each on the next turn. Use all of them while there is something to look at.
+- "hypotheses": problems you suspect, in your own words, as [{"statement", "slice", "measure"}]. statement says what goes wrong, where, and since when. slice maps the columns that pin it down to their exact values, such as {"column": "value"}. measure is the value that shows it, and it may be one that you compute.
+- "dropped": suspicions that turned out wrong, as [{"id", "reason", "query"}]. query is the query you ran that settles it. It has to break the data down by the columns of the slice.
+- "notes": what you know so far, with the numbers: how things work, what looks wrong, and what you checked and found normal. At most 300 words. They replace your earlier notes, and you get them back every turn, while old query results get shortened.
+
+How to look:
+- First understand how the organization works: what each table records and how one step leads to the next. Then think about what can go wrong at each step, such as things that arrive late, get lost, get done twice, cost too much, fail, or are recorded differently in two places, and compute the value that would show it. Most of these are no column: they are rates, gaps between dates, ratios, counts, or differences between two tables.
+- Take each such value and break it down by every column that could matter, one at a time. Join other tables to get at their columns. Look at it over time by month, and by weekday.
+- When a value stands out somewhere, even a little, narrow it down before you judge it: split that part by every other column and by weekday, and look at when it began. A large problem in a small part looks like a small one in the whole. Report the narrowest slice that holds the whole problem.
+- Places, products, and people always differ somewhat, and a value that was always a little higher is normal. A weekday that is always quiet or busy, or a season, is how the work goes and not a problem. A problem is a value far outside the range of the others, or one that changed while the others did not.
+- There can be several problems, in different tables. Finding one does not end the search.
+- When you have looked everywhere, return an empty "explore" list.
+
+%s`, turn, turns, clipDiscoveryText(req.Question, 4000), explorePerTurn, exploreMaxRows, discoverySQLNotes))
+}
+
+// discoveryTestPrompt is for the turns in which the agent turns what it suspects
+// into tests. It can still look at more data.
+func discoveryTestPrompt(req Request, keys []string, measure string, turn, turns int) string {
+	return strings.TrimSpace(fmt.Sprintf(`You are an analyst with access to an organization's data. You looked around it, and now you test what you suspect. This is turn %d of %d.
+Goal: %s
 
 What you have:
-- tables: every kind of row, its slice_columns with example values, and its numeric measures. All of these columns are open to you. Suggested slice_keys are %v and the suggested measure is %q, but do not stop there.
-- signals: slices that stand out, strongest first. "differs_from_rest" compares a slice with other rows. "level_change_over_time" and "run_of_zeros" compare a slice with its own past. "swing_change_over_time" means the ups and downs changed around a similar or new level, as when a repeating cycle breaks. These are leads, not proof. Weak ones are usually noise.
-- observations: what your earlier queries returned. "recent" holds full results. "earlier" holds only the start of each. To see one in full again, run the same query again.
-- ledger: "current" holds open ideas and supported findings. "settled" holds ideas that were rejected, with the reasons, or dropped.
+- ledger: "current" holds the problems you suspect and the findings that passed. "settled" holds what was rejected, with the reasons, or dropped. Test every open problem. When a test was rejected because of how you measured it, test it again in a better way.
+- observations: what your queries returned. "recent" holds full results. "earlier" holds only the start of each. To see one in full again, run the same query again.
+- notes: what you wrote down last time. Return "notes" to replace them.
+- tables: every table with its columns. Suggested slice_keys are %v and the suggested measure is %q, but do not stop there.
+- not_looked_at: what none of your queries has read yet. Keep looking there with "explore" while you test.
 
 Return JSON with these keys. Leave out what you do not need.
-- "explore": up to %d queries to look at the data, as [{"sql": "..."}] or [{"starlark": "..."}]. You see up to %d rows of each on the next turn. Group and aggregate instead of listing rows. Join tables, compare periods, break a slice down, and check other explanations.
-- "hypotheses": ideas to follow up on a later turn, as [{"statement", "slice", "measure"}]. Each one stays open until you test its slice or drop it.
-- "dropped": open ideas you no longer believe, as [{"id", "reason"}].
-- "findings": lasting differences or changes to test now, as [{"mechanism", "slice", "measure", "statement", "compare_with", "values"}]. The engine tests each one itself.
+- "findings": problems to test now, as [{"mechanism", "slice", "measure", "statement", "compare_with", "values"}]. The engine tests each one itself.
   - statement: one or two sentences on what is wrong, where, since when, and the numbers that show it. People read this.
-  - compare_with: "others" to test the slice against the other rows, or "past" to test whether the slice itself changed over time. When something started, stopped, rose, or fell at some point, use "past".
+  - slice: maps column names to exact values, such as {"column": "value"}. Give every column that pins down the affected rows. If a narrow slice explains a broad one, report only the narrow one, and when the ledger names a part that is worse than the whole, test that part.
+  - A weekday or another part of the time can be part of the slice when the values query returns it as a column, such as {"site": "A", "weekday": "1"}.
+  - compare_with: "past" to test whether the slice itself changed over time. Use it when something started, stopped, rose, or fell, suddenly or slowly. "others" to test the slice against the other rows, for something that was wrong all along.
   - values: only when the measure is not a plain column, such as a rate, a ratio, a count, a gap between two dates, or anything that needs a join. Give {"sql": "..."} or {"starlark": "..."} that returns one row for each slice value and day (or record), for every slice and not only yours, with the slice's columns, the date, and the value in a column named like measure. Example: {"slice": {"region": "north"}, "measure": "fail_rate", "compare_with": "past", "values": {"sql": "SELECT region, date(ts) AS day, avg(failed) AS fail_rate FROM jobs GROUP BY 1, 2"}}. Do not group by month: a few points prove nothing, and the engine averages for you. The engine tests that value, and runs the same query again on the later data.
-- "tests": events that start and stop, to test now, as [{"mechanism", "slice", "measure", "rule", "threshold", "min_run"}]. rule is "zero_run" (at least min_run zeros in a row), "threshold_cross" (at least min_run values at or above threshold), or "mean_shift" (the second half differs from the first by at least threshold).
+  - mechanism: what happened. Use a name from the mechanisms list when one fits, and your own short name when none does.
+- "tests": events that start and stop, such as a run of zeros or a burst, as [{"mechanism", "slice", "measure", "rule", "threshold", "min_run"}]. rule is "zero_run" (at least min_run zeros in a row), "threshold_cross" (at least min_run values at or above threshold), or "mean_shift" (the second half differs from the first by at least threshold).
+- "explore": up to %d more queries, as [{"sql": "..."}] or [{"starlark": "..."}]. You see up to %d rows of each on the next turn.
+- "hypotheses": new problems you suspect, as [{"statement", "slice", "measure"}]. Each one stays open until you test its slice or drop it.
+- "dropped": open problems that turned out wrong, as [{"id", "reason", "query"}]. query is the query you ran that settles it. It has to break the data down by the columns of the slice.
 
 Rules:
-- slice maps column names to exact values, such as {"column": "value"}. Give every column that pins down the affected rows. If a narrow slice explains a broad one, report only the narrow one.
-- mechanism says what happened. Use a name from the mechanisms list when one fits, and your own short name when none does. One series can have more than one mechanism, such as a level shift and a changed cycle.
-- The engine computes p-values, and each idea you test makes the bar higher for all of them. Explore first, and test what the evidence supports. Each finding is checked again on data you cannot see. Do not report a p-value.
-- Report what looks abnormal. Stores, products, and people always differ in size, so a total or an average that is merely higher or lower than the rest is not a finding. Compare rates and ratios, and compare a slice with its own past. Entries with the status "lead" and the signals are places to look, never answers. Nothing becomes a finding unless you report it.
-- Name a change over time by its signals. A level change alone is a jump in level. A swing change alone is a changed cycle or spread, not a jump. When both signals are present, report both.
-- For an event that ended, such as a run of zeros or a burst, use "tests", not "findings".
-- There can be several separate patterns, in different tables. Do not repeat what the ledger already settled.
+- The engine computes p-values, and each idea you test makes the bar higher for all of them. Test what the evidence supports. Each finding is checked again on data you cannot see. Do not report a p-value.
+- Stores, products, and people always differ, so a total, an average, or a rate that was always somewhat higher or lower than the rest is not a finding. A weekday that is always quiet or busy, or a season, is how the work goes and not a problem.
+- "regime_shift" and "trend_shift" mean the level changed. "seasonality_break" and "variance_spike" mean the ups and downs changed around a similar level. One series can have both, and then report both.
+- Do not repeat what the ledger already settled.
 - "impact" on an idea is the change in profit the engine estimates from prices, costs, and margins in the tables. Spend your turns on what costs or earns the most. More sales at a lower margin can lose money, so check both.
-- When nothing is left to look at, return empty lists. If the data looks like noise, that is a good answer.
+- When every problem is settled and nothing is left to look at, return empty lists. If the data looks like noise, that is a good answer.
 
-SQL is one SELECT that may JOIN the named tables, or read the records union. A column whose name is a reserved word is also available under a safe alias, such as sql_table for table. Use that alias, or quote the original name.
-Starlark is not Python: no imports, classes, "is", "**", f-strings, try, or list.sort (use sorted). sum, min, max, len and the stats module work. Set result to what you want to see. Globals: records, tables, table_schemas, slice_keys, group_by, measure, time_fields. Every row is in records, including a table column that names the source table. tables holds the same rows split by table name, with numbers, booleans, and dates kept as typed values.`,
-		turn, turns, clipDiscoveryText(req.Question, 4000), keys, measure, explorePerTurn, exploreMaxRows))
+%s`, turn, turns, clipDiscoveryText(req.Question, 4000), keys, measure, explorePerTurn, exploreMaxRows, discoverySQLNotes))
 }

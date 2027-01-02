@@ -247,9 +247,10 @@ return result
 `
 
 func discoverySliceKeys(d model.Domain, req Request, records []map[string]any) []string {
-	keys := append([]string{}, d.PatternVocab.SliceKeys...)
+	// A pack can name columns that this data does not have.
+	keys := presentColumns(d.PatternVocab.SliceKeys, records)
 	if len(keys) == 0 {
-		keys = append(keys, req.GroupBy...)
+		keys = presentColumns(req.GroupBy, records)
 	}
 	if len(keys) == 0 {
 		keys = append(keys, req.PartitionBy...)
@@ -261,6 +262,25 @@ func discoverySliceKeys(d model.Domain, req Request, records []map[string]any) [
 		return keys
 	}
 	return uniqueNonEmpty(keys)
+}
+
+func presentColumns(names []string, records []map[string]any) []string {
+	out := []string{}
+	for _, name := range names {
+		for _, rec := range records {
+			if value, ok := recordField(rec, name); ok && value != nil {
+				out = append(out, name)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// fitsData reports whether a pack's words are about this data. A list of retail
+// mechanisms would only mislead an agent that looks at a hospital.
+func fitsData(vocab model.PatternVocab, records []map[string]any) bool {
+	return len(vocab.SliceKeys) == 0 || len(presentColumns(vocab.SliceKeys, records)) > 0
 }
 
 func InferCategoricalKeys(records []map[string]any) []string {

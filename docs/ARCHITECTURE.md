@@ -994,7 +994,7 @@ Domains without MCP servers use a single model call. Messages, tool traces, and 
 
 ## Pattern discovery
 
-Profiling and the exploration loop run in `internal/discovery`. An agent looks at the data, keeps a ledger of ideas, and tests them over up to 15 turns. The checks a pack declares as `detectors` are not part of it: they run on their own as a baseline to compare the agents with. The engine stores the investigation, runs a swarm when asked, and supplies models and scan tools.
+Profiling and the exploration loop run in `internal/discovery`. An agent first looks around the data with its own queries and is told which parts it has not read. Then it turns what it suspects into tests, and the engine checks them. A run takes up to 15 turns. The checks a pack declares as `detectors` are not part of it: they run on their own as a baseline to compare the agents with. The engine stores the investigation, runs a swarm when asked, and supplies models and scan tools.
 
 ```mermaid
 flowchart LR

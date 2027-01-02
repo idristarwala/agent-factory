@@ -51,8 +51,8 @@ func TestDiscoveryNeedsOnlyAGoalAndFindsSeveralPatterns(t *testing.T) {
 		t.Fatalf("one answer must be able to carry several patterns: %v", got)
 	}
 	snap := dataIn(prov.seen[0])
-	if len(snap["tables"].([]map[string]any)) != 2 || len(snap["signals"].([]map[string]any)) == 0 {
-		t.Fatalf("the model must see every table and the leads: %v", snap)
+	if len(snap["tables"].([]map[string]any)) != 2 || snap["not_looked_at"] == nil {
+		t.Fatalf("the model must see every table and what it has not looked at: %v", snap)
 	}
 }
 

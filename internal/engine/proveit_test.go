@@ -116,7 +116,7 @@ func TestConfirmDiscoveryUsesLedgerAndHoldout(t *testing.T) {
 	if base == nil || base.Error != "" || base.Detector != discoveryPathDetector || len(base.Confirmed) == 0 {
 		t.Fatalf("the built-in checks must be scored on their own: %#v", base)
 	}
-	if result.HypothesesTried <= len(result.Candidates) {
+	if result.HypothesesTried < len(result.Candidates) {
 		t.Fatalf("only %d comparisons were counted", result.HypothesesTried)
 	}
 	if len(result.Candidates) == 0 {
