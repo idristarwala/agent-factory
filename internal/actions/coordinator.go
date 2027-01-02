@@ -3,6 +3,7 @@ package actions
 import (
 	"database/sql"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -11,6 +12,9 @@ import (
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
+
+const coordinatorLockKind = "coordinator_lock"
+const coordinatorLockID = "tenant"
 
 // PolicyEffect describes one directional policy change on an entity scope.
 // Opposing directions (e.g. "increase" vs "decrease") on the same conflict group
@@ -89,15 +93,15 @@ func (c *Coordinator) RegisterPool(pool ResourcePool) error {
 	if strings.TrimSpace(pool.ID) == "" {
 		return fmt.Errorf("resource pool id is required")
 	}
-	if pool.Capacity < 0 {
-		return fmt.Errorf("resource pool capacity must be non-negative")
+	if math.IsNaN(pool.Capacity) || math.IsInf(pool.Capacity, 0) || pool.Capacity < 0 {
+		return fmt.Errorf("resource pool capacity must be a finite non-negative number")
 	}
 	return c.Store.Put("resource_pool", pool.ID, pool)
 }
 
 // AcquireExperimentLock reserves disjoint treatment and control entity sets.
-// Returns blocking conflicts if treatment and control overlap internally or with
-// any active lock on the same entity dimension.
+// Returns blocking conflicts if treatment and control overlap internally, with
+// any active lock on the same entity dimension, or with any active intervention.
 func (c *Coordinator) AcquireExperimentLock(lock ExperimentLock) ([]ConflictFinding, error) {
 	if strings.TrimSpace(lock.ID) == "" {
 		lock.ID = ids.New("explock")
@@ -121,16 +125,20 @@ func (c *Coordinator) AcquireExperimentLock(lock ExperimentLock) ([]ConflictFind
 
 	var conflicts []ConflictFinding
 	err := c.Store.Tx(func(tx *sql.Tx) error {
-		activeLocks, err := c.activeExperimentLocks()
+		if err := c.Store.LockTenantKeyTx(tx, coordinatorLockKind, coordinatorLockID); err != nil {
+			return err
+		}
+		activeLocks, err := c.activeExperimentLocksTx(tx)
+		if err != nil {
+			return err
+		}
+		activeProps, err := c.activeProposalsTx(tx)
 		if err != nil {
 			return err
 		}
 		incoming := unionSlices(lock.TreatmentIDs, lock.ControlIDs)
 		for _, existing := range activeLocks {
 			if existing.ID == lock.ID || existing.EntityDimension != lock.EntityDimension {
-				continue
-			}
-			if existing.DomainID != "" && lock.DomainID != "" && existing.DomainID != lock.DomainID {
 				continue
 			}
 			overlap := intersectSlices(incoming, unionSlices(existing.TreatmentIDs, existing.ControlIDs))
@@ -144,8 +152,35 @@ func (c *Coordinator) AcquireExperimentLock(lock ExperimentLock) ([]ConflictFind
 				})
 			}
 		}
+		// Reject acquiring an experiment lock on entities already being modified by an active intervention.
+		for _, prop := range activeProps {
+			if prop.ExperimentID != "" && prop.ExperimentID == lock.ID {
+				continue
+			}
+			propIDs := prop.Entities[lock.EntityDimension]
+			if len(propIDs) == 0 {
+				// Missing locked dimension applies to all entities in that dimension.
+				conflicts = append(conflicts, ConflictFinding{
+					Kind:       "experiment_contamination",
+					WithID:     prop.ID,
+					Scope:      lock.EntityDimension + ":*",
+					Reason:     fmt.Sprintf("active intervention %s omits %s and applies across all entities", prop.ID, lock.EntityDimension),
+					Resolution: "blocked",
+				})
+				continue
+			}
+			if overlap := intersectSlices(incoming, propIDs); len(overlap) > 0 {
+				conflicts = append(conflicts, ConflictFinding{
+					Kind:       "experiment_contamination",
+					WithID:     prop.ID,
+					Scope:      lock.EntityDimension + ":" + strings.Join(overlap, ","),
+					Reason:     fmt.Sprintf("entities overlap active intervention %s", prop.ID),
+					Resolution: "blocked",
+				})
+			}
+		}
 		if len(conflicts) > 0 {
-			return fmt.Errorf("experiment %s conflicts with %d active experiment lock(s)", lock.ID, len(conflicts))
+			return fmt.Errorf("experiment %s conflicts with %d active lock(s) or intervention(s)", lock.ID, len(conflicts))
 		}
 		return c.Store.PutTx(tx, "experiment_lock", lock.ID, lock)
 	})
@@ -169,28 +204,50 @@ func (c *Coordinator) ReleaseExperimentLock(experimentID string) error {
 	return c.Store.Put("experiment_lock", lock.ID, lock)
 }
 
-// Evaluate checks a proposed intervention against active interventions, shared
-// resource pools, and active experiment locks without mutating state.
+// Evaluate checks a proposed intervention against all active interventions,
+// shared resource pools, and active experiment locks of the tenant without mutating state.
 func (c *Coordinator) Evaluate(prop InterventionProposal) (bool, []ConflictFinding, error) {
-	activeProps, err := c.activeProposals(prop.DomainID)
-	if err != nil {
-		return false, nil, err
-	}
-	activeLocks, err := c.activeExperimentLocks()
-	if err != nil {
-		return false, nil, err
-	}
-	pools, err := c.resourcePools()
-	if err != nil {
-		return false, nil, err
-	}
-	return c.evaluateAgainst(prop, activeProps, activeLocks, pools)
+	var ok bool
+	var conflicts []ConflictFinding
+	err := c.Store.Tx(func(tx *sql.Tx) error {
+		activeProps, err := c.activeProposalsTx(tx)
+		if err != nil {
+			return err
+		}
+		activeLocks, err := c.activeExperimentLocksTx(tx)
+		if err != nil {
+			return err
+		}
+		pools, err := c.resourcePoolsTx(tx)
+		if err != nil {
+			return err
+		}
+		var evalErr error
+		ok, conflicts, evalErr = c.evaluateAgainst(prop, activeProps, activeLocks, pools)
+		return evalErr
+	})
+	return ok, conflicts, err
 }
 
 // Commit evaluates and, when no blocking conflicts remain, atomically records the
-// active intervention proposal (marking lower-priority superseded proposals if
-// ResolveByPriority is enabled).
+// active intervention proposal under a tenant-scoped transaction lock.
 func (c *Coordinator) Commit(prop InterventionProposal) ([]ConflictFinding, error) {
+	var conflicts []ConflictFinding
+	err := c.Store.Tx(func(tx *sql.Tx) error {
+		var commitErr error
+		conflicts, commitErr = c.CommitTx(tx, &prop)
+		return commitErr
+	})
+	return conflicts, err
+}
+
+// CommitTx performs serialized conflict checking and persists the active proposal
+// inside caller-owned tx (so ExecuteIntervention can consume authorization and
+// claim the coordinator slot atomically in one transaction).
+func (c *Coordinator) CommitTx(tx *sql.Tx, prop *InterventionProposal) ([]ConflictFinding, error) {
+	if prop == nil {
+		return nil, fmt.Errorf("intervention proposal is required")
+	}
 	if strings.TrimSpace(prop.ID) == "" {
 		prop.ID = ids.New("intv")
 	}
@@ -199,49 +256,53 @@ func (c *Coordinator) Commit(prop InterventionProposal) ([]ConflictFinding, erro
 	}
 	prop.Status = "active"
 
-	var conflicts []ConflictFinding
-	err := c.Store.Tx(func(tx *sql.Tx) error {
-		activeProps, err := c.activeProposals(prop.DomainID)
-		if err != nil {
-			return err
+	if err := c.Store.LockTenantKeyTx(tx, coordinatorLockKind, coordinatorLockID); err != nil {
+		return nil, err
+	}
+	activeProps, err := c.activeProposalsTx(tx)
+	if err != nil {
+		return nil, err
+	}
+	activeLocks, err := c.activeExperimentLocksTx(tx)
+	if err != nil {
+		return nil, err
+	}
+	pools, err := c.resourcePoolsTx(tx)
+	if err != nil {
+		return nil, err
+	}
+	ok, found, err := c.evaluateAgainst(*prop, activeProps, activeLocks, pools)
+	if err != nil {
+		return found, err
+	}
+	if !ok {
+		return found, fmt.Errorf("intervention %s blocked by %d conflict(s)", prop.ID, len(found))
+	}
+	supersededIDs := map[string]bool{}
+	for _, cf := range found {
+		if cf.Resolution == "superseded" && cf.WithID != "" {
+			supersededIDs[cf.WithID] = true
 		}
-		activeLocks, err := c.activeExperimentLocks()
-		if err != nil {
-			return err
-		}
-		pools, err := c.resourcePools()
-		if err != nil {
-			return err
-		}
-		ok, found, err := c.evaluateAgainst(prop, activeProps, activeLocks, pools)
-		if err != nil {
-			return err
-		}
-		conflicts = found
-		if !ok {
-			return fmt.Errorf("intervention %s blocked by %d conflict(s)", prop.ID, len(found))
-		}
-		supersededIDs := map[string]bool{}
-		for _, cf := range found {
-			if cf.Resolution == "superseded" && cf.WithID != "" {
-				supersededIDs[cf.WithID] = true
+	}
+	for _, existing := range activeProps {
+		if supersededIDs[existing.ID] {
+			existing.Status = "superseded"
+			if err := c.Store.PutTx(tx, "intervention_proposal", existing.ID, existing); err != nil {
+				return found, err
 			}
 		}
-		for _, existing := range activeProps {
-			if supersededIDs[existing.ID] {
-				existing.Status = "superseded"
-				if err := c.Store.PutTx(tx, "intervention_proposal", existing.ID, existing); err != nil {
-					return err
-				}
-			}
-		}
-		return c.Store.PutTx(tx, "intervention_proposal", prop.ID, prop)
-	})
-	return conflicts, err
+	}
+	if err := c.Store.PutTx(tx, "intervention_proposal", prop.ID, *prop); err != nil {
+		return found, err
+	}
+	return found, nil
 }
 
 // Complete releases an active intervention's entity and resource claims.
 func (c *Coordinator) Complete(proposalID string) error {
+	if strings.TrimSpace(proposalID) == "" {
+		return nil
+	}
 	raw, err := c.Store.Get("intervention_proposal", proposalID)
 	if err != nil {
 		return err
@@ -261,17 +322,39 @@ func (c *Coordinator) evaluateAgainst(prop InterventionProposal, activeProps []I
 	var conflicts []ConflictFinding
 	blocked := false
 
-	// 1. Experiment-isolation check: an intervention outside a locked experiment
-	// cannot touch treatment or control entities reserved by that experiment.
-	for _, lock := range activeLocks {
-		if lock.DomainID != "" && prop.DomainID != "" && lock.DomainID != prop.DomainID {
-			continue
+	// Validate resource claims strictly up front (refuse NaN, Inf, negative, unknown pools).
+	poolKeys := make([]string, 0, len(prop.ResourceClaims))
+	for k := range prop.ResourceClaims {
+		poolKeys = append(poolKeys, k)
+	}
+	sort.Strings(poolKeys)
+	for _, poolKey := range poolKeys {
+		reqAmt := prop.ResourceClaims[poolKey]
+		if math.IsNaN(reqAmt) || math.IsInf(reqAmt, 0) || reqAmt < 0 {
+			return false, nil, fmt.Errorf("invalid resource claim %.4f on pool %q: must be finite and non-negative", reqAmt, poolKey)
 		}
+		if _, ok := pools[poolKey]; !ok {
+			return false, nil, fmt.Errorf("unknown resource pool %q", poolKey)
+		}
+	}
+
+	// 1. Experiment-isolation check across the entire tenant (all domains):
+	// an intervention outside a locked experiment cannot touch locked entities
+	// or omit the locked dimension (which applies to all entities).
+	for _, lock := range activeLocks {
 		if prop.ExperimentID != "" && prop.ExperimentID == lock.ID {
 			continue
 		}
 		propIDs := prop.Entities[lock.EntityDimension]
 		if len(propIDs) == 0 {
+			blocked = true
+			conflicts = append(conflicts, ConflictFinding{
+				Kind:       "experiment_contamination",
+				WithID:     lock.ID,
+				Scope:      lock.EntityDimension + ":*",
+				Reason:     fmt.Sprintf("intervention omits %s while experiment %s holds a lock on that dimension", lock.EntityDimension, lock.ID),
+				Resolution: "blocked",
+			})
 			continue
 		}
 		overlap := intersectSlices(propIDs, unionSlices(lock.TreatmentIDs, lock.ControlIDs))
@@ -287,7 +370,7 @@ func (c *Coordinator) evaluateAgainst(prop InterventionProposal, activeProps []I
 		}
 	}
 
-	// 2. Entity overlap & contradictory policy changes against active proposals.
+	// 2. Cross-domain entity overlap & contradictory policy changes against active proposals.
 	superseded := map[string]bool{}
 	for _, existing := range activeProps {
 		if existing.ID == prop.ID {
@@ -329,21 +412,13 @@ func (c *Coordinator) evaluateAgainst(prop InterventionProposal, activeProps []I
 		})
 	}
 
-	// 3. Shared resource-pool contention check.
-	poolKeys := make([]string, 0, len(prop.ResourceClaims))
-	for k := range prop.ResourceClaims {
-		poolKeys = append(poolKeys, k)
-	}
-	sort.Strings(poolKeys)
+	// 3. Shared resource-pool contention check across all domains of the tenant.
 	for _, poolKey := range poolKeys {
 		reqAmt := prop.ResourceClaims[poolKey]
-		if reqAmt <= 0 {
+		if reqAmt == 0 {
 			continue
 		}
-		pool, ok := pools[poolKey]
-		if !ok {
-			continue
-		}
+		pool := pools[poolKey]
 		used := 0.0
 		var holders []string
 		for _, existing := range activeProps {
@@ -351,6 +426,9 @@ func (c *Coordinator) evaluateAgainst(prop InterventionProposal, activeProps []I
 				continue
 			}
 			if amt := existing.ResourceClaims[poolKey]; amt > 0 {
+				if math.IsNaN(amt) || math.IsInf(amt, 0) {
+					return false, nil, fmt.Errorf("corrupted resource claim on active proposal %s for pool %q", existing.ID, poolKey)
+				}
 				used += amt
 				holders = append(holders, existing.ID)
 			}
@@ -370,8 +448,8 @@ func (c *Coordinator) evaluateAgainst(prop InterventionProposal, activeProps []I
 	return !blocked, conflicts, nil
 }
 
-func (c *Coordinator) activeProposals(domainID string) ([]InterventionProposal, error) {
-	rows, err := c.Store.List("intervention_proposal", 10000, 0)
+func (c *Coordinator) activeProposalsTx(tx *sql.Tx) ([]InterventionProposal, error) {
+	rows, err := c.Store.ListTx(tx, "intervention_proposal", 10000, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -379,12 +457,9 @@ func (c *Coordinator) activeProposals(domainID string) ([]InterventionProposal, 
 	for _, raw := range rows {
 		p, err := decode[InterventionProposal](raw)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("decode intervention_proposal: %w", err)
 		}
 		if p.Status != "active" {
-			continue
-		}
-		if domainID != "" && p.DomainID != "" && p.DomainID != domainID {
 			continue
 		}
 		out = append(out, p)
@@ -392,8 +467,8 @@ func (c *Coordinator) activeProposals(domainID string) ([]InterventionProposal, 
 	return out, nil
 }
 
-func (c *Coordinator) activeExperimentLocks() ([]ExperimentLock, error) {
-	rows, err := c.Store.List("experiment_lock", 10000, 0)
+func (c *Coordinator) activeExperimentLocksTx(tx *sql.Tx) ([]ExperimentLock, error) {
+	rows, err := c.Store.ListTx(tx, "experiment_lock", 10000, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -402,7 +477,7 @@ func (c *Coordinator) activeExperimentLocks() ([]ExperimentLock, error) {
 	for _, raw := range rows {
 		lock, err := decode[ExperimentLock](raw)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("decode experiment_lock: %w", err)
 		}
 		if !lock.Active {
 			continue
@@ -417,8 +492,8 @@ func (c *Coordinator) activeExperimentLocks() ([]ExperimentLock, error) {
 	return out, nil
 }
 
-func (c *Coordinator) resourcePools() (map[string]ResourcePool, error) {
-	rows, err := c.Store.List("resource_pool", 10000, 0)
+func (c *Coordinator) resourcePoolsTx(tx *sql.Tx) (map[string]ResourcePool, error) {
+	rows, err := c.Store.ListTx(tx, "resource_pool", 10000, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -426,7 +501,7 @@ func (c *Coordinator) resourcePools() (map[string]ResourcePool, error) {
 	for _, raw := range rows {
 		pool, err := decode[ResourcePool](raw)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("decode resource_pool: %w", err)
 		}
 		out[pool.ID] = pool
 	}
@@ -437,9 +512,6 @@ func overlappingEntities(a, b map[string][]string) map[string][]string {
 	if len(a) == 0 || len(b) == 0 {
 		return nil
 	}
-	// If both specify multiple dimensions (e.g. store AND sku), overlap requires
-	// every shared dimension to intersect so (Store-7, SKU-1) does not conflict
-	// with (Store-7, SKU-2).
 	sharedDims := 0
 	out := map[string][]string{}
 	for dim, aIDs := range a {
@@ -454,8 +526,10 @@ func overlappingEntities(a, b map[string][]string) map[string][]string {
 		}
 		out[dim] = common
 	}
+	// If the two proposals share no dimension keys at all (e.g. one scopes by
+	// store and the other scopes by sku across all stores), they implicitly overlap.
 	if sharedDims == 0 {
-		return nil
+		return map[string][]string{"*": {"*"}}
 	}
 	return out
 }

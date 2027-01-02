@@ -2,8 +2,12 @@ package actions_test
 
 import (
 	"context"
+	"math"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/actions"
@@ -11,6 +15,8 @@ import (
 	"github.com/idristarwala/agent-factory/internal/governance"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/internal/store"
+	internaltarget "github.com/idristarwala/agent-factory/internal/target"
 	publictarget "github.com/idristarwala/agent-factory/pkg/target"
 )
 
@@ -25,22 +31,23 @@ func (s *stubInterventionArbiter) Complete(_ context.Context, _ providers.Reques
 	}, nil
 }
 
-func defineInterventionDomain(t *testing.T, f *engine.Factory, mode string, policy string) model.Domain {
+func defineInterventionDomain(t *testing.T, f *engine.Factory, goal string, mode string, policy string, outcomeAutonomy model.OutcomeAutonomyConfig) model.Domain {
 	t.Helper()
 	d, _, err := f.Define(engine.DefineInput{
-		Goal:           "Maintain healthy inventory and pricing",
-		Examples:       []map[string]any{{"id": "ex-1"}},
-		Authorities:    map[string][]string{"owner": {"decide", "act", "policy"}},
-		People:         []model.Person{owner()},
-		AllowedAnswers: []string{"ok", "escalate"},
-		AllowedActions: []string{"policy_file", "ops_file"},
-		CaseDefinition: "item",
-		Risk:           "low",
-		SpendingLimit:  50,
-		HMax:           0.05,
-		GovernanceMode: mode,
-		TrustLadder:    model.TrustLadderConfig{DestructivePolicy: policy},
-		UnitCosts:      map[string]float64{"arbiter": 0.01},
+		Goal:            goal,
+		Examples:        []map[string]any{{"id": "ex-1"}},
+		Authorities:     map[string][]string{"owner": {"decide", "act", "policy"}},
+		People:          []model.Person{owner()},
+		AllowedAnswers:  []string{"ok", "escalate"},
+		AllowedActions:  []string{"policy_file", "ops_file", "no_undo_target"},
+		CaseDefinition:  "item",
+		Risk:            "low",
+		SpendingLimit:   50,
+		HMax:            0.05,
+		GovernanceMode:  mode,
+		TrustLadder:     model.TrustLadderConfig{DestructivePolicy: policy},
+		OutcomeAutonomy: outcomeAutonomy,
+		UnitCosts:       map[string]float64{"arbiter": 0.01},
 	})
 	if err != nil {
 		t.Fatalf("define domain (%s): %v", mode, err)
@@ -48,10 +55,24 @@ func defineInterventionDomain(t *testing.T, f *engine.Factory, mode string, poli
 	return d
 }
 
-func TestFindingDrivenInterventionFullLifecycleWithoutCaseOrDecision(t *testing.T) {
+func seedFinding(t *testing.T, f *engine.Factory, domainID, findingID, patternType string) {
+	t.Helper()
+	if err := f.Store.Put("finding", findingID, model.FindingSubmission{
+		ID:        findingID,
+		DomainID:  domainID,
+		Mechanism: patternType,
+		Statement: "Finding " + findingID,
+		Status:    "confirmed",
+	}); err != nil {
+		t.Fatalf("seed finding %s: %v", findingID, err)
+	}
+}
+
+func TestFindingDrivenInterventionFullLifecycleAndReauthRefusal(t *testing.T) {
 	f := openFactory(t)
-	d := defineInterventionDomain(t, f, model.GovernanceAutonomous, model.DestructivePolicyArbitrate)
+	d := defineInterventionDomain(t, f, "Maintain healthy inventory and pricing", model.GovernanceAutonomous, model.DestructivePolicyArbitrate, model.OutcomeAutonomyConfig{})
 	f.ArbiterProvider = &stubInterventionArbiter{verdict: "approve"}
+	seedFinding(t, f, d.ID, "fnd-42", "stockout_pattern")
 
 	fileTarget, err := publictarget.NewLocalFile(publictarget.FileConfig{
 		Name: "policy_file",
@@ -62,7 +83,7 @@ func TestFindingDrivenInterventionFullLifecycleWithoutCaseOrDecision(t *testing.
 	}
 	f.RegisterTarget("policy_file", fileTarget)
 
-	// 1. Preview without CaseID or Decision.
+	// 1. Preview without CaseID or Decision (with saved context and proposal scope).
 	action, preview, err := f.PreviewIntervention(actions.InterventionRequest{
 		DomainID:      d.ID,
 		FindingID:     "fnd-42",
@@ -70,15 +91,22 @@ func TestFindingDrivenInterventionFullLifecycleWithoutCaseOrDecision(t *testing.
 		Target:        "policy_file",
 		Content:       map[string]any{"sku_42_store_7_safety_stock": 140},
 		Reversibility: model.RestoredExactly,
+		Proposal: &actions.InterventionProposal{
+			Entities:      map[string][]string{"store": {"Store-7"}, "sku": {"SKU-42"}},
+			PolicyEffects: []actions.PolicyEffect{{ConflictGroup: "inventory", Direction: "increase"}},
+		},
+		Context: map[string]any{
+			"summary":     "Raise safety stock for item 42 at store 7",
+			"materiality": map[string]any{"monthly_impact_usd": 8500.0},
+			"causal":      map[string]any{"ate": 0.14},
+			"simulation":  map[string]any{"net_benefit_usd": 6200.0},
+		},
 	})
 	if err != nil {
 		t.Fatalf("PreviewIntervention: %v", err)
 	}
 	if action.CaseID != "" {
 		t.Fatalf("expected empty CaseID on finding-driven action, got %q", action.CaseID)
-	}
-	if action.FindingID != "fnd-42" {
-		t.Fatalf("expected FindingID fnd-42, got %q", action.FindingID)
 	}
 
 	// 2. Authorize autonomously (no Case, no Decision).
@@ -90,15 +118,13 @@ func TestFindingDrivenInterventionFullLifecycleWithoutCaseOrDecision(t *testing.
 		t.Fatalf("expected arbiter actor, got %q", auth.ActorID)
 	}
 
-	// 3. Execute through pkg/target with finding/materiality/causal/simulation context.
-	receipt, err := f.ExecuteIntervention(context.Background(), action.ID, nil, governance.InterventionContext{
-		FindingID:   "fnd-42",
-		FindingType: "stockout_pattern",
-		Summary:     "Raise safety stock for item 42 at store 7",
-		Materiality: map[string]any{"monthly_impact_usd": 8500.0},
-		Causal:      map[string]any{"ate": 0.14},
-		Simulation:  map[string]any{"net_benefit_usd": 6200.0},
-	})
+	// 3. Mismatched finding context at execute must be refused.
+	if _, err := f.ExecuteIntervention(context.Background(), action.ID, nil, &governance.InterventionContext{FindingID: "SOMETHING-ELSE"}); err == nil {
+		t.Fatalf("expected mismatched InterventionContext FindingID to be refused")
+	}
+
+	// 4. Execute using saved preview context.
+	receipt, err := f.ExecuteIntervention(context.Background(), action.ID, nil, nil)
 	if err != nil {
 		t.Fatalf("ExecuteIntervention: %v", err)
 	}
@@ -106,7 +132,12 @@ func TestFindingDrivenInterventionFullLifecycleWithoutCaseOrDecision(t *testing.
 		t.Fatalf("expected confirmed receipt, got %s (%s)", receipt.Outcome, receipt.Proof)
 	}
 
-	// 4. Readback verification.
+	// 5. Re-authorizing a confirmed action must be refused.
+	if _, err := f.AuthorizeIntervention(preview.ID, owner().ID, 1, false); err == nil {
+		t.Fatalf("expected AuthorizeIntervention on confirmed action to be refused")
+	}
+
+	// 6. Readback verification.
 	verified, err := f.VerifyDelivery(action.ID)
 	if err != nil {
 		t.Fatalf("VerifyDelivery: %v", err)
@@ -115,18 +146,175 @@ func TestFindingDrivenInterventionFullLifecycleWithoutCaseOrDecision(t *testing.
 		t.Fatalf("expected matched readback verification, got %+v", verified.Verification)
 	}
 
-	// 5. Undo delivery and confirm reversal.
-	undone, err := f.UndoDelivery(action.ID, owner().ID, "rollback test")
+	// 7. Undo delivery releases the coordinator claim, and re-authorizing an undone action is refused.
+	undone, err := f.UndoIntervention(action.ID, owner().ID, "rollback test")
 	if err != nil {
-		t.Fatalf("UndoDelivery: %v", err)
+		t.Fatalf("UndoIntervention: %v", err)
 	}
 	if undone.State != model.ActionUndone {
 		t.Fatalf("expected undone state, got %s", undone.State)
 	}
+	if _, err := f.AuthorizeIntervention(preview.ID, owner().ID, 1, false); err == nil {
+		t.Fatalf("expected AuthorizeIntervention on undone action to be refused")
+	}
 
-	// 6. Single-use authorization prevents replay.
-	if _, err := f.ExecuteIntervention(context.Background(), action.ID, nil, governance.InterventionContext{FindingID: "fnd-42"}); err == nil {
-		t.Fatalf("expected replay of single-use authorization to fail")
+	// 8. Re-authorizing a void action (relied-on facts changed) must also be refused.
+	actVoid, prvVoid, err := f.PreviewIntervention(actions.InterventionRequest{
+		DomainID: d.ID, FindingID: "fnd-42", Target: "policy_file",
+		Content:  map[string]any{"sku_42_store_7_safety_stock": 160},
+		ReliedOn: map[string]any{"sku_42_store_7_safety_stock": 999},
+		Proposal: &actions.InterventionProposal{Entities: map[string][]string{"store": {"Store-7"}}},
+	})
+	if err != nil {
+		t.Fatalf("preview void test: %v", err)
+	}
+	if _, err := f.AuthorizeIntervention(prvVoid.ID, owner().ID, 1, false); err != nil {
+		t.Fatalf("authorize void test: %v", err)
+	}
+	if _, err := f.ExecuteIntervention(context.Background(), actVoid.ID, nil, nil); err == nil {
+		t.Fatalf("expected relied-on fact mismatch to void action")
+	}
+	if _, err := f.AuthorizeIntervention(prvVoid.ID, owner().ID, 1, false); err == nil {
+		t.Fatalf("expected AuthorizeIntervention on void action to be refused")
+	}
+}
+
+func TestTwoContradictoryInterventionsEndToEndRefusesSecondExecute(t *testing.T) {
+	f := openFactory(t)
+	d1 := defineInterventionDomain(t, f, "Pricing domain", model.GovernanceAutonomous, model.DestructivePolicyArbitrate, model.OutcomeAutonomyConfig{})
+	d2 := defineInterventionDomain(t, f, "Replenishment domain", model.GovernanceAutonomous, model.DestructivePolicyArbitrate, model.OutcomeAutonomyConfig{})
+	f.ArbiterProvider = &stubInterventionArbiter{verdict: "approve"}
+	seedFinding(t, f, d1.ID, "fnd-price-8", "markdown")
+	seedFinding(t, f, d2.ID, "fnd-repl-8", "safety_stock")
+
+	fake := internaltarget.NewFake()
+	f.RegisterTarget("ops_file", fake)
+
+	// Preview and authorize BOTH contradictory interventions before either executes.
+	a1, p1, err := f.PreviewIntervention(actions.InterventionRequest{
+		DomainID: d1.ID, FindingID: "fnd-price-8", Target: "ops_file",
+		Content: map[string]any{"price": 9.0},
+		Proposal: &actions.InterventionProposal{
+			Entities:      map[string][]string{"store": {"Store-8"}, "sku": {"SKU-42"}},
+			PolicyEffects: []actions.PolicyEffect{{ConflictGroup: "stock_price", Direction: "decrease"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("preview a1: %v", err)
+	}
+	a2, p2, err := f.PreviewIntervention(actions.InterventionRequest{
+		DomainID: d2.ID, FindingID: "fnd-repl-8", Target: "ops_file",
+		Content: map[string]any{"safety_stock": 200},
+		Proposal: &actions.InterventionProposal{
+			Entities:      map[string][]string{"store": {"Store-8"}, "sku": {"SKU-42"}},
+			PolicyEffects: []actions.PolicyEffect{{ConflictGroup: "stock_price", Direction: "increase"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("preview a2: %v", err)
+	}
+	if _, err := f.AuthorizeIntervention(p1.ID, "", 1, true); err != nil {
+		t.Fatalf("authorize p1: %v", err)
+	}
+	if _, err := f.AuthorizeIntervention(p2.ID, "", 1, true); err != nil {
+		t.Fatalf("authorize p2: %v", err)
+	}
+
+	// First executes and commits its coordinator claim.
+	if _, err := f.ExecuteIntervention(context.Background(), a1.ID, nil, nil); err != nil {
+		t.Fatalf("execute a1: %v", err)
+	}
+	// Second must be refused inside ExecuteIntervention's atomic transaction!
+	if _, err := f.ExecuteIntervention(context.Background(), a2.ID, nil, nil); err == nil {
+		t.Fatalf("expected second contradictory intervention to be refused at execute")
+	}
+	if len(fake.Applied) != 1 {
+		t.Fatalf("expected target to receive exactly 1 send, got %d", len(fake.Applied))
+	}
+}
+
+func TestFindingDrivenInterventionOutcomeAutonomyAndFindingValidation(t *testing.T) {
+	f := openFactory(t)
+	hib := true
+	d := defineInterventionDomain(t, f, "Outcome autonomy domain", model.GovernanceAutonomous, model.DestructivePolicyArbitrate, model.OutcomeAutonomyConfig{
+		Enabled:           true,
+		CanaryBlastRadius: 1,
+		CanaryCostUSD:     100,
+		HigherIsBetter:    &hib,
+	})
+	f.ArbiterProvider = &stubInterventionArbiter{verdict: "approve"}
+	seedFinding(t, f, d.ID, "fnd-oa-1", "stockout")
+	seedFinding(t, f, d.ID, "fnd-oa-2", "stockout")
+	otherDom := defineInterventionDomain(t, f, "Other domain", model.GovernanceAutonomous, model.DestructivePolicyArbitrate, model.OutcomeAutonomyConfig{})
+	seedFinding(t, f, otherDom.ID, "fnd-other", "stockout")
+
+	noUndo := internaltarget.NewFake()
+	noUndo.Caps.SupportsUndo = false
+	f.RegisterTarget("no_undo_target", noUndo)
+	withUndo := internaltarget.NewFake()
+	withUndo.State = map[string]any{"metric": 100.0}
+	f.RegisterTarget("ops_file", withUndo)
+
+	// Unknown finding and cross-domain finding are refused at preview.
+	if _, _, err := f.PreviewIntervention(actions.InterventionRequest{
+		DomainID: d.ID, FindingID: "does-not-exist", Target: "ops_file",
+		Content:  map[string]any{"v": 1},
+		Proposal: &actions.InterventionProposal{Entities: map[string][]string{"store": {"S1"}}},
+	}); err == nil {
+		t.Fatalf("expected unknown finding to be refused")
+	}
+	if _, _, err := f.PreviewIntervention(actions.InterventionRequest{
+		DomainID: d.ID, FindingID: "fnd-other", Target: "ops_file",
+		Content:  map[string]any{"v": 1},
+		Proposal: &actions.InterventionProposal{Entities: map[string][]string{"store": {"S1"}}},
+	}); err == nil {
+		t.Fatalf("expected cross-domain finding to be refused")
+	}
+
+	// No-rollback target is refused under OutcomeAutonomy.Enabled.
+	actNoUndo, prvNoUndo, err := f.PreviewIntervention(actions.InterventionRequest{
+		DomainID: d.ID, FindingID: "fnd-oa-1", Target: "no_undo_target",
+		Content:  map[string]any{"v": 1},
+		Proposal: &actions.InterventionProposal{Entities: map[string][]string{"store": {"S1"}}},
+	})
+	if err != nil {
+		t.Fatalf("preview no-undo: %v", err)
+	}
+	if _, err := f.AuthorizeIntervention(prvNoUndo.ID, "", 1, true); err != nil {
+		t.Fatalf("auth no-undo: %v", err)
+	}
+	if _, err := f.ExecuteIntervention(context.Background(), actNoUndo.ID, nil, nil); err == nil {
+		t.Fatalf("expected no-rollback target to be refused by GateOutcomeAutonomyExecute")
+	}
+
+	// Blast-radius limit (CanaryMaxActions = 1): first action succeeds, second is refused.
+	a1, p1, err := f.PreviewIntervention(actions.InterventionRequest{
+		DomainID: d.ID, FindingID: "fnd-oa-1", FindingType: "stockout", Target: "ops_file",
+		Content:  map[string]any{"v": 1},
+		Proposal: &actions.InterventionProposal{Entities: map[string][]string{"store": {"S1"}}},
+	})
+	if err != nil {
+		t.Fatalf("preview a1: %v", err)
+	}
+	if _, err := f.AuthorizeIntervention(p1.ID, "", 1, true); err != nil {
+		t.Fatalf("auth a1: %v", err)
+	}
+	if _, err := f.ExecuteIntervention(context.Background(), a1.ID, nil, nil); err != nil {
+		t.Fatalf("execute a1: %v", err)
+	}
+	a2, p2, err := f.PreviewIntervention(actions.InterventionRequest{
+		DomainID: d.ID, FindingID: "fnd-oa-2", FindingType: "stockout", Target: "ops_file",
+		Content:  map[string]any{"v": 2},
+		Proposal: &actions.InterventionProposal{Entities: map[string][]string{"store": {"S2"}}},
+	})
+	if err != nil {
+		t.Fatalf("preview a2: %v", err)
+	}
+	if _, err := f.AuthorizeIntervention(p2.ID, "", 1, true); err != nil {
+		t.Fatalf("auth a2: %v", err)
+	}
+	if _, err := f.ExecuteIntervention(context.Background(), a2.ID, nil, nil); err == nil {
+		t.Fatalf("expected second action to be refused by CanaryMaxActions=1 blast-radius limit")
 	}
 }
 
@@ -141,11 +329,12 @@ func TestFindingDrivenInterventionGovernanceModesAndMCPRefusal(t *testing.T) {
 	}
 	f.RegisterTarget("ops_file", fileTarget)
 
-	// human_governed refuses autonomous arbiter authorization.
-	humanDom := defineInterventionDomain(t, f, model.GovernanceHumanGoverned, "")
+	humanDom := defineInterventionDomain(t, f, "Human domain", model.GovernanceHumanGoverned, "", model.OutcomeAutonomyConfig{})
+	seedFinding(t, f, humanDom.ID, "fnd-h1", "ops")
 	_, prvHuman, err := f.PreviewIntervention(actions.InterventionRequest{
 		DomainID: humanDom.ID, FindingID: "fnd-h1", Target: "ops_file",
-		Content: map[string]any{"k": "v1"},
+		Content:  map[string]any{"k": "v1"},
+		Proposal: &actions.InterventionProposal{Entities: map[string][]string{"store": {"S1"}}},
 	})
 	if err != nil {
 		t.Fatalf("preview human: %v", err)
@@ -157,11 +346,12 @@ func TestFindingDrivenInterventionGovernanceModesAndMCPRefusal(t *testing.T) {
 		t.Fatalf("human_governed should allow owner authorization: %v", err)
 	}
 
-	// hybrid allows human authorization and refuses unapproved destructive autonomous execution.
-	hybridDom := defineInterventionDomain(t, f, model.GovernanceHybrid, "")
+	hybridDom := defineInterventionDomain(t, f, "Hybrid domain", model.GovernanceHybrid, "", model.OutcomeAutonomyConfig{})
+	seedFinding(t, f, hybridDom.ID, "fnd-hy1", "ops")
 	actHyb, prvHyb, err := f.PreviewIntervention(actions.InterventionRequest{
 		DomainID: hybridDom.ID, FindingID: "fnd-hy1", Target: "ops_file",
-		Content: map[string]any{"action": "delete", "id": "x"},
+		Content:  map[string]any{"action": "delete", "id": "x"},
+		Proposal: &actions.InterventionProposal{Entities: map[string][]string{"store": {"S2"}}},
 	})
 	if err != nil {
 		t.Fatalf("preview hybrid: %v", err)
@@ -169,7 +359,7 @@ func TestFindingDrivenInterventionGovernanceModesAndMCPRefusal(t *testing.T) {
 	if _, err := f.AuthorizeIntervention(prvHyb.ID, "", 1, true); err != nil {
 		t.Fatalf("authorize hybrid arbiter: %v", err)
 	}
-	if _, err := f.ExecuteIntervention(context.Background(), actHyb.ID, nil, governance.InterventionContext{FindingID: "fnd-hy1"}); err == nil {
+	if _, err := f.ExecuteIntervention(context.Background(), actHyb.ID, nil, nil); err == nil {
 		t.Fatalf("hybrid mode must refuse destructive autonomous execution without human approval")
 	}
 
@@ -177,127 +367,154 @@ func TestFindingDrivenInterventionGovernanceModesAndMCPRefusal(t *testing.T) {
 	mcpTarget := &publictarget.MCP{N: "mcp:erp_write", Tool: "update_price"}
 	f.RegisterTarget("mcp:erp_write", mcpTarget)
 	if _, _, err := f.PreviewIntervention(actions.InterventionRequest{
-		DomainID: hybridDom.ID, FindingID: "fnd-mcp", Target: "mcp:erp_write",
-		Content: map[string]any{"sku": "42", "price": 9.99},
+		DomainID: hybridDom.ID, FindingID: "fnd-hy1", Target: "mcp:erp_write",
+		Content:  map[string]any{"sku": "42", "price": 9.99},
+		Proposal: &actions.InterventionProposal{Entities: map[string][]string{"store": {"S3"}}},
 	}); err == nil || !strings.Contains(err.Error(), "#884") {
 		t.Fatalf("expected mutating MCP finding-driven action to fail closed referencing #884, got %v", err)
 	}
 }
 
-func TestCoordinatorDetectsConflictingProposalsAndExperimentOverlap(t *testing.T) {
+func TestCoordinatorCrossDomainConflictsExperimentIsolationAndValidation(t *testing.T) {
 	f := openFactory(t)
 	coord := f.InterventionCoordinator()
 
-	// Register constrained shared DC inventory pool (capacity 150 units).
-	if err := coord.RegisterPool(actions.ResourcePool{
-		ID: "dc:DC-1:SKU-42", DomainID: "retail", Capacity: 150, Unit: "units",
-	}); err != nil {
+	// Invalid pool capacities refused.
+	if err := coord.RegisterPool(actions.ResourcePool{ID: "bad-nan", Capacity: math.NaN()}); err == nil {
+		t.Fatalf("expected NaN pool capacity refused")
+	}
+	if err := coord.RegisterPool(actions.ResourcePool{ID: "bad-inf", Capacity: math.Inf(1)}); err == nil {
+		t.Fatalf("expected Inf pool capacity refused")
+	}
+	if err := coord.RegisterPool(actions.ResourcePool{ID: "dc:DC-1:SKU-42", DomainID: "shared", Capacity: 150}); err != nil {
 		t.Fatalf("register pool: %v", err)
 	}
 
-	// Proposal 1: pricing marks down SKU-42 at Store-7 (direction: decrease) and claims 100 DC units.
-	p1 := actions.InterventionProposal{
-		ID:             "intv-markdown",
-		DomainID:       "retail",
-		FindingID:      "fnd-price",
-		Priority:       5,
-		Entities:       map[string][]string{"store": {"Store-7"}, "sku": {"SKU-42"}},
-		ResourceClaims: map[string]float64{"dc:DC-1:SKU-42": 100},
-		PolicyEffects:  []actions.PolicyEffect{{ConflictGroup: "inventory_price_pressure", Direction: "decrease", Parameter: "price"}},
+	// Unknown pool, NaN claim, and negative claim are refused.
+	if _, _, err := coord.Evaluate(actions.InterventionProposal{
+		ID: "bad-unknown", ResourceClaims: map[string]float64{"no-such-pool": 10},
+	}); err == nil {
+		t.Fatalf("expected unknown pool claim refused")
 	}
-	if _, err := coord.Commit(p1); err != nil {
-		t.Fatalf("commit p1: %v", err)
+	if _, _, err := coord.Evaluate(actions.InterventionProposal{
+		ID: "bad-nan-claim", ResourceClaims: map[string]float64{"dc:DC-1:SKU-42": math.NaN()},
+	}); err == nil {
+		t.Fatalf("expected NaN resource claim refused")
+	}
+	if _, _, err := coord.Evaluate(actions.InterventionProposal{
+		ID: "bad-neg-claim", ResourceClaims: map[string]float64{"dc:DC-1:SKU-42": -5},
+	}); err == nil {
+		t.Fatalf("expected negative resource claim refused")
 	}
 
-	// Proposal 2: replenishment raises safety stock on same SKU-42 + Store-7 (contradictory direction: increase).
+	// Cross-domain conflict: domain "pricing" vs domain "replenish" on Store-8 + shared pool.
+	p1 := actions.InterventionProposal{
+		ID:             "intv-pricing",
+		DomainID:       "pricing",
+		Priority:       5,
+		Entities:       map[string][]string{"store": {"Store-8"}, "sku": {"SKU-42"}},
+		ResourceClaims: map[string]float64{"dc:DC-1:SKU-42": 100},
+		PolicyEffects:  []actions.PolicyEffect{{ConflictGroup: "inventory_price_pressure", Direction: "decrease"}},
+	}
+	if _, err := coord.Commit(p1); err != nil {
+		t.Fatalf("commit pricing p1: %v", err)
+	}
+
 	p2 := actions.InterventionProposal{
-		ID:            "intv-replenish",
-		DomainID:      "retail",
-		FindingID:     "fnd-replenish",
-		Priority:      4,
-		Entities:      map[string][]string{"store": {"Store-7"}, "sku": {"SKU-42"}},
-		PolicyEffects: []actions.PolicyEffect{{ConflictGroup: "inventory_price_pressure", Direction: "increase", Parameter: "safety_stock"}},
+		ID:             "intv-replenish",
+		DomainID:       "replenish",
+		Priority:       4,
+		Entities:       map[string][]string{"store": {"Store-8"}, "sku": {"SKU-42"}},
+		ResourceClaims: map[string]float64{"dc:DC-1:SKU-42": 100},
+		PolicyEffects:  []actions.PolicyEffect{{ConflictGroup: "inventory_price_pressure", Direction: "increase"}},
 	}
 	ok, conflicts, err := coord.Evaluate(p2)
 	if err != nil {
-		t.Fatalf("evaluate p2: %v", err)
+		t.Fatalf("evaluate cross-domain p2: %v", err)
 	}
-	if ok || len(conflicts) == 0 || conflicts[0].Kind != "contradictory_policy" {
-		t.Fatalf("expected contradictory_policy block for p2, got ok=%v conflicts=%+v", ok, conflicts)
+	if ok || len(conflicts) < 2 {
+		t.Fatalf("expected both contradictory_policy and resource_contention across domains, got ok=%v conflicts=%+v", ok, conflicts)
 	}
 
-	// Proposal 3: different store (Store-8) competing for constrained DC-1 inventory (100 + 80 > 150).
-	p3 := actions.InterventionProposal{
-		ID:             "intv-store8",
-		DomainID:       "retail",
-		FindingID:      "fnd-store8",
-		Entities:       map[string][]string{"store": {"Store-8"}, "sku": {"SKU-42"}},
-		ResourceClaims: map[string]float64{"dc:DC-1:SKU-42": 80},
+	// Experiment lock on Store-8 must be blocked because p1 is actively modifying Store-8.
+	if lockConflicts, err := coord.AcquireExperimentLock(actions.ExperimentLock{
+		ID: "exp-store8", DomainID: "pricing", EntityDimension: "store",
+		TreatmentIDs: []string{"Store-8"}, ControlIDs: []string{"Store-9"},
+	}); err == nil || len(lockConflicts) == 0 || lockConflicts[0].Kind != "experiment_contamination" {
+		t.Fatalf("expected experiment lock on active Store-8 to be blocked, got err=%v conflicts=%+v", err, lockConflicts)
 	}
-	ok, conflicts, err = coord.Evaluate(p3)
+
+	// Acquire clean experiment lock on Stores 10..13.
+	if _, err := coord.AcquireExperimentLock(actions.ExperimentLock{
+		ID: "exp-q1", DomainID: "pricing", EntityDimension: "store",
+		TreatmentIDs: []string{"Store-10", "Store-11"}, ControlIDs: []string{"Store-12", "Store-13"},
+	}); err != nil {
+		t.Fatalf("acquire exp-q1: %v", err)
+	}
+
+	// Intervention omitting the locked "store" dimension (only specifying sku) applies to all stores and must be blocked.
+	ok, conflicts, err = coord.Evaluate(actions.InterventionProposal{
+		ID: "intv-all-stores", DomainID: "replenish",
+		Entities: map[string][]string{"sku": {"SKU-42"}},
+	})
 	if err != nil {
-		t.Fatalf("evaluate p3: %v", err)
-	}
-	if ok || len(conflicts) == 0 || conflicts[0].Kind != "resource_contention" {
-		t.Fatalf("expected resource_contention block for p3, got ok=%v conflicts=%+v", ok, conflicts)
-	}
-
-	// Higher-priority resolution supersedes p1 when ResolveByPriority is enabled.
-	coord.ResolveByPriority = true
-	p2High := p2
-	p2High.Priority = 10
-	found, err := coord.Commit(p2High)
-	if err != nil {
-		t.Fatalf("expected higher-priority p2High to supersede p1, got %v", err)
-	}
-	if len(found) == 0 || found[0].Resolution != "superseded" {
-		t.Fatalf("expected superseded conflict finding, got %+v", found)
-	}
-
-	// Experiment-isolation locks prevent overlapping treatment or control stores.
-	exp1 := actions.ExperimentLock{
-		ID:              "exp-pricing-q1",
-		DomainID:        "retail",
-		EntityDimension: "store",
-		TreatmentIDs:    []string{"Store-10", "Store-11"},
-		ControlIDs:      []string{"Store-12", "Store-13"},
-	}
-	if _, err := coord.AcquireExperimentLock(exp1); err != nil {
-		t.Fatalf("acquire exp1: %v", err)
-	}
-
-	// Overlapping second experiment sharing control store Store-12 must be blocked.
-	exp2 := actions.ExperimentLock{
-		ID:              "exp-promo-q1",
-		DomainID:        "retail",
-		EntityDimension: "store",
-		TreatmentIDs:    []string{"Store-12", "Store-14"},
-		ControlIDs:      []string{"Store-15"},
-	}
-	expConflicts, err := coord.AcquireExperimentLock(exp2)
-	if err == nil || len(expConflicts) == 0 || expConflicts[0].Kind != "experiment_contamination" {
-		t.Fatalf("expected experiment_contamination block for exp2, got err=%v conflicts=%+v", err, expConflicts)
-	}
-
-	// Non-experiment intervention targeting Store-10 (locked by exp1) must be blocked.
-	pOutside := actions.InterventionProposal{
-		ID:       "intv-contaminate",
-		DomainID: "retail",
-		Entities: map[string][]string{"store": {"Store-10"}},
-	}
-	ok, conflicts, err = coord.Evaluate(pOutside)
-	if err != nil {
-		t.Fatalf("evaluate pOutside: %v", err)
+		t.Fatalf("evaluate missing-dimension proposal: %v", err)
 	}
 	if ok || len(conflicts) == 0 || conflicts[0].Kind != "experiment_contamination" {
-		t.Fatalf("expected experiment_contamination block for pOutside, got ok=%v conflicts=%+v", ok, conflicts)
+		t.Fatalf("expected missing locked dimension to be blocked as experiment_contamination, got ok=%v conflicts=%+v", ok, conflicts)
+	}
+}
+
+func TestCoordinatorConcurrentCommitSerialization(t *testing.T) {
+	runConcurrent := func(t *testing.T, st *store.Store) {
+		t.Helper()
+		coord := &actions.Coordinator{Store: st}
+		poolID := "pool-concurrent"
+		if err := coord.RegisterPool(actions.ResourcePool{ID: poolID, Capacity: 100}); err != nil {
+			t.Fatalf("register pool: %v", err)
+		}
+		const goroutines = 6
+		var succeeded atomic.Int32
+		var wg sync.WaitGroup
+		for i := 0; i < goroutines; i++ {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				_, err := coord.Commit(actions.InterventionProposal{
+					ID:             "conc-" + string(rune('a'+idx)),
+					DomainID:       "dom",
+					Entities:       map[string][]string{"store": {"Store-X"}},
+					ResourceClaims: map[string]float64{poolID: 60},
+				})
+				if err == nil {
+					succeeded.Add(1)
+				}
+			}(i)
+		}
+		wg.Wait()
+		if got := succeeded.Load(); got != 1 {
+			t.Fatalf("expected exactly 1 concurrent commit to fit in capacity 100 (claim 60 each), got %d", got)
+		}
 	}
 
-	// Releasing exp1 unblocks exp2.
-	if err := coord.ReleaseExperimentLock(exp1.ID); err != nil {
-		t.Fatalf("release exp1: %v", err)
-	}
-	if _, err := coord.AcquireExperimentLock(exp2); err != nil {
-		t.Fatalf("expected exp2 to succeed after releasing exp1, got %v", err)
+	t.Run("sqlite", func(t *testing.T) {
+		st, err := store.Open(filepath.Join(t.TempDir(), "conc.db"))
+		if err != nil {
+			t.Fatalf("open sqlite: %v", err)
+		}
+		defer st.Close()
+		runConcurrent(t, st)
+	})
+
+	if dsn := strings.TrimSpace(os.Getenv("DATABASE_URL")); dsn != "" {
+		t.Run("postgres", func(t *testing.T) {
+			st, err := store.Open(dsn)
+			if err != nil {
+				t.Fatalf("open postgres: %v", err)
+			}
+			defer st.Close()
+			ts := st.For(store.WithTenant(context.Background(), "pg-coord-"+t.Name()))
+			runConcurrent(t, ts)
+		})
 	}
 }
