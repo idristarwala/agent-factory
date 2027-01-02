@@ -348,7 +348,11 @@ func TestDiscoveryAsksADifferentStewardToCheckNames(t *testing.T) {
 		t.Fatalf("the steward must be asked once and may keep a name, calls %d", steward.calls.Load())
 	}
 	block = []any{"F1"}
+	if named() != 1 {
+		t.Fatal("a bare id with no reason must not drop the finding")
+	}
+	block = []any{map[string]any{"id": "F1", "reason": "the signals contradict phantom_inventory"}}
 	if named() != 0 {
-		t.Fatal("a name the steward blocks by id must go")
+		t.Fatal("a name the steward blocks with a reason must go")
 	}
 }

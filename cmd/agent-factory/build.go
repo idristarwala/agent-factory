@@ -41,6 +41,8 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	unlimited := fs.Bool("unlimited", false, "have no spending limit")
 	asJSON := fs.Bool("json", false, "print the full build record")
 	resume := fs.String("resume", "", "continue this build from its saved progress")
+	mode := fs.String("mode", "", "investigation builds a discovery swarm from a goal and datasets")
+	datasets := fs.String("datasets", "", "named dataset tables as JSON for an investigation build")
 	var rules, replies textList
 	fs.Var(&rules, "rule", "a rule you already know; repeat for more")
 	fs.Var(&replies, "reply", "\"question=answer\" for a question the steward asked; repeat for more")
@@ -73,7 +75,23 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
-	in := engine.BuildSwarmInput{Goal: *goal, Rules: rules, DomainID: *domain, ActorID: "local", MaxRounds: *rounds, MaxAgents: *agents, MaxTokens: *tokens, MinSkill: *minSkill, TimeField: *timeField, SplitBy: *splitBy, SpendingLimit: *limit, UnlimitedSpending: *unlimited}
+	in := engine.BuildSwarmInput{Goal: *goal, Rules: rules, DomainID: *domain, ActorID: "local", MaxRounds: *rounds, MaxAgents: *agents, MaxTokens: *tokens, MinSkill: *minSkill, TimeField: *timeField, SplitBy: *splitBy, SpendingLimit: *limit, UnlimitedSpending: *unlimited, Mode: *mode}
+	if strings.TrimSpace(*datasets) != "" {
+		raw, err := os.ReadFile(*datasets)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		var tables map[string][]map[string]any
+		if err := json.Unmarshal(raw, &tables); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		in.Datasets = tables
+		if in.Mode == "" {
+			in.Mode = "investigation"
+		}
+	}
 	if *unlimited {
 		fmt.Fprintln(stderr, noLimitWarning)
 	}

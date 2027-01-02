@@ -84,6 +84,18 @@ type BuildSwarmInput struct {
 	// SplitBy names a field, such as store_id, whose values may not be both in
 	// practice and among the held-back cases.
 	SplitBy string
+	// Mode is "investigation" when the steward designs a discovery swarm from
+	// a goal and datasets, without labeled cases.
+	Mode string
+	// Datasets are the named tables an investigation build may read.
+	Datasets map[string][]map[string]any
+	// Records is a single unnamed table. It becomes the table "records".
+	Records []map[string]any
+}
+
+// Investigation reports whether this build designs an investigation swarm.
+func (in BuildSwarmInput) Investigation() bool {
+	return strings.EqualFold(strings.TrimSpace(in.Mode), "investigation") || (len(in.Cases) == 0 && (len(in.Datasets) > 0 || len(in.Records) > 0))
 }
 
 // answerRetries are the pauses before a past case that got no answer is tried again.
@@ -99,6 +111,8 @@ type Draft struct {
 	Questions      []string
 	Change         string
 	Tools          []string
+	MaxToolSteps   int
+	Permissions    []string
 }
 
 // BuildSwarm lets the steward turn a goal into a working domain. It drafts the
@@ -111,6 +125,9 @@ func (b *Builder) BuildSwarm(ctx context.Context, in BuildSwarmInput) (model.Swa
 	if err != nil {
 		return model.SwarmBuild{}, err
 	}
+	if in.Investigation() {
+		return run.finish(ctx, run.createInvestigation)
+	}
 	return run.finish(ctx, run.create)
 }
 
@@ -120,6 +137,9 @@ func (b *Builder) StartSwarmBuild(in BuildSwarmInput) (model.SwarmBuild, error) 
 	run, err := b.prepareBuild(in)
 	if err != nil {
 		return model.SwarmBuild{}, err
+	}
+	if in.Investigation() {
+		return run.start(run.createInvestigation)
 	}
 	return run.start(run.create)
 }
@@ -160,6 +180,9 @@ func (b *Builder) prepareBuild(in BuildSwarmInput) (*run, error) {
 	in, err := buildDefaults(in)
 	if err != nil {
 		return nil, b.host.Refuse("BuildSwarm", err.Error())
+	}
+	if in.Investigation() && len(in.Datasets) == 0 && len(in.Records) == 0 {
+		return nil, b.host.Refuse("BuildSwarm", "an investigation build needs datasets")
 	}
 	answers, fields, err := AnswerShape(in.Cases)
 	if err != nil {
@@ -1050,6 +1073,10 @@ func (r *run) askSteward(ctx context.Context, steward providers.Provider, in Bui
 		examples = append(examples, map[string]any{"input": CaseInput(item), "answer": item.Expected})
 	}
 	brief := map[string]any{"goal": in.Goal, "past_cases": examples, "max_agents": in.MaxAgents, "available_tools": r.host.StewardTools(r.host.GrantsFor(in))}
+	if in.Investigation() {
+		brief["mode"] = "investigation"
+		brief["datasets"] = datasetBrief(in)
+	}
 	if fields := imageFields(practice); len(fields) > 0 {
 		brief["image_fields"] = fields
 	}
@@ -1086,7 +1113,8 @@ func (r *run) askSteward(ctx context.Context, steward providers.Provider, in Bui
 	if resp.Failed || parsed == nil {
 		return Draft{}, tokens, fmt.Errorf("the steward did not return a design: %s", first(resp.FailureReason, "the reply was not a JSON object"))
 	}
-	return parseStewardDraft(parsed, in.MaxAgents, r.host.GrantsFor(in)), tokens, nil
+	draft, err := parseStewardDraft(parsed, in.MaxAgents, r.host.GrantsFor(in))
+	return draft, tokens, err
 }
 
 // stewardThinks gives the steward room to reason. It works only a few times per
@@ -1135,15 +1163,22 @@ func stewardSchema() map[string]any {
 	}
 }
 
-// parseStewardDraft keeps only what the steward may decide. Other tools than
-// the grants are dropped, and model tiers, permissions, and limits are not read.
-func parseStewardDraft(parsed map[string]any, maxAgents int, grants []string) Draft {
+// parseStewardDraft keeps only what the steward may decide. A tool the steward
+// may not grant is refused. Declared permissions and limits are honored only
+// inside policy: agents never receive authorities, and limits cannot exceed
+// the factory caps.
+func parseStewardDraft(parsed map[string]any, maxAgents int, grants []string) (Draft, error) {
 	draft := Draft{
 		ID: SlugID(asString(parsed["id"])), CaseDefinition: strings.TrimSpace(asString(parsed["case_definition"])),
 		Skill: strings.TrimSpace(asString(parsed["skill"])), Answers: stringSlice(parsed["allowed_answers"]),
 		Assumptions: stringSlice(parsed["assumptions"]), Questions: stringSlice(parsed["questions"]),
 		Change: strings.TrimSpace(asString(parsed["change"])), Tools: stringSlice(parsed["tools"]),
 	}
+	if err := refuseWidenedPower(parsed); err != nil {
+		return Draft{}, err
+	}
+	draft.MaxToolSteps = boundedToolSteps(parsed["max_tool_steps"])
+	draft.Permissions = stringSlice(parsed["permissions"])
 	if len(draft.Questions) > 3 {
 		draft.Questions = draft.Questions[:3]
 	}
@@ -1162,11 +1197,104 @@ func parseStewardDraft(parsed map[string]any, maxAgents int, grants []string) Dr
 			continue
 		}
 		seen[id] = true
-		draft.Agents = append(draft.Agents, model.SpecialistTemplate{ID: id, Role: first(spec.Role, id), Prompt: spec.Prompt, Reports: model.ReportsFinding, CreatedBy: "steward", Tools: grantable(spec.Tools, grants), After: after[id]})
+		kept, err := requireGranted(spec.Tools, grants)
+		if err != nil {
+			return Draft{}, err
+		}
+		if err := honorAgentLimits(spec); err != nil {
+			return Draft{}, err
+		}
+		draft.Agents = append(draft.Agents, model.SpecialistTemplate{ID: id, Role: first(spec.Role, id), Prompt: spec.Prompt, Reports: model.ReportsFinding, CreatedBy: "steward", Tools: kept, After: after[id], ModelTier: spec.ModelTier})
 		draft.Tools = append(draft.Tools, spec.Tools...)
 	}
-	draft.Tools = grantable(draft.Tools, grants)
-	return draft
+	kept, err := requireGranted(draft.Tools, grants)
+	if err != nil {
+		return Draft{}, err
+	}
+	draft.Tools = kept
+	return draft, nil
+}
+
+func requireGranted(names, grants []string) ([]string, error) {
+	var out []string
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if !contains(grants, name) {
+			return nil, fmt.Errorf("the steward may not grant tool %q", name)
+		}
+		if !contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out, nil
+}
+
+func refuseWidenedPower(parsed map[string]any) error {
+	for _, key := range []string{"authorities", "permissions", "allowed_actions"} {
+		for _, name := range stringSlice(parsed[key]) {
+			switch strings.ToLower(strings.TrimSpace(name)) {
+			case "act", "decide", "policy", "owner", "execute":
+				return fmt.Errorf("the steward may not grant %s", name)
+			}
+		}
+	}
+	if raw, ok := parsed["authorities"].(map[string]any); ok && len(raw) > 0 {
+		return fmt.Errorf("the steward may not grant authorities")
+	}
+	return nil
+}
+
+func honorAgentLimits(spec model.SpecialistTemplate) error {
+	switch strings.ToLower(strings.TrimSpace(spec.ModelTier)) {
+	case "", "worker", "steward", "arbiter", "critic":
+		return nil
+	default:
+		return fmt.Errorf("model tier %q is not allowed", spec.ModelTier)
+	}
+}
+
+func boundedToolSteps(value any) int {
+	n := 0
+	switch v := value.(type) {
+	case float64:
+		n = int(v)
+	case int:
+		n = v
+	}
+	if n <= 0 {
+		return 0
+	}
+	if n > 15 {
+		return 15
+	}
+	return n
+}
+
+func datasetBrief(in BuildSwarmInput) []map[string]any {
+	tables := in.Datasets
+	if len(tables) == 0 && len(in.Records) > 0 {
+		tables = map[string][]map[string]any{"records": in.Records}
+	}
+	var out []map[string]any
+	for name, rows := range tables {
+		cols := map[string]bool{}
+		for _, row := range rows {
+			for key := range row {
+				cols[key] = true
+			}
+		}
+		var names []string
+		for key := range cols {
+			names = append(names, key)
+		}
+		sort.Strings(names)
+		out = append(out, map[string]any{"name": name, "columns": names, "rows": len(rows)})
+	}
+	sort.Slice(out, func(i, j int) bool { return fmt.Sprint(out[i]["name"]) < fmt.Sprint(out[j]["name"]) })
+	return out
 }
 
 func draftDoc(draft Draft) map[string]any {

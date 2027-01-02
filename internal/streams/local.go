@@ -15,12 +15,39 @@ import (
 // Local is the default SQLite/PostgreSQL Durable Streams backend.
 type Local struct {
 	Store *store.Store
-	mu    sync.Mutex
+	mu    *sync.Mutex
 	subs  map[string][]chan struct{}
 }
 
 func NewLocal(st *store.Store) *Local {
-	return &Local{Store: st, subs: map[string][]chan struct{}{}}
+	return &Local{Store: st, mu: &sync.Mutex{}, subs: map[string][]chan struct{}{}}
+}
+
+// For returns a view whose store is scoped to ctx. Subscriber maps stay shared
+// and are keyed by tenant and stream id.
+func (l *Local) For(ctx context.Context) *Local {
+	if l == nil {
+		return nil
+	}
+	clone := *l
+	if l.Store != nil {
+		clone.Store = l.Store.For(ctx)
+	}
+	if clone.mu == nil {
+		clone.mu = &sync.Mutex{}
+	}
+	if clone.subs == nil {
+		clone.subs = map[string][]chan struct{}{}
+	}
+	return &clone
+}
+
+func (l *Local) subKey(id string) string {
+	tenant := ""
+	if l != nil && l.Store != nil {
+		tenant = l.Store.CurrentTenant()
+	}
+	return tenant + "\x1f" + id
 }
 
 func (l *Local) Create(_ context.Context, id, contentType string, closed bool, body []byte) (model.DurableStream, bool, error) {
@@ -179,7 +206,8 @@ func (l *Local) CloseStream(_ context.Context, id string) error {
 func (l *Local) Subscribe(id string) (<-chan struct{}, func()) {
 	ch := make(chan struct{}, 1)
 	l.mu.Lock()
-	l.subs[id] = append(l.subs[id], ch)
+	key := l.subKey(id)
+	l.subs[key] = append(l.subs[key], ch)
 	l.mu.Unlock()
 	stop := make(chan struct{})
 	if l.Store != nil {
@@ -197,6 +225,9 @@ func (l *Local) Subscribe(id string) (<-chan struct{}, func()) {
 					if payload.ID != "" && payload.ID != id {
 						continue
 					}
+					if l.Store != nil && payload.Tenant != l.Store.CurrentTenant() {
+						continue
+					}
 					select {
 					case ch <- struct{}{}:
 					default:
@@ -209,7 +240,8 @@ func (l *Local) Subscribe(id string) (<-chan struct{}, func()) {
 		close(stop)
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		cur := l.subs[id]
+		key := l.subKey(id)
+		cur := l.subs[key]
 		out := cur[:0]
 		for _, item := range cur {
 			if item != ch {
@@ -217,9 +249,9 @@ func (l *Local) Subscribe(id string) (<-chan struct{}, func()) {
 			}
 		}
 		if len(out) == 0 {
-			delete(l.subs, id)
+			delete(l.subs, key)
 		} else {
-			l.subs[id] = out
+			l.subs[key] = out
 		}
 	}
 	return ch, cancel
@@ -228,7 +260,7 @@ func (l *Local) Subscribe(id string) (<-chan struct{}, func()) {
 func (l *Local) notify(id string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for _, ch := range l.subs[id] {
+	for _, ch := range l.subs[l.subKey(id)] {
 		select {
 		case ch <- struct{}{}:
 		default:

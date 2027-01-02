@@ -137,15 +137,16 @@ func (f *Factory) bindDeclarativeSources(loaded *domains.Domain, fromHTTP bool) 
 	decl.Policy = f.EgressPolicy()
 	decl.MCP = domainMCPCaller{factory: f, domainID: loaded.ID}
 	f.mu.Lock()
-	if prev := f.Declaratives[loaded.ID]; prev != nil && !f.borrowed[prev] {
+	key := f.mapKey(loaded.ID)
+	if prev := f.Declaratives[key]; prev != nil && !f.borrowed[prev] {
 		_ = prev.Close()
 	}
 	if f.Declaratives == nil {
 		f.Declaratives = map[string]*source.Declarative{}
 	}
-	f.Declaratives[loaded.ID] = decl
-	custom := f.CustomSources[loaded.ID]
-	f.Sources[loaded.ID] = source.Bind(custom, decl)
+	f.Declaratives[key] = decl
+	custom := f.CustomSources[key]
+	f.Sources[key] = source.Bind(custom, decl)
 	f.mu.Unlock()
 	_ = fromHTTP
 	return nil

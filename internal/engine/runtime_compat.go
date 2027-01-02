@@ -56,6 +56,13 @@ func (f *Factory) FailWork(workID, token string) error {
 	return f.runtimeRunner().FailWork(workID, token)
 }
 
+func (f *Factory) RequeueWork(workID, token string) error {
+	if f == nil || f.Store == nil {
+		return nil
+	}
+	return f.Store.RequeueWork(workID, token)
+}
+
 func (f *Factory) RenewLease(workID, token string, leaseSeconds float64) (bool, error) {
 	return f.runtimeRunner().RenewLease(workID, token, leaseSeconds)
 }
@@ -84,8 +91,8 @@ func (f *Factory) callContext(caseID string) context.Context {
 	return runtime.CallContext(caseID)
 }
 
-func (f *Factory) CaseTraceContext(caseID string) (context.Context, error) {
-	return f.runtimeRunner().CaseTraceContext(caseID)
+func (f *Factory) CaseTraceContext(ctx context.Context, caseID string) (context.Context, error) {
+	return f.runtimeRunner().CaseTraceContext(ctx, caseID)
 }
 
 func StampTrace(ctx context.Context, metadata map[string]any) map[string]any {
@@ -543,6 +550,18 @@ func (h factoryRuntimeHost) WebSearchTools(d model.Domain) []runtime.RegisteredT
 }
 func (h factoryRuntimeHost) NamedForecastTools(d model.Domain, names []string) []runtime.RegisteredTool {
 	return h.f.namedForecastTools(d, names)
+}
+func (h factoryRuntimeHost) InvestigationBuiltinTools(d model.Domain) []runtime.RegisteredTool {
+	return h.f.investigationBuiltinTools(d)
+}
+func (h factoryRuntimeHost) NamedInvestigationTools(d model.Domain, names []string) []runtime.RegisteredTool {
+	return h.f.namedInvestigationTools(d, names)
+}
+func (h factoryRuntimeHost) HandleInvestigationTool(ctx context.Context, c model.Case, d model.Domain, name string, args map[string]any) (any, bool, error) {
+	return h.f.handleInvestigationTool(ctx, c, d, name, args)
+}
+func (h factoryRuntimeHost) StartDatasetInvestigation(ctx context.Context, domainID, question string) (model.InvestigationRun, error) {
+	return h.f.StartRuntimeInvestigation(ctx, domainID, question)
 }
 func (h factoryRuntimeHost) AdvertiseTools(tools []runtime.RegisteredTool) []providers.ToolDef {
 	return h.f.advertiseTools(tools)

@@ -101,7 +101,11 @@ func arbiterConfigured(s *Service, d model.Domain, provider providers.Provider) 
 	if s == nil {
 		return false
 	}
-	if s.Host.Roles().Judge != nil && s.Host.Roles().Judge != s.Host.Roles().Default {
+	roles := s.Host.Roles()
+	if roles.Arbiter != nil && roles.Arbiter != roles.Default {
+		return provider.Name() != "offline"
+	}
+	if roles.Judge != nil && roles.Judge != roles.Default {
 		return provider.Name() != "offline"
 	}
 	return provider.Name() != "" && provider.Name() != "offline"

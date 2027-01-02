@@ -120,5 +120,7 @@ func tenantTables() []string {
 		"connector_secrets", "observation_archive", "model_facts",
 		"lesson_usage",
 		"outcome_audit",
+		"discovery_memory",
+		"discovery_traces",
 	}
 }

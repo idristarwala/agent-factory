@@ -64,8 +64,12 @@ func CallContext(caseID string) context.Context {
 }
 
 // CaseTraceContext rebuilds a worker context from stored case metadata.
-func (r *Runner) CaseTraceContext(caseID string) (context.Context, error) {
-	ctx := obs.WithCaseID(context.Background(), caseID)
+// parent is the job context so lease loss and shutdown cancel in-flight work.
+func (r *Runner) CaseTraceContext(parent context.Context, caseID string) (context.Context, error) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx := obs.WithCaseID(parent, caseID)
 	c, err := r.host.GetCase(caseID)
 	if err != nil {
 		return ctx, err

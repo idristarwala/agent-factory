@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/idristarwala/agent-factory/internal/confine"
 	"github.com/idristarwala/agent-factory/internal/discovery"
 	"github.com/idristarwala/agent-factory/internal/done"
 	"github.com/idristarwala/agent-factory/internal/errs"
@@ -23,29 +24,41 @@ const toolCompareRecords = "compare_records"
 
 // InvestigationRequest starts a dataset-level discovery run.
 type InvestigationRequest struct {
-	DomainID       string              `json:"domain_id"`
-	Question       string              `json:"question"`
-	Records        []map[string]any    `json:"records,omitempty"`
-	Sources        []string            `json:"sources,omitempty"`
-	Filters        map[string]any      `json:"filters,omitempty"`
-	TimeRange      map[string]any      `json:"time_range,omitempty"`
-	Measures       []string            `json:"measures,omitempty"`
-	GroupBy        []string            `json:"group_by,omitempty"`
-	MaxRows        int                 `json:"max_rows,omitempty"`
-	MaxTokens      int                 `json:"max_tokens,omitempty"`
-	MaxCostUSD     float64             `json:"max_cost_usd,omitempty"`
-	MaxWallMS      int                 `json:"max_wall_ms,omitempty"`
-	Wait           bool                `json:"wait,omitempty"`
-	Swarm          bool                `json:"swarm,omitempty"`
-	Seed           int64               `json:"seed,omitempty"`
-	PartitionBy    []string            `json:"partition_by,omitempty"`
-	PartitionKind  string              `json:"partition_kind,omitempty"`
-	MaxRounds      int                 `json:"max_rounds,omitempty"`
-	HoldoutRecords []map[string]any    `json:"holdout_records,omitempty"`
-	Scripts        []string            `json:"scripts,omitempty"`
-	DoneCriteria   *model.DoneCriteria `json:"done_criteria,omitempty"`
-	Intake         *bool               `json:"intake,omitempty"`
-	Unattended     bool                `json:"-"`
+	DomainID        string                      `json:"domain_id"`
+	Question        string                      `json:"question"`
+	Records         []map[string]any            `json:"records,omitempty"`
+	Sources         []string                    `json:"sources,omitempty"`
+	Filters         map[string]any              `json:"filters,omitempty"`
+	TimeRange       map[string]any              `json:"time_range,omitempty"`
+	Measures        []string                    `json:"measures,omitempty"`
+	GroupBy         []string                    `json:"group_by,omitempty"`
+	MaxRows         int                         `json:"max_rows,omitempty"`
+	MaxTokens       int                         `json:"max_tokens,omitempty"`
+	MaxCostUSD      float64                     `json:"max_cost_usd,omitempty"`
+	MaxWallMS       int                         `json:"max_wall_ms,omitempty"`
+	Wait            bool                        `json:"wait,omitempty"`
+	Swarm           bool                        `json:"swarm,omitempty"`
+	Seed            int64                       `json:"seed,omitempty"`
+	PartitionBy     []string                    `json:"partition_by,omitempty"`
+	PartitionKind   string                      `json:"partition_kind,omitempty"`
+	MaxRounds       int                         `json:"max_rounds,omitempty"`
+	HoldoutRecords  []map[string]any            `json:"holdout_records,omitempty"`
+	Scripts         []string                    `json:"scripts,omitempty"`
+	DoneCriteria    *model.DoneCriteria         `json:"done_criteria,omitempty"`
+	Intake          *bool                       `json:"intake,omitempty"`
+	Unattended      bool                        `json:"-"`
+	InvestigationID string                      `json:"-"`
+	MemoryScope     string                      `json:"memory_scope,omitempty"`
+	CleanMemory     bool                        `json:"clean_memory,omitempty"`
+	Budget          *discovery.Budget           `json:"-"`
+	Temperature     *float64                    `json:"temperature,omitempty"`
+	ModelSeed       int64                       `json:"model_seed,omitempty"`
+	Tables          map[string][]map[string]any `json:"tables,omitempty"`
+	Paths           []string                    `json:"paths,omitempty"`
+	Datasets        map[string][]map[string]any `json:"datasets,omitempty"`
+	OpenEnded       bool                        `json:"open_ended,omitempty"`
+	HiddenColumns   []string                    `json:"hidden_columns,omitempty"`
+	Canaries        []string                    `json:"canaries,omitempty"`
 }
 
 func (f *Factory) compareRecordsTool() registeredTool {
@@ -82,6 +95,14 @@ func (f *Factory) handleCompareRecordsTool(name string, args map[string]any) (an
 
 // StartInvestigation opens a durable dataset investigation. Single-case Propose is unchanged.
 func (f *Factory) StartInvestigation(req InvestigationRequest) (model.InvestigationRun, error) {
+	return f.StartInvestigationContext(context.Background(), req)
+}
+
+// StartInvestigationContext opens a durable dataset investigation with the caller's context.
+func (f *Factory) StartInvestigationContext(ctx context.Context, req InvestigationRequest) (model.InvestigationRun, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if strings.TrimSpace(req.DomainID) == "" {
 		return model.InvestigationRun{}, f.refuse("Investigate", "domain_id is required")
 	}
@@ -99,6 +120,8 @@ func (f *Factory) StartInvestigation(req InvestigationRequest) (model.Investigat
 		Measures: append([]string{}, req.Measures...), GroupBy: append([]string{}, req.GroupBy...),
 		Budget: map[string]any{
 			"max_rows": req.MaxRows, "max_tokens": req.MaxTokens, "max_cost_usd": req.MaxCostUSD, "max_wall_ms": req.MaxWallMS,
+			"memory_scope": req.MemoryScope, "clean_memory": req.CleanMemory,
+			"temperature": req.Temperature,
 		},
 		Swarm: req.Swarm || len(req.PartitionBy) > 0 || req.MaxRounds > 1, Seed: req.Seed,
 		PartitionBy: append([]string{}, req.PartitionBy...), PartitionKind: req.PartitionKind, MaxRounds: req.MaxRounds,
@@ -133,14 +156,16 @@ func (f *Factory) StartInvestigation(req InvestigationRequest) (model.Investigat
 		return run, err
 	}
 	if req.Wait {
-		return f.runInvestigation(context.Background(), run.ID, req)
+		return f.runInvestigation(ctx, run.ID, req)
 	}
 	go func() {
 		scoped := f
+		bg := context.Background()
 		if tenant := f.Store.CurrentTenant(); tenant != "" {
-			scoped = f.WithTenant(store.WithTenant(context.Background(), tenant))
+			bg = store.WithTenant(bg, tenant)
+			scoped = f.WithTenant(bg)
 		}
-		_, _ = scoped.runInvestigation(context.Background(), run.ID, req)
+		_, _ = scoped.runInvestigation(bg, run.ID, req)
 	}()
 	return run, nil
 }
@@ -170,6 +195,14 @@ func (f *Factory) investigate(ctx context.Context, id string, req InvestigationR
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(req.MaxWallMS)*time.Millisecond)
 	defer cancel()
+	loop := &discovery.Loop{Host: factoryDiscoveryHost{f: f}, RetainCatalogs: true}
+	ctx = context.WithValue(ctx, discoveryLoopKey{}, loop)
+	f.investMu.Lock()
+	if f.investLoops == nil {
+		f.investLoops = map[string]*discovery.Loop{}
+	}
+	f.investLoops[id] = loop
+	f.investMu.Unlock()
 	f.investMu.Lock()
 	if f.investCancel == nil {
 		f.investCancel = map[string]context.CancelFunc{}
@@ -180,11 +213,16 @@ func (f *Factory) investigate(ctx context.Context, id string, req InvestigationR
 		f.investMu.Lock()
 		delete(f.investCancel, id)
 		f.investMu.Unlock()
+		if loop := f.investigationLoop(id); loop != nil {
+			loop.CloseCatalogs()
+			f.dropInvestigationLoop(id)
+		}
 	}()
 
 	run.Status, run.State = model.InvestigationRunning, model.InvestigationRunning
 	run.UpdatedAt = f.Clock.NowISO()
 	_ = f.save("investigation_run", run.ID, run)
+	req.InvestigationID = run.ID
 
 	records, snap, err := f.materializeInvestigationDataset(req)
 	if err != nil {
@@ -201,7 +239,11 @@ func (f *Factory) investigate(ctx context.Context, id string, req InvestigationR
 		run.Warning = strings.TrimSpace(snap.Warning + " pattern validation cannot treat truncated data as complete")
 	}
 
-	discoveryRecs, holdoutRecs, discoveryIDs, holdoutIDs := splitHoldout(records)
+	var timeFields []string
+	if d, err := f.getDomain(req.DomainID); err == nil {
+		timeFields = d.PatternVocab.TimeFields
+	}
+	discoveryRecs, holdoutRecs, discoveryIDs, holdoutIDs := splitHoldoutFor(records, timeFields)
 	if len(req.HoldoutRecords) > 0 {
 		discoveryRecs = records
 		holdoutRecs = recordsFromAny(req.HoldoutRecords)
@@ -231,6 +273,10 @@ func (f *Factory) investigate(ctx context.Context, id string, req InvestigationR
 	if len(req.Measures) > 1 {
 		outcome = req.Measures[1]
 	}
+	if req.OpenEnded {
+		return f.runOpenInvestigation(ctx, run, req)
+	}
+
 	if wantsSwarm(req) || run.Swarm {
 		if len(req.HoldoutRecords) == 0 && len(run.HoldoutRecords) > 0 {
 			req.HoldoutRecords = run.HoldoutRecords
@@ -258,7 +304,7 @@ func (f *Factory) investigate(ctx context.Context, id string, req InvestigationR
 	if err != nil {
 		return f.failInvestigation(run, err)
 	}
-	patterns := rankPatterns(req.Question, measure, compared, holdoutRecs, snap)
+	patterns := rankPatterns(req.Question, measure, compared, discoveryRecs, holdoutRecs, snap)
 	run.Patterns = patterns
 	run.NoPattern = len(patterns) == 0
 	run.Status, run.State = model.InvestigationCompleted, model.InvestigationCompleted
@@ -284,13 +330,55 @@ func (f *Factory) materializeInvestigationDataset(req InvestigationRequest) ([]d
 	if len(req.Records) > 0 {
 		raw = append(raw, req.Records...)
 	}
+	if len(req.Tables) > 0 {
+		names := make([]string, 0, len(req.Tables))
+		for name := range req.Tables {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			for _, row := range req.Tables[name] {
+				copied := map[string]any{}
+				for k, v := range row {
+					copied[k] = v
+				}
+				if strings.TrimSpace(fmt.Sprint(copied["table"])) == "" || fmt.Sprint(copied["table"]) == "<nil>" {
+					copied["table"] = name
+				}
+				raw = append(raw, copied)
+			}
+		}
+	}
+	if len(req.Paths) > 0 {
+		for _, candidate := range req.Paths {
+			path, err := confine.Path(confine.RootFromEnv(), candidate)
+			if err != nil {
+				return nil, snap, err
+			}
+			_, rows, err := source.LoadTableFile(path)
+			if err != nil {
+				return nil, snap, err
+			}
+			name := source.TableNameFromPath(path)
+			for _, row := range rows {
+				copied := map[string]any{}
+				for k, v := range row {
+					copied[k] = v
+				}
+				if strings.TrimSpace(fmt.Sprint(copied["table"])) == "" || fmt.Sprint(copied["table"]) == "<nil>" {
+					copied["table"] = name
+				}
+				raw = append(raw, copied)
+			}
+		}
+	}
 	if len(req.Sources) > 0 {
 		d, err := f.getDomain(req.DomainID)
 		if err != nil {
 			return nil, snap, err
 		}
 		src := f.sourceFor(req.DomainID)
-		decl := f.Declaratives[req.DomainID]
+		decl := f.Declaratives[f.mapKey(req.DomainID)]
 		for _, name := range req.Sources {
 			lookup := sourceLookup(src, source.Request{Fact: name, Input: req.Filters})
 			if lookup.Status != model.EvidencePresent {
@@ -301,7 +389,16 @@ func (f *Factory) materializeInvestigationDataset(req InvestigationRequest) ([]d
 				snap.Complete = false
 				snap.Warning = lookup.Warning
 			}
-			raw = append(raw, rowsFromValue(lookup.Value)...)
+			for _, row := range rowsFromValue(lookup.Value) {
+				copied := map[string]any{}
+				for k, v := range row {
+					copied[k] = v
+				}
+				if strings.TrimSpace(fmt.Sprint(copied["table"])) == "" || fmt.Sprint(copied["table"]) == "<nil>" {
+					copied["table"] = name
+				}
+				raw = append(raw, copied)
+			}
 			_ = d
 			_ = decl
 		}
@@ -330,6 +427,9 @@ func (f *Factory) materializeInvestigationDataset(req InvestigationRequest) ([]d
 	snap.RowCount = len(snap.Records)
 	if snap.RowCount == 0 {
 		snap.Complete = !snap.Truncated
+	}
+	if catalog, err := source.InferCatalog(snap.Records, nil); err == nil {
+		snap.Tables = catalog
 	}
 	return records, snap, nil
 }
@@ -365,7 +465,7 @@ func (f *Factory) InvestigationResults(id string) (map[string]any, error) {
 		"no_pattern": run.NoPattern, "truncated": run.Truncated, "warning": run.Warning,
 		"snapshot_id": run.SnapshotID, "discovery_ids": run.DiscoveryIDs, "holdout_ids": run.HoldoutIDs,
 		"confirmed_patterns": run.ConfirmedPatterns, "stop_reason": run.StopReason, "hypothesis_count": run.HypothesisCount,
-		"cost_usd": run.CostUSD, "cost_per_confirmed_finding": run.CostPerFinding,
+		"cost_usd": run.CostUSD, "tokens_used": run.TokensUsed, "cost_per_confirmed_finding": run.CostPerFinding,
 		"failed_partitions": run.FailedPartitions, "skipped_partitions": run.SkippedPartitions,
 		"critic_wakes": run.CriticWakes, "objective_flags": run.ObjectiveFlags, "swarm": run.Swarm,
 		"error": run.Error,
@@ -407,6 +507,17 @@ func requestFromRun(run model.InvestigationRun) InvestigationRequest {
 		req.MaxWallMS = int(asFloat(run.Budget["max_wall_ms"]))
 		req.MaxRows = int(asFloat(run.Budget["max_rows"]))
 		req.MaxTokens = int(asFloat(run.Budget["max_tokens"]))
+		req.MemoryScope = strings.TrimSpace(fmt.Sprint(run.Budget["memory_scope"]))
+		if req.MemoryScope == "<nil>" {
+			req.MemoryScope = ""
+		}
+		if v, ok := run.Budget["clean_memory"].(bool); ok {
+			req.CleanMemory = v
+		}
+		if raw, ok := run.Budget["temperature"]; ok && raw != nil {
+			temp := asFloat(raw)
+			req.Temperature = &temp
+		}
 	}
 	return req
 }
@@ -468,29 +579,32 @@ func (f *Factory) investigationCancelled(id string) (bool, model.InvestigationRu
 }
 
 func splitHoldout(records []discovery.Record) (discoveryRecs, holdout []discovery.Record, discoveryIDs, holdoutIDs []string) {
-	for i, rec := range records {
-		if i%10 >= 7 {
-			holdout = append(holdout, rec)
-			holdoutIDs = append(holdoutIDs, rec.ID)
-			continue
-		}
-		discoveryRecs = append(discoveryRecs, rec)
-		discoveryIDs = append(discoveryIDs, rec.ID)
-	}
-	if len(discoveryRecs) == 0 {
-		return records, nil, idsOf(records), nil
-	}
-	return discoveryRecs, holdout, discoveryIDs, holdoutIDs
+	return splitHoldoutFor(records, nil)
 }
 
-func rankPatterns(question, measure string, compared discovery.Result, holdout []discovery.Record, snap model.DatasetSnapshot) []map[string]any {
+func splitHoldoutFor(records []discovery.Record, timeFields []string) (discoveryRecs, holdout []discovery.Record, discoveryIDs, holdoutIDs []string) {
+	split := discovery.SplitInvestigationHoldoutFor(records, timeFields)
+	if len(split.Discovery) == 0 {
+		return records, nil, idsOf(records), nil
+	}
+	return split.Discovery, split.Holdout, split.DiscoveryIDs, split.HoldoutIDs
+}
+
+func rankPatterns(question, measure string, compared discovery.Result, discoveryRecs, holdout []discovery.Record, snap model.DatasetSnapshot) []map[string]any {
 	var out []map[string]any
+	checked := discovery.RecordsToHoldout(append(append([]discovery.Record{}, discoveryRecs...), holdout...))
 	for i, cand := range compared.Candidates {
 		status := "candidate"
+		reason := ""
 		if snap.Truncated {
 			status = "incomplete_truncated_data"
 		} else if holdoutConsistent(cand, measure, holdout) {
 			status = "holdout_consistent"
+			hit := discovery.Pattern{Mechanism: cand.Mechanism, Slice: cand.Scope, Measure: measure, Effect: cand.EffectSize, Support: cand.Support, QueryKind: discoveryKindClaim}
+			if verdict := discovery.VerifyFinding(hit, checked, discovery.DiscoveryQueryPlan{Measure: measure}); !verdict.Passed {
+				status = "verification_failed"
+				reason = strings.Join(verdict.Reasons, "; ")
+			}
 		} else if len(holdout) > 0 {
 			status = "holdout_inconsistent"
 		}
@@ -500,6 +614,9 @@ func rankPatterns(question, measure string, compared discovery.Result, holdout [
 			"supporting_ids": cand.SupportingIDs, "contradicting_ids": cand.ContradictingIDs,
 			"missing": cand.Missing, "type_mismatch": cand.TypeMismatch, "validation_status": status,
 			"measure_mean": cand.MeasureMean, "rest_mean": cand.RestMean,
+		}
+		if reason != "" {
+			item["reason"] = reason
 		}
 		out = append(out, item)
 	}

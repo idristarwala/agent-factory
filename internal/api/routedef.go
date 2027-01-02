@@ -105,6 +105,7 @@ func pathParam(template, path, name string) string {
 
 func pathRegistered(path string) bool {
 	loadRouteTable()
+	path = canonicalAPIPath(path)
 	for _, item := range routeByPath {
 		if item.Path == path || matchTemplate(item.Path, path) {
 			return true
@@ -146,9 +147,11 @@ func (d RouteDescriptor) scopeFor(method string) string {
 func (s *Server) enforceRouteSecurity(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
 	desc, ok := LookupRoute(r.Method, r.URL.Path)
 	if !ok {
-		if strings.HasPrefix(canonicalAPIPath(r.URL.Path), "/api/") {
-			if pathRegistered(canonicalAPIPath(r.URL.Path)) {
-				return r, true
+		path := canonicalAPIPath(r.URL.Path)
+		if strings.HasPrefix(path, "/api/") {
+			if pathRegistered(path) {
+				writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+				return r, false
 			}
 			writeJSON(w, http.StatusForbidden, map[string]any{"error": "unmapped route refused"})
 			return r, false

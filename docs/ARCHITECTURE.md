@@ -163,7 +163,7 @@ The engine exposes these operations.
 | Live drift | drift monitor, circuit-breaker | `GET /api/drift`, `GET /api/circuit-breakers` |
 | Recover | `Recover` | runs on `engine.Open` |
 
-Route authorization, rate limits, and path confinement come from one declarative security table, and an unmapped `/api` path returns `403`. The [HTTP API](api.md) reference lists every route.
+Route authorization, rate limits, and path confinement come from one declarative security table. An unmapped `/api` path returns `403`. A registered path with an unlisted method returns `405`. Owner-scoped and policy-scoped routes require owner or policy authority, except documented routes whose handlers already check a caller's own tokens and sessions or a domain's decide or policy grant. The [HTTP API](api.md) reference lists every route.
 
 A domain `execution_mode` of `practice` or `shadow` keeps the same proposal and approval path, then records the payload that would have been sent. Specialist-team Propose is used only after the single-agent baseline gate passes or an owner override is stored. Multi-specialist cases write an append-only Case Board. An optional adversarial verifier runs after Propose and before Decide.
 
@@ -367,7 +367,7 @@ Autonomous domains promote trust with no person. Hybrid and human-governed domai
 
 ## Storage model
 
-Physical tables are defined in `internal/store`, in `schema.go` and the migrations. Logical entities are JSON documents in `records`, keyed by `(kind, id)`. The store keeps indexed hot columns `domain_id`, `state`, `case_id`, `created_at`, and `tenant_id` beside the body, plus `scheduler_leases` for multi-node background jobs. `lesson_usage` records which proposals and actions used each lesson so withdrawal and pause do not scan every record. Tenant filters are bound with typed helpers rather than SQL keyword slicing. Postgres keeps `records.body` as `JSONB` and hot `created_at` as `TIMESTAMPTZ`. Snapshots and configurations are immutable versions. A proposal names exactly one configuration.
+Physical tables are defined in `internal/store`, in `schema.go` and the migrations. Logical entities are JSON documents in `records`, keyed by `(kind, id)`. The store keeps indexed hot columns `domain_id`, `state`, `case_id`, `created_at`, and `tenant_id` beside the body, plus `scheduler_leases` for multi-node background jobs. Live writes stamp `tenant_id` from the current store tenant and refuse a disagreeing body `tenant_id`. `lesson_usage` records which proposals and actions used each lesson so withdrawal and pause do not scan every record. Tenant filters are bound with typed helpers rather than SQL keyword slicing. Postgres keeps `records.body` as `JSONB` and hot `created_at` as `TIMESTAMPTZ`. Snapshots and configurations are immutable versions. A proposal names exactly one configuration.
 
 ### Physical tables
 
@@ -385,7 +385,7 @@ Physical tables are defined in `internal/store`, in `schema.go` and the migratio
 | `work_queue` | `(tenant_id, id)` | Ready, leased, or done work with fencing tokens |
 | `schema_migrations` | `version` | Applied schema versions |
 | `credentials` | `(tenant_id, actor_id)` | Hashed API tokens for stored actors |
-| `sessions` | `(tenant_id, id)` | Signed browser sessions |
+| `sessions` | `(tenant_id, id)` | Signed browser sessions bound to a token's tenant and scopes |
 | `model_usage` | `(tenant_id, id)` | Persisted prompt/completion tokens and computed cost per model call |
 | `decision_pins` | `(tenant_id, id)` | Human-decision pins keyed by domain, subject, and field |
 | `proposal_sets` | `(tenant_id, id)` | Coherent multi-item proposal sets and their atomic state |
@@ -442,6 +442,8 @@ Physical tables are defined in `internal/store`, in `schema.go` and the migratio
 | `model_facts` | `(tenant_id, provider, model, capability)` | Request options that each model accepts or refuses |
 | `lesson_usage` | `(tenant_id, lesson_id, subject_kind, subject_id)` | Indexed links from a lesson to the proposals and actions that used it |
 | `outcome_audit` | `(tenant_id, seq)` | Append-only hash chain linking finding, verification, action, outcome, trust change, and rollback |
+| `discovery_memory` | `(tenant_id, id)` | Cross-run discovery memory of code-verified claims, quirks, failed hypotheses, and LLM synthesis |
+| `discovery_traces` | `(tenant_id, id)` | Per-hypothesis discovery traces: cost, tokens, latency, queries, and verdict |
 
 ### Logical `records.kind` values
 
@@ -535,6 +537,9 @@ erDiagram
     TEXT token_hash
     TEXT expires_at
     TEXT created_at
+    TEXT token_id
+    TEXT scopes
+    INTEGER full_authority
   }
   model_usage {
     TEXT id PK
@@ -741,6 +746,20 @@ erDiagram
     TEXT domain_id
     TEXT hash
     TEXT prev_hash
+  }
+  discovery_memory {
+    TEXT tenant_id PK
+    TEXT id PK
+    TEXT domain_id
+    TEXT kind
+    TEXT fingerprint
+    TEXT scope
+  }
+  discovery_traces {
+    TEXT tenant_id PK
+    TEXT id PK
+    TEXT domain_id
+    TEXT investigation_id
   }
 
   proveit_runs {
@@ -1006,15 +1025,16 @@ flowchart TB
   Board --> Follow["Lead follow-up next round"]
   Follow --> Critic{"Critic stall or near-duplicate?"}
   Critic -->|wake| Widen["Widen unexplored slices"]
-  Critic -->|silent| Objective["Objective check vs holdout"]
+  Critic -->|silent| Objective["Objective check on discovery metric"]
   Widen --> Objective
-  Objective --> Trust["FDR holdout harm tolerance"]
+  Objective --> Stop
+  Follow --> Stop{"converge max rounds budget cancel"}
+  Stop --> Trust["FDR holdout harm tolerance"]
   Trust -->|pass| Confirmed["Report confirmed pattern"]
   Trust -->|fail| NoPattern["no_pattern or unconfirmed"]
-  Follow --> Stop{"converge max rounds budget cancel"}
 ```
 
-Round 1 specialists start independently. Later rounds read peer findings. Execution errors stay off the refuted-hypothesis ledger. The Arbiter resolves Critic versus lead disagreements. Each specialist runs a bounded hypothesis loop over registered scan tools, including labeled forecasting and regime tools when the domain enables them, then targeted Starlark or SQL. Empty, nested, truncated, or summary-only plans continue the loop or fall back to the pack detector and record `discovery_plan_recovered` with a reason. Each finding keeps its source, and reports score model-plan hits separately from pack-detector hits. Swarm confirmation needs Benjamini-Yekutieli, e-BH, and the effect-size floor to agree. Statistics are measured on the records, never taken from the model's answer. A swarm run whose partitions all end in `execution_error` finishes as `failed` with `no_pattern: false`.
+Round 1 specialists start independently. Later rounds read peer findings and search again on reopened partitions. Holdout records stay sealed until search ends. Execution errors stay off the refuted-hypothesis ledger. The Arbiter resolves Critic versus lead disagreements. Each specialist runs a bounded hypothesis loop over registered scan tools, including labeled forecasting and regime tools when the domain enables them, then targeted Starlark or SQL. Empty, nested, truncated, or summary-only plans continue the loop or fall back to the pack detector and record `discovery_plan_recovered` with a reason. Each finding keeps its source, and reports score model-plan hits separately from pack-detector hits. Swarm confirmation needs Benjamini-Yekutieli, e-BH, and the effect-size floor to agree. Statistics are measured on the records, never taken from the model's answer. A swarm run whose partitions all end in `execution_error` finishes as `failed` with `no_pattern: false`.
 
 ## Release evaluation
 

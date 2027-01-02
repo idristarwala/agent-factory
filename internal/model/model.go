@@ -171,13 +171,15 @@ const (
 )
 
 type Person struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	Authorities []string `json:"authorities"`
-	DomainIDs   []string `json:"domain_ids,omitempty"`
-	Skills      []string `json:"skills,omitempty"`
-	Email       string   `json:"email,omitempty"`
-	OIDCSubject string   `json:"oidc_subject,omitempty"`
+	ID                string   `json:"id"`
+	Name              string   `json:"name"`
+	Authorities       []string `json:"authorities"`
+	DomainIDs         []string `json:"domain_ids,omitempty"`
+	Skills            []string `json:"skills,omitempty"`
+	Email             string   `json:"email,omitempty"`
+	OIDCSubject       string   `json:"oidc_subject,omitempty"`
+	OIDCAuthorities   []string `json:"oidc_authorities,omitempty"`
+	OIDCRolesRecorded bool     `json:"oidc_roles_recorded"`
 }
 
 // ScoringConfig selects exact or numeric forecast scoring for a domain or field.
@@ -1539,6 +1541,7 @@ type WorkItem struct {
 	Attempts      int    `json:"attempts"`
 	NextAttemptAt string `json:"next_attempt_at,omitempty"`
 	CreatedAt     string `json:"created_at"`
+	TenantID      string `json:"tenant_id,omitempty"`
 }
 
 type Event struct {
@@ -1876,16 +1879,17 @@ type CaseBoardView struct {
 
 // APIToken is a named, scoped, expiring credential. The raw secret is never stored.
 type APIToken struct {
-	ID         string   `json:"id"`
-	ActorID    string   `json:"actor_id"`
-	Name       string   `json:"name"`
-	Scopes     []string `json:"scopes,omitempty"`
-	ExpiresAt  string   `json:"expires_at,omitempty"`
-	RevokedAt  string   `json:"revoked_at,omitempty"`
-	CreatedAt  string   `json:"created_at"`
-	LastUsedAt string   `json:"last_used_at,omitempty"`
-	Token      string   `json:"token,omitempty"`
-	TenantID   string   `json:"tenant_id,omitempty"`
+	ID            string   `json:"id"`
+	ActorID       string   `json:"actor_id"`
+	Name          string   `json:"name"`
+	Scopes        []string `json:"scopes,omitempty"`
+	ExpiresAt     string   `json:"expires_at,omitempty"`
+	RevokedAt     string   `json:"revoked_at,omitempty"`
+	CreatedAt     string   `json:"created_at"`
+	LastUsedAt    string   `json:"last_used_at,omitempty"`
+	Token         string   `json:"token,omitempty"`
+	TenantID      string   `json:"tenant_id,omitempty"`
+	FullAuthority bool     `json:"-"`
 }
 
 // SessionInfo is a stored browser session without the cookie secret.
@@ -2101,6 +2105,7 @@ type InvestigationRun struct {
 	IntakeStatus      string           `json:"intake_status,omitempty"`
 	PlanGoal          string           `json:"plan_goal,omitempty"`
 	IntakeRecords     []map[string]any `json:"intake_records,omitempty"`
+	Transcript        []map[string]any `json:"transcript,omitempty"`
 	CreatedAt         string           `json:"created_at"`
 	UpdatedAt         string           `json:"updated_at"`
 	FinishedAt        string           `json:"finished_at,omitempty"`
@@ -2113,6 +2118,7 @@ type DatasetSnapshot struct {
 	DomainID  string           `json:"domain_id"`
 	Version   int              `json:"version"`
 	Records   []map[string]any `json:"records"`
+	Tables    any              `json:"tables,omitempty"`
 	RowCount  int              `json:"row_count"`
 	Truncated bool             `json:"truncated,omitempty"`
 	Complete  bool             `json:"complete"`
@@ -2499,6 +2505,8 @@ type InvestigationPartition struct {
 	Score           float64          `json:"score,omitempty"`
 	Findings        []map[string]any `json:"findings,omitempty"`
 	Error           string           `json:"error,omitempty"`
+	Round           int              `json:"round,omitempty"`
+	EverCompleted   bool             `json:"ever_completed,omitempty"`
 	CreatedAt       string           `json:"created_at"`
 	UpdatedAt       string           `json:"updated_at"`
 }

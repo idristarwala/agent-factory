@@ -184,7 +184,7 @@ func (s *Server) addonByID(w http.ResponseWriter, r *http.Request) {
 		writeResult(w, pin, err)
 	case "remove":
 		if r.Method != http.MethodPost && r.Method != http.MethodDelete {
-			writeMethod(w, "POST /api/addons/{name}/remove")
+			writeMethod(w, "POST or DELETE /api/addons/{name}/remove")
 			return
 		}
 		var in struct {
