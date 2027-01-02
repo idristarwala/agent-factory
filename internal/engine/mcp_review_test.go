@@ -181,7 +181,7 @@ func TestAnAgentReviewsChangedToolsWhereAgentsDecide(t *testing.T) {
 }
 
 func TestPeopleApproveChangedToolsOutsideAutonomousMode(t *testing.T) {
-	for _, mode := range []string{"", "governance_mode: human_governed\n"} {
+	for _, mode := range []string{"governance_mode: hybrid\n", "governance_mode: human_governed\n"} {
 		srv := newToolServer(t, mcpToolDoc("lookup", "Look up an order"), mcpToolDoc("other", "Other"))
 		m := newReviewModel(t, toolDecisions(toolDecision("1", true, "Fine.")))
 		f, d := reviewFactory(t, m, filepath.Join(t.TempDir(), "people.db"), srv.URL, mode)

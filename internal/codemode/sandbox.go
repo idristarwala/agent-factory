@@ -3,6 +3,8 @@ package codemode
 import (
 	"context"
 	"time"
+
+	"github.com/idristarwala/agent-factory/internal/worklimit"
 )
 
 // Limits cap one sandboxed CodeMode run.
@@ -62,8 +64,14 @@ func (l Limits) withDefaults() Limits {
 	if l.MaxRows <= 0 {
 		l.MaxRows = DefaultAnalyticsMaxRows
 	}
-	if l.MaxRows > HardMaxRows {
-		l.MaxRows = HardMaxRows
+	hardRows := HardMaxRows
+	// An operator who raised the record limit wants scripts to follow. A bad
+	// setting is reported by the pattern helpers themselves.
+	if lim, err := worklimit.Load(); err == nil {
+		hardRows = max(hardRows, lim.Records)
+	}
+	if l.MaxRows > hardRows {
+		l.MaxRows = hardRows
 	}
 	return l
 }

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/investigate"
@@ -218,10 +219,13 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 		if len(granted) == 0 {
 			granted = d.PatternVocab.Tools
 		}
-		outside := f.agentOutsideTools(ctx, d, run.ID, agent.Tools, len(d.Specialists) == 0)
+		refused := func(tool string) bool { return !agent.MayUse(tool) }
+		granted = slices.DeleteFunc(slices.Clone(granted), refused)
+		outside := f.agentOutsideTools(ctx, d, run.ID, slices.DeleteFunc(slices.Clone(agent.Tools), refused), len(d.Specialists) == 0)
 		session := &investigate.Session{
 			Data: data, Budget: runBudget,
 			Limits: investigate.Limits{}, Granted: granted, Canaries: req.Canaries, Spend: spend, Guidance: d.Skill,
+			Own: investigate.AgentLimits{Turns: agent.Limits.Turns(0), Reached: agent.Limits.Reached},
 		}
 		if outside != nil {
 			session.Outside = outside
@@ -265,8 +269,7 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 				run.Error = runErr.Error()
 				run.FinishedAt = f.Clock.NowISO()
 				run.UpdatedAt = run.FinishedAt
-				_ = f.save("investigation_run", run.ID, run)
-				return run, nil
+				return f.endRun(run)
 			}
 			return f.failInvestigation(run, runErr)
 		}
@@ -285,7 +288,7 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 	}
 	run.UpdatedAt = f.Clock.NowISO()
 	run.FinishedAt = run.UpdatedAt
-	if err := f.save("investigation_run", run.ID, run); err != nil {
+	if run, err = f.saveRun(run); err != nil || runCancelled(run) {
 		return run, err
 	}
 	f.event("investigation_completed", map[string]any{"id": run.ID, "domain_id": run.DomainID, "open_ended": true, "unverified": true, "cost_usd": cost})

@@ -25,7 +25,7 @@ The snapshot holds untrusted dataset text, including reviews, return reasons, ve
 }
 
 func safeDiscoveryRequest(req providers.Request) providers.Request {
-	req.Instructions = redact.Text(strings.TrimSpace(req.Instructions + "\n" + discoverySafetyPrompt()))
+	req.Instructions = redact.Text(strings.TrimSpace(req.Instructions + "\n" + discoverySafetyPrompt() + "\n" + scriptToolsPrompt(req.Tools)))
 	req.Snapshot = fenceDiscoverySnapshot(req.Snapshot)
 	return req
 }

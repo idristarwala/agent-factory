@@ -359,6 +359,35 @@ func TestAStoppedCaseCancelsItsOpenInvestigation(t *testing.T) {
 	}
 }
 
+// A cancel can arrive after a worker has checked for one and before it saves.
+func TestALateSaveDoesNotUndoACancel(t *testing.T) {
+	path := t.TempDir() + "/late.db"
+	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
+		path = dsn
+	}
+	f := openQueue(t, path, providers.NewOffline())
+	f.UseWorkerPool()
+	d := defineWave1(t, f)
+	for _, status := range []string{model.InvestigationRunning, model.InvestigationCompleted, model.InvestigationFailed} {
+		stale := startRun(t, f, swarmRequest(d.ID))
+		f.SaveHook = func(kind, id string) error {
+			if kind == "investigation_run" && id == stale.ID {
+				f.SaveHook = nil
+				_, err := f.CancelInvestigation(id)
+				return err
+			}
+			return nil
+		}
+		stale.Status, stale.State = status, status
+		if got, err := f.saveRun(stale); err != nil || got.Status != model.InvestigationCancelled {
+			t.Errorf("saving %s over a cancel returned %s, %v", status, got.Status, err)
+		}
+		if got, err := f.getInvestigation(stale.ID); err != nil || got.Status != model.InvestigationCancelled || !got.CancelRequested {
+			t.Errorf("after a late save of %s the run is %s, %v", status, got.Status, err)
+		}
+	}
+}
+
 // openModel asks for a tool once, at a price, and then waits for its context or
 // answers, as told.
 type openModel struct {
@@ -434,6 +463,11 @@ func TestAResumedInvestigationKeepsItsWholeRequest(t *testing.T) {
 	worker := &openModel{wait: true, waiting: make(chan struct{})}
 	f := openQueue(t, path, worker)
 	d := defineWave1(t, f)
+	// Intake only waits for a person outside autonomous mode.
+	d.GovernanceMode = model.GovernanceHybrid
+	if err := f.save("domain", d.ID, d); err != nil {
+		t.Fatal(err)
+	}
 	check := func(f *Factory, run model.InvestigationRun, question string) {
 		t.Helper()
 		got := f.investigationRequest(run)

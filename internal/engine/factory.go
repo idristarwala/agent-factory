@@ -579,6 +579,10 @@ func (f *Factory) save(kind string, id string, obj any) error {
 			obj = d
 		}
 	}
+	if run, ok := obj.(model.InvestigationRun); ok && kind == "investigation_run" {
+		_, err := f.putRun(run)
+		return err
+	}
 	if kind == "investigation_run" || kind == "dataset_snapshot" {
 		obj = redact.PersonalValue(obj)
 	}
@@ -985,7 +989,7 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		AdversarialVerifier: normalizeVerifier(in.AdversarialVerifier), Escalation: normalizeEscalation(in.Escalation),
 		SwarmPolicy:  normalizeSwarmDiscovery(normalizeSwarmPolicy(in.SwarmPolicy, in.SpecialistPolicy)),
 		BaselineGate: gate, TeamOverrideReason: overrideReason, TeamOverriddenBy: overriddenBy,
-		DecisionMemory: in.DecisionMemory, Memory: normalizeMemoryConfig(in.Memory, in.DecisionMemory), Triggers: append([]model.TriggerSpec{}, in.Triggers...),
+		DecisionMemory: in.DecisionMemory, Memory: in.Memory, Triggers: append([]model.TriggerSpec{}, in.Triggers...),
 		DownstreamDomains:   append([]model.PipelineLink{}, in.DownstreamDomains...),
 		PipelineLinks:       append([]model.PipelineLink{}, in.PipelineLinks...),
 		Extends:             append([]string{}, in.Extends...),
@@ -1020,6 +1024,11 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		WebSearch:           in.WebSearch,
 		OutcomeAutonomy:     normalizeOutcomeAutonomy(in.OutcomeAutonomy),
 	}
+	d.GovernanceMode = governance.NewDomainMode(d, prevDomain)
+	if prevDomain != nil && strings.TrimSpace(in.Memory.GovernanceMode) == "" && domainGovernanceMode(d) == domainGovernanceMode(*prevDomain) {
+		d.Memory.GovernanceMode = prevDomain.Memory.GovernanceMode
+	}
+	d.Memory = normalizeMemoryConfig(d)
 	if in.TriageCascade != nil {
 		normalized, cascadeErr := observe.NormalizeTriageCascade(in.TriageCascade)
 		if cascadeErr != nil {

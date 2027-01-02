@@ -28,6 +28,7 @@ type swarmModel struct {
 	designs   []string
 	briefs    []string
 	addAgent  bool
+	addTier   string
 	fields    bool
 	soloLimit float64
 	teamLimit float64
@@ -64,6 +65,8 @@ type swarmModel struct {
 	costOnSecondDesign float64
 	// whileDesigning runs during each design call.
 	whileDesigning func()
+	// onCall runs at the start of each request.
+	onCall func()
 	// readings answer the steward's questions about feedback, in order.
 	readings []string
 	// readRule answers them from the request instead.
@@ -153,7 +156,7 @@ func (m *swarmModel) reply(raw string) string {
 	case strings.Contains(raw, "The team has reported."):
 		m.reviews++
 		if m.addAgent {
-			return `{"specialists":[{"id":"second-look","role":"second-look","prompt":"Check the size again.","tools":[],"model_tier":""}]}`
+			return `{"specialists":[{"id":"second-look","role":"second-look","prompt":"Check the size again.","tools":[],"model_tier":"` + m.addTier + `"}]}`
 		}
 		return `{"specialists":[]}`
 	case strings.Contains(raw, "You form the team for this job"):
@@ -239,6 +242,9 @@ func stewardFactoryAt(t *testing.T, m *swarmModel, database string) *engine.Fact
 	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		text := string(raw)
+		if m.onCall != nil {
+			m.onCall()
+		}
 		m.mu.Lock()
 		down, cutOff, studySlow := m.down, m.cutOff, m.studySlow
 		checkSeen, checkHold := m.checkSeen, m.checkHold

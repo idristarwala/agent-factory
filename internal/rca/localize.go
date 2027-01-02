@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/idristarwala/agent-factory/internal/worklimit"
 )
 
 const (
@@ -15,7 +17,6 @@ const (
 	DefaultMaxCauses     = 8
 	// MaxDimensions keeps the number of dimension combinations small.
 	MaxDimensions     = 16
-	hardMaxRecords    = 50000
 	hardMaxDimensions = 8
 	explainTarget     = 0.85
 )
@@ -82,8 +83,12 @@ func Localize(records []Record, opt Options) (Result, error) {
 	if len(records) == 0 {
 		return Result{NoPattern: true, Causes: []Cause{}}, nil
 	}
-	if len(records) > hardMaxRecords {
-		return Result{}, fmt.Errorf("localization refuses more than %d records", hardMaxRecords)
+	lim, err := worklimit.Load()
+	if err != nil {
+		return Result{}, err
+	}
+	if err := lim.CheckRecords("localization", len(records)); err != nil {
+		return Result{}, err
 	}
 	if opt.MaxDims <= 0 {
 		opt.MaxDims = DefaultMaxDimensions
@@ -100,6 +105,9 @@ func Localize(records []Record, opt Options) (Result, error) {
 	}
 	if len(dims) > MaxDimensions {
 		return Result{}, fmt.Errorf("localization refuses more than %d dimensions", MaxDimensions)
+	}
+	if err := lim.CheckOperations("localization", worklimit.LocalizeOps(len(records), len(dims))); err != nil {
+		return Result{}, err
 	}
 	kind := "additive"
 	if opt.Numerator != "" && opt.Denominator != "" {
