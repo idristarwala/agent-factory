@@ -309,7 +309,6 @@ def offline_scenarios(null_seeds: list[int], planted_seeds: list[int]) -> list[d
     return out
 
 
-
 def run_sealed_trials(null_seeds: list[int] | None = None, planted_seeds: list[int] | None = None) -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]]:
     """Run every trial out of reach of the labels. Returns the trials of the agents and of the pack detectors, and the audit."""
     scenarios = offline_scenarios(list(null_seeds or NULL_SEEDS), list(planted_seeds or PLANTED_SEEDS))
