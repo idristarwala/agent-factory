@@ -34,6 +34,7 @@
 
 - Change-point and regime detection no longer depend on the unit of the series, so a return rate that moves from 2% to 20% is found. A steady season is no longer reported as a change, and a change of slope is judged against the noise around it. `score_subsequences` scores only stretches that are unlike the rest. `AUPRC` counts rows with the same score together. See #932.
 - Causal effect estimates no longer depend on the level of the treatment. Without controls, the standard error was too small for any series far from zero, which made noise look significant. `pattern.estimate_causal_effect` accepts `controls`. See #955.
+- `discover_causal_graph` adjusts its p-values for every pair it tests, and holds the past of every series constant. On 24 unrelated series it used to return dozens of edges. `estimate_causal_effect` allows for rows that depend on their neighbors, for the number of lags it tried, and compares the effect with 199 shuffled treatments. An effect survives only at 5%, down from 10%. See #897.
 - A forecast that is as good as the naive one scores 0.5 under MASE at any scale. See #950.
 - Lesson assessment measures how much worse a case became from its replay scores. A lesson passes only when the 95% upper bound of its harm rate is within the limit, so a few bad cases need a larger sample. A pass with some worse cases has its own verdict, `passed_bounded_harm`. See #953.
 - A replication run whose score is not a finite number counts as failed, and so does a threshold that is not finite. See #993.

@@ -208,7 +208,7 @@ func (s *evalState) patternDiscoverCausal(_ *starlark.Thread, _ *starlark.Builti
 		return nil, err
 	}
 	v, n := len(parsed), longestSeries(parsed)
-	if err := s.chargePattern(0, causal.DefaultMaxLag*v*v*(n+v*v*v)); err != nil {
+	if err := s.chargePattern(0, causal.DefaultMaxLag*causal.DefaultMaxLag*v*v*(n+v*v*v)); err != nil {
 		return nil, err
 	}
 	got, err := causal.DiscoverGraph(parsed, causal.DefaultMaxLag, causal.DefaultAlpha)
@@ -233,7 +233,7 @@ func (s *evalState) patternEstimateCausal(_ *starlark.Thread, _ *starlark.Builti
 	if err != nil {
 		return nil, err
 	}
-	if err := s.chargePattern(0, longestSeries(parsed)*64*(len(names)+1)*(len(names)+1)); err != nil {
+	if err := s.chargePattern(0, longestSeries(parsed)*(1024+64*(len(names)+1)*(len(names)+1))); err != nil {
 		return nil, err
 	}
 	got, err := causal.EstimateEffect(parsed, treatment, outcome, names)

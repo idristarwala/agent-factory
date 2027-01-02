@@ -11,6 +11,7 @@ const (
 	DefaultMaxLag = 3
 	DefaultAlpha  = 0.05
 	hardMaxRows   = 20000
+	graphMethod   = "lagged_partial_correlation"
 	// MaxVars is the most series one graph accepts.
 	MaxVars = 24
 )
@@ -22,6 +23,8 @@ type Edge struct {
 	Lag    int     `json:"lag"`
 	Corr   float64 `json:"corr"`
 	PValue float64 `json:"p_value"`
+	// AdjustedP accounts for every edge that was tested.
+	AdjustedP float64 `json:"adjusted_p_value"`
 }
 
 // Graph is a discovered causal graph.
@@ -40,6 +43,7 @@ type Effect struct {
 	Outcome     string       `json:"outcome"`
 	Estimate    float64      `json:"estimate"`
 	PValue      float64      `json:"p_value"`
+	Lag         int          `json:"lag"`
 	N           int          `json:"n"`
 	Refutations []Refutation `json:"refutations"`
 	Survived    bool         `json:"survived"`
@@ -54,7 +58,9 @@ type Refutation struct {
 	Detail   string  `json:"detail"`
 }
 
-// DiscoverGraph runs a PCMCI-style lagged partial-correlation search.
+// DiscoverGraph finds which series move ahead of others. It tests each lagged
+// pair with the past of the target and of the other series held constant, and
+// keeps the edges whose p-value, adjusted for every pair tested, is within alpha.
 func DiscoverGraph(series map[string][]float64, maxLag int, alpha float64) (Graph, error) {
 	if maxLag <= 0 {
 		maxLag = DefaultMaxLag
@@ -84,38 +90,20 @@ func DiscoverGraph(series map[string][]float64, maxLag int, alpha float64) (Grap
 		return Graph{}, fmt.Errorf("a causal graph accepts at most %d rows", hardMaxRows)
 	}
 	if n < maxLag+8 {
-		return Graph{Nodes: nodes, MaxLag: maxLag, Alpha: alpha, N: n, Method: "pcmci", Edges: []Edge{}}, nil
+		return Graph{Nodes: nodes, MaxLag: maxLag, Alpha: alpha, N: n, Method: graphMethod, Edges: []Edge{}}, nil
 	}
-	var edges []Edge
-	for lag := 1; lag <= maxLag; lag++ {
-		past := make([][]float64, len(nodes))
-		for i, name := range nodes {
-			past[i] = centered(series[name][:n-lag])
-		}
-		pastPast := make([][]float64, len(nodes))
-		for i := range nodes {
-			pastPast[i] = make([]float64, len(nodes))
-			for j := 0; j <= i; j++ {
-				pastPast[i][j] = dot(past[i], past[j])
-				pastPast[j][i] = pastPast[i][j]
-			}
-		}
-		for t, target := range nodes {
-			now := centered(series[target][lag:])
-			nowNow := dot(now, now)
-			pastNow := make([]float64, len(nodes))
-			for i := range nodes {
-				pastNow[i] = dot(past[i], now)
-			}
-			for s, source := range nodes {
-				if s == t {
-					continue
-				}
-				corr := partialCorr(pastPast, pastNow, nowNow, s, t)
-				p := corrPValue(corr, n-lag-(len(nodes)-2))
-				if p <= alpha && math.Abs(corr) >= 0.15 {
-					edges = append(edges, Edge{Source: source, Target: target, Lag: lag, Corr: round6(corr), PValue: round6(p)})
-				}
+	columns := make([][]float64, len(nodes))
+	for i, name := range nodes {
+		columns[i] = series[name]
+	}
+	edges := []Edge{}
+	if len(nodes) > 1 {
+		for _, test := range lagTests(columns, maxLag) {
+			if test.adjusted <= alpha && math.Abs(test.corr) >= 0.15 {
+				edges = append(edges, Edge{
+					Source: nodes[test.source], Target: nodes[test.target], Lag: test.lag,
+					Corr: round6(test.corr), PValue: round6(test.p), AdjustedP: round6(test.adjusted),
+				})
 			}
 		}
 	}
@@ -131,7 +119,7 @@ func DiscoverGraph(series map[string][]float64, maxLag int, alpha float64) (Grap
 		}
 		return edges[i].Lag < edges[j].Lag
 	})
-	return Graph{Edges: edges, Nodes: nodes, MaxLag: maxLag, Alpha: alpha, N: n, Method: "pcmci"}, nil
+	return Graph{Edges: edges, Nodes: nodes, MaxLag: maxLag, Alpha: alpha, N: n, Method: graphMethod}, nil
 }
 
 // EstimateEffect fits a linear backdoor model and runs placebo, random-cause, and subset refutations.
@@ -140,7 +128,8 @@ func EstimateEffect(series map[string][]float64, treatment, outcome string, cont
 }
 
 // EstimateEffectLag estimates the effect of treatment on outcome at the given lag.
-// A negative lag selects the lag in 0..DefaultMaxLag with the strongest absolute correlation.
+// A negative lag selects the lag in 0..DefaultMaxLag with the strongest absolute correlation,
+// and the p-values are then multiplied by the number of lags tried.
 // Controls are read at the time of the treatment, so nothing the treatment
 // causes is adjusted away.
 func EstimateEffectLag(series map[string][]float64, treatment, outcome string, controls []string, lag int) (Effect, error) {
@@ -155,7 +144,9 @@ func estimateEffect(series map[string][]float64, treatment, outcome string, cont
 	if len(y) == 0 || len(x) == 0 || len(y) != len(x) {
 		return Effect{}, fmt.Errorf("treatment and outcome series are required and aligned")
 	}
+	tried := 1.0
 	if lag < 0 {
+		tried = float64(min(DefaultMaxLag+1, len(x)))
 		lag = bestLag(x, y, DefaultMaxLag)
 	}
 	start := lag
@@ -177,11 +168,12 @@ func estimateEffect(series map[string][]float64, treatment, outcome string, cont
 	}
 	x, y = laggedColumn(x, lag, start), y[start:]
 	est, p := olsEffect(y, x, alignedControls)
-	out := Effect{Treatment: treatment, Outcome: outcome, Estimate: round6(est), PValue: round6(p), N: len(y), Controls: append([]string{}, controls...)}
-	placeboX := shuffleCopy(x)
-	placeboEst, _ := olsEffect(y, placeboX, alignedControls)
-	placeboPass := math.Abs(placeboEst) < math.Max(0.05, 0.4*math.Abs(est))
-	out.Refutations = append(out.Refutations, Refutation{Kind: "placebo_treatment", Estimate: round6(placeboEst), Passed: placeboPass, Detail: "shuffled treatment should collapse the effect"})
+	p = math.Min(1, p*tried)
+	out := Effect{Treatment: treatment, Outcome: outcome, Estimate: round6(est), PValue: round6(p), Lag: lag, N: len(y), Controls: append([]string{}, controls...)}
+	placeboEst, placeboP := placeboTest(residualize(x, alignedControls), residualize(y, alignedControls))
+	placeboP = math.Min(1, placeboP*tried)
+	placeboPass := placeboP <= DefaultAlpha
+	out.Refutations = append(out.Refutations, Refutation{Kind: "placebo_treatment", Estimate: round6(placeboEst), Passed: placeboPass, Detail: fmt.Sprintf("95%% of %d shuffled treatments had a smaller effect than this estimate; the real effect has placebo p=%.3f", placeboResamples, placeboP)})
 	randCtrl := randomCause(len(y))
 	withRand := append(append([][]float64{}, alignedControls...), randCtrl)
 	randEst, _ := olsEffect(y, x, withRand)
@@ -194,7 +186,7 @@ func estimateEffect(series map[string][]float64, treatment, outcome string, cont
 	subEst, _ := olsEffect(y[:half], x[:half], trimControls(alignedControls, half))
 	subPass := math.Abs(subEst-est) <= math.Max(0.1, 0.4*math.Abs(est)+0.05)
 	out.Refutations = append(out.Refutations, Refutation{Kind: "data_subset", Estimate: round6(subEst), Passed: subPass, Detail: "an 80% subset should recover a similar effect"})
-	out.Survived = placeboPass && randPass && subPass && p <= 0.1
+	out.Survived = placeboPass && randPass && subPass && p <= DefaultAlpha
 	return out, nil
 }
 
@@ -298,36 +290,6 @@ func CorrelationBaseline(series map[string][]float64, target string) []string {
 	return out
 }
 
-// partialCorr correlates the past of source s with the present of target t after
-// removing what the past of every other series explains. It works on sums of
-// products, so the rows are read once per lag instead of once per pair.
-func partialCorr(pastPast [][]float64, pastNow []float64, nowNow float64, s, t int) float64 {
-	var others []int
-	for i := range pastNow {
-		if i != s && i != t {
-			others = append(others, i)
-		}
-	}
-	a := make([][]float64, len(others))
-	withSource, withTarget := make([]float64, len(others)), make([]float64, len(others))
-	for i, oi := range others {
-		a[i] = make([]float64, len(others))
-		for j, oj := range others {
-			a[i][j] = pastPast[oi][oj]
-		}
-		withSource[i], withTarget[i] = pastPast[oi][s], pastNow[oi]
-	}
-	fitSource, fitTarget := solve(a, withSource), solve(a, withTarget)
-	xx := pastPast[s][s] - dot(fitSource, withSource)
-	yy := nowNow - dot(fitTarget, withTarget)
-	xy := pastNow[s] - dot(fitSource, withTarget)
-	// Rounding leaves a tiny remainder when the others explain a series fully.
-	if xx <= 1e-10*pastPast[s][s] || yy <= 1e-10*nowNow {
-		return 0
-	}
-	return math.Max(-1, math.Min(1, xy/math.Sqrt(xx*yy)))
-}
-
 func centered(xs []float64) []float64 {
 	m := mean(xs)
 	out := make([]float64, len(xs))
@@ -361,40 +323,20 @@ func residualize(y []float64, controls [][]float64) []float64 {
 	return out
 }
 
+// olsEffect returns the coefficient of x and its p-value with the controls held
+// constant.
 func olsEffect(y, x []float64, controls [][]float64) (float64, float64) {
-	cols := append([][]float64{x}, controls...)
-	beta := olsMulti(y, cols)
-	if len(beta) < 2 {
-		return 0, 1
+	rx, ry := residualize(x, controls), residualize(y, controls)
+	ssx, total := dot(rx, rx), dot(centered(x), centered(x))
+	if ssx <= 1e-12*total || total == 0 {
+		return 0, 1 // the controls leave nothing of the treatment to compare
 	}
-	resid := residualize(y, cols)
-	n := float64(len(y))
-	k := float64(len(cols) + 1)
-	sse := 0.0
-	for _, r := range resid {
-		sse += r * r
+	estimate := dot(rx, ry) / ssx
+	resid := make([]float64, len(y))
+	for i := range resid {
+		resid[i] = ry[i] - estimate*rx[i]
 	}
-	dof := n - k
-	if dof < 1 {
-		dof = 1
-	}
-	sigma2 := sse / dof
-	// Approximate se from treatment variance after controls.
-	rx := residualize(x, controls)
-	ssx := 0.0
-	for _, v := range rx {
-		ssx += v * v
-	}
-	if ssx == 0 {
-		return beta[1], 1
-	}
-	se := math.Sqrt(sigma2 / ssx)
-	if se == 0 {
-		return beta[1], 0
-	}
-	z := math.Abs(beta[1] / se)
-	p := math.Erfc(z / math.Sqrt2)
-	return beta[1], p
+	return estimate, effectPValue(estimate, rx, resid, len(controls)+2)
 }
 
 func olsMulti(y []float64, cols [][]float64) []float64 {
@@ -480,20 +422,6 @@ func pearson(xs, ys []float64) (float64, bool) {
 	return num / math.Sqrt(dx*dy), true
 }
 
-func corrPValue(r float64, n int) float64 {
-	if n < 4 {
-		return 1
-	}
-	if r > 0.999 {
-		r = 0.999
-	}
-	if r < -0.999 {
-		r = -0.999
-	}
-	z := 0.5 * math.Log((1+r)/(1-r)) * math.Sqrt(float64(n-3))
-	return math.Erfc(math.Abs(z) / math.Sqrt2)
-}
-
 func trimControls(cols [][]float64, n int) [][]float64 {
 	out := make([][]float64, len(cols))
 	for i, col := range cols {
@@ -502,18 +430,6 @@ func trimControls(cols [][]float64, n int) [][]float64 {
 			continue
 		}
 		out[i] = col[:n]
-	}
-	return out
-}
-
-func shuffleCopy(x []float64) []float64 {
-	out := append([]float64{}, x...)
-	// Deterministic Fisher-Yates with a fixed LCG so tests stay stable.
-	state := uint64(17)
-	for i := len(out) - 1; i > 0; i-- {
-		state = state*6364136223846793005 + 1
-		j := int(state % uint64(i+1))
-		out[i], out[j] = out[j], out[i]
 	}
 	return out
 }
@@ -556,7 +472,7 @@ func round6(v float64) float64 { return math.Round(v*1e6) / 1e6 }
 func (g Graph) GraphMap() map[string]any {
 	edges := make([]map[string]any, 0, len(g.Edges))
 	for _, e := range g.Edges {
-		edges = append(edges, map[string]any{"source": e.Source, "target": e.Target, "lag": e.Lag, "corr": e.Corr, "p_value": e.PValue})
+		edges = append(edges, map[string]any{"source": e.Source, "target": e.Target, "lag": e.Lag, "corr": e.Corr, "p_value": e.PValue, "adjusted_p_value": e.AdjustedP})
 	}
 	return map[string]any{"edges": edges, "nodes": g.Nodes, "max_lag": g.MaxLag, "alpha": g.Alpha, "n": g.N, "method": g.Method}
 }
@@ -568,7 +484,7 @@ func (e Effect) EffectMap() map[string]any {
 		refs = append(refs, map[string]any{"kind": r.Kind, "estimate": r.Estimate, "passed": r.Passed, "detail": r.Detail})
 	}
 	return map[string]any{
-		"treatment": e.Treatment, "outcome": e.Outcome, "estimate": e.Estimate, "p_value": e.PValue,
+		"treatment": e.Treatment, "outcome": e.Outcome, "estimate": e.Estimate, "p_value": e.PValue, "lag": e.Lag,
 		"n": e.N, "refutations": refs, "survived": e.Survived, "controls": e.Controls,
 	}
 }
