@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parents[1]
 sys.path.insert(0, str(ROOT))
 
-from harness.baselines import predict_baseline  # noqa: E402
+from harness.baselines import predict_baseline, support_baseline  # noqa: E402
 from harness.fake_provider import FakeProvider, reply_for, worker_answer  # noqa: E402
 from harness.metrics import load_jsonl, score_predictions  # noqa: E402
 from harness.seal import audit_transcripts, id_reveals_answer, strip_case  # noqa: E402
@@ -878,8 +878,12 @@ class OfflineHarnessTests(unittest.TestCase):
             team = after["domains"][0].get("team") or {}
             single = after["domains"][0].get("single") or {}
             self.assertFalse(team.get("unfinished"), team)
-            self.assertAlmostEqual(team.get("value"), 0.625)
-            self.assertAlmostEqual(single.get("value"), 1.0 / 6.0)
+            # The fake team answers with the keyword rule, and the fake single agent always says card_arrival.
+            holdout = load_jsonl(ROOT / "domains" / "support-routing" / "holdout.jsonl")
+            by_rule = [support_baseline(case, "card_arrival") == case["expected"] for case in holdout]
+            by_habit = [case["expected"] == "card_arrival" for case in holdout]
+            self.assertAlmostEqual(team.get("value"), sum(by_rule) / len(holdout))
+            self.assertAlmostEqual(single.get("value"), sum(by_habit) / len(holdout))
             self.assertGreater(team.get("value"), single.get("value"))
 
     def test_resume_from_each_stop_matches_an_uninterrupted_run(self) -> None:

@@ -378,6 +378,8 @@ def load_banking(path: Path) -> list[dict[str, str]]:
 
 
 def prepare_support() -> dict[str, Any]:
+    # Each sample starts from the same seed, so a change to one domain leaves the others alone.
+    RNG.seed(765)
     train_path = download(BANKING_TRAIN, CACHE / "banking77_train.csv")
     test_path = download(BANKING_TEST, CACHE / "banking77_test.csv")
     rows = load_banking(train_path) + load_banking(test_path)
@@ -474,6 +476,7 @@ def fetch_fda_labels() -> list[dict[str, Any]]:
 
 
 def prepare_extraction() -> dict[str, Any]:
+    RNG.seed(765)
     labels = fetch_fda_labels()
     RNG.shuffle(labels)
     cases = []
