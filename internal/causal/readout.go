@@ -200,29 +200,11 @@ func readParallel(rows []map[string]any, spec ReadoutSpec) (Readout, error) {
 	if len(left) > 0 {
 		out.Notes = append(out.Notes, fmt.Sprintf("%d units lack some periods and were left out; if the treatment is why they are missing, the lift is wrong", len(left)))
 	}
-	pairs := map[string]string{}
-	if spec.Pair != "" {
-		for _, row := range rows {
-			u, name := text(row[unit]), text(row[spec.Pair])
-			if old, known := pairs[u]; known && old != name {
-				return Readout{}, fmt.Errorf("%s is in two pairs", u)
-			}
-			pairs[u] = name
-		}
+	pairs, err := pairsOf(rows, unit, spec.Pair)
+	if err != nil {
+		return Readout{}, err
 	}
-	change := func(a, b, c int) (treated, control map[string]float64) {
-		treated, control = map[string]float64{}, map[string]float64{}
-		for i, u := range p.units {
-			v := mean(p.value[i][b:c]) - mean(p.value[i][a:b])
-			if arms[u] == treatmentGroup {
-				treated[u] = v
-			} else {
-				control[u] = v
-			}
-		}
-		return treated, control
-	}
-	treated, control := change(0, first, last)
+	treated, control := p.change(arms, 0, first, last)
 	if out.Lift, err = difference(treated, control, pairs, spec.Pair != ""); err != nil {
 		return Readout{}, err
 	}
@@ -241,14 +223,74 @@ func readParallel(rows []map[string]any, spec ReadoutSpec) (Readout, error) {
 		out.Notes = append(out.Notes, "one period before the test cannot show whether the groups already moved apart")
 		return out, nil
 	}
-	treated, control = change(0, first/2, first)
-	gap, err := difference(treated, control, pairs, spec.Pair != "")
+	check, err := p.before(arms, pairs, spec.Pair != "", first)
 	if err != nil {
 		return Readout{}, err
 	}
-	out.Before = &Refutation{Kind: "before_the_test", Estimate: gap.Estimate, Passed: gap.PValue > DefaultAlpha, Detail: "the groups moved alike before the test"}
-	if !out.Before.Passed {
-		out.Before.Detail = "the groups already moved apart before the test, so the lift is not the treatment alone"
+	out.Before = &check
+	return out, nil
+}
+
+// BeforeTest checks on the history alone whether two groups moved alike, so that a
+// plan can draw its groups again before anything is changed.
+func BeforeTest(rows []map[string]any, spec ReadoutSpec) (Refutation, error) {
+	arms, err := armsOf(rows, spec.Unit, spec)
+	if err != nil {
+		return Refutation{}, err
+	}
+	p, err := readPanel(rows, spec.Outcome, spec.Unit, spec.Time, "")
+	if err != nil {
+		return Refutation{}, err
+	}
+	p, _ = p.complete()
+	pairs, err := pairsOf(rows, spec.Unit, spec.Pair)
+	if err != nil {
+		return Refutation{}, err
+	}
+	if len(p.periods) < 2 {
+		return Refutation{}, fmt.Errorf("one period cannot show whether the groups moved alike")
+	}
+	return p.before(arms, pairs, spec.Pair != "", len(p.periods))
+}
+
+func (p panel) before(arms, pairs map[string]string, paired bool, periods int) (Refutation, error) {
+	treated, control := p.change(arms, 0, periods/2, periods)
+	gap, err := difference(treated, control, pairs, paired)
+	if err != nil {
+		return Refutation{}, err
+	}
+	out := Refutation{Kind: "before_the_test", Estimate: gap.Estimate, Passed: gap.PValue > DefaultAlpha, Detail: "the groups moved alike before the test"}
+	if !out.Passed {
+		out.Detail = "the groups already moved apart before the test, so the lift is not the treatment alone"
+	}
+	return out, nil
+}
+
+// change is how much each unit moved from periods a to b to periods b to c.
+func (p panel) change(arms map[string]string, a, b, c int) (treated, control map[string]float64) {
+	treated, control = map[string]float64{}, map[string]float64{}
+	for i, u := range p.units {
+		v := mean(p.value[i][b:c]) - mean(p.value[i][a:b])
+		if arms[u] == treatmentGroup {
+			treated[u] = v
+		} else {
+			control[u] = v
+		}
+	}
+	return treated, control
+}
+
+func pairsOf(rows []map[string]any, unit, column string) (map[string]string, error) {
+	out := map[string]string{}
+	if column == "" {
+		return out, nil
+	}
+	for _, row := range rows {
+		u, name := text(row[unit]), text(row[column])
+		if old, known := out[u]; known && old != name {
+			return nil, fmt.Errorf("%s is in two pairs", u)
+		}
+		out[u] = name
 	}
 	return out, nil
 }

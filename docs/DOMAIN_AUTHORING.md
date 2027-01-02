@@ -292,6 +292,21 @@ outcome_autonomy:
 
 `outcome_autonomy` stays opt-in. New finding types start as canaries. After `min_scored_outcomes` at or above `promote_score`, trust expands. Drift or a recent mean below `demote_score` demotes the type. Execute then requires a target that can undo. A canary slot is held only while the action is waiting for an outcome, and the cost cap counts spend inside `cost_window_hours`. The scheduler reads `metric_field` after `measure_after_hours` (default 1) and records the action outcome. Set `higher_is_better` on the domain; Execute refuses an action when the direction or the metric cannot be read. An `action_id` or `finding_id` from another domain is refused. Learned calibration and model choice apply to later forecasts. When a finding type's recent scores fall below the verification floor, that type is held to canary caps. A change that worsens holdout error is discarded.
 
+### Rollout limits
+
+`rollout` limits the changes that the factory makes because of a finding. Every limit is optional. These are the defaults:
+
+```yaml
+rollout:
+  materiality_usd: 1000
+  canary_share: 0.2
+  canary_units: 10
+  canary_cost_usd: 500
+  cost_usd: 5000
+```
+
+A canary changes at most `canary_share` of the units and at most `canary_units`, and needs at least two. In `autonomous` mode the arbiter judges every stage and nobody is asked. `destructive_policy: allow` does not skip that call, and `deny` refuses every rollout. In `hybrid` mode a person decides when the amount at stake or the cost reaches `materiality_usd`, or when the value is unknown. In `human_governed` mode a person signs off each stage.
+
 ## Governance and tool permissions
 
 `governance_mode` decides when a person must act:

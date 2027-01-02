@@ -250,3 +250,34 @@ func TestExperimentToolsPlanAndReadWithoutStartingAnything(t *testing.T) {
 		t.Fatal("a causal tool changed the data")
 	}
 }
+
+type proposalCatalog struct {
+	recordedCatalog
+	proposal map[string]any
+	history  []map[string]any
+}
+
+func (c *proposalCatalog) ProposeChange(_ context.Context, proposal map[string]any, history []map[string]any) (any, error) {
+	c.proposal, c.history = proposal, history
+	return map[string]any{"status": "proposed"}, nil
+}
+
+func TestProposeChangeReadsTheHistoryFromTheTables(t *testing.T) {
+	data, err := OpenRecords(map[string][]map[string]any{"sales": {{"store": "A", "units": 1}, {"store": "B", "units": 2}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &proposalCatalog{}
+	s := &Session{Data: data, Catalog: host}
+	args := map[string]any{"finding_id": "f", "table": "sales", "domain_id": "other", "history": []any{map[string]any{"store": "invented"}}}
+	if _, err := s.Call(context.Background(), ToolProposeChange, args); err != nil {
+		t.Fatal(err)
+	}
+	if len(host.history) != 2 || host.proposal["domain_id"] != nil || host.proposal["history"] != nil {
+		t.Fatalf("%v %v", host.proposal, host.history)
+	}
+	s.Catalog = &recordedCatalog{}
+	if _, err := s.Call(context.Background(), ToolProposeChange, args); err == nil {
+		t.Fatal("a run without a host took a proposal")
+	}
+}

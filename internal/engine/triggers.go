@@ -279,6 +279,9 @@ func (f *Factory) runSchedulerTick(lastMine *time.Time) {
 	if _, err := f.CloseAllOutcomeLoops(); err != nil {
 		slog.Error("outcome autonomy loop failed", "err", err)
 	}
+	if err := f.AdvanceRollouts(context.Background()); err != nil {
+		slog.Error("rollouts failed", "err", err)
+	}
 	if _, err := f.MonitorConfirmedPatterns(); err != nil {
 		slog.Error("pattern monitor failed", "err", err)
 	}

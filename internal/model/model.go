@@ -329,6 +329,7 @@ type Domain struct {
 	EdgeCompress                 EdgeCompressConfig     `json:"edge_compress,omitempty"`
 	WebSearch                    WebSearchConfig        `json:"web_search,omitempty"`
 	OutcomeAutonomy              OutcomeAutonomyConfig  `json:"outcome_autonomy,omitempty"`
+	Rollout                      RolloutPolicy          `json:"rollout,omitempty"`
 }
 
 // PersonRequired names answer conditions that must wait for a person.

@@ -202,6 +202,8 @@ func (s *Session) Call(ctx context.Context, name string, args map[string]any) (a
 		got, err = s.schemaCatalog(args)
 	case ToolRequestData:
 		got, err = s.requestData(args)
+	case ToolProposeChange:
+		got, err = s.proposeChange(ctx, args, lim)
 	default:
 		var handled bool
 		if got, handled, err = s.analyze(ctx, name, args, lim); !handled {

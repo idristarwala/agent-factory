@@ -90,6 +90,7 @@ Investigations can also be granted these tools. They read the tables of the run,
 | `build_entity_graph` | Link people, stores, or suppliers that share more than chance allows |
 | `list_sources`, `schema_catalog` | Show which sources exist, and the columns and joins of the loaded tables |
 | `request_data` | Record which missing data would settle a hypothesis. It fetches nothing |
+| `propose_change` | Propose a change that would fix a verified finding. It sends nothing |
 
 `GET /api/data-requests` lists the recorded requests. Source listings leave out addresses, credentials, and anything that looks like an answer key.
 
@@ -119,6 +120,41 @@ When the test is over, send its rows to `POST /api/outcomes/experiments`:
 ```
 
 The factory measures the lift itself. It records an outcome only when the interval leaves out zero and the groups moved alike before the test. The outcome compares the treated units with what they would have shown without the treatment. Set `reserved_from` to refuse a test that reaches into periods kept for final scoring.
+
+### Fix what was found
+
+A rollout turns a verified finding into a change, tries it on a few units, and undoes it when it does not help. Propose one with `POST /api/rollouts`, or let an agent do it with `propose_change`:
+
+```json
+{
+  "domain_id": "pricing",
+  "finding_id": "fnd_123",
+  "name": "Lower the price of SKU 42",
+  "target": "price_service",
+  "content": {"sku": "SKU-42", "price": 9.0},
+  "units_field": "stores",
+  "units": ["S01", "S02", "S03", "S04", "S05", "S06", "S07", "S08", "S09", "S10"],
+  "scope": {"sku": ["SKU-42"]},
+  "measure": {
+    "column": "gross_profit", "higher_is_better": true,
+    "unit": "store", "time": "day", "periods": 7, "min_effect_percent": 5
+  },
+  "history": [{"store": "S01", "day": "2026-03-01", "gross_profit": 412.5}],
+  "source": "daily_sales",
+  "simulation": {"price": {
+    "current_price": 10, "new_price": 9, "current_units": 120, "unit_cost": 5,
+    "elasticity": -2.4, "elasticity_se": 0.3, "periods": 7
+  }}
+}
+```
+
+- **Reason:** give a `simulation` of a price or a stock policy, a `treatment` with its `dose`, or the `experiment_id` of a verified test. The factory works each one out again. It rejects a change that loses profit, also when the change sells more, and one that costs more than it brings.
+- **Groups:** the factory picks matched pairs from `history`. One unit of each pair gets the change first, and the other keeps the old way until the end. The history needs about four times the `periods` of the test.
+- **Approval:** `governance_mode` decides who signs off. See [rollout limits](DOMAIN_AUTHORING.md#rollout-limits).
+- **Result:** the change goes to the other units after a clear gain. A loss, a worse `guards` metric, or an unclear canary undoes it. A clear result is stored as a verified outcome.
+- **Data:** `source` names a source of the domain that returns the same rows later. Without one, send them to `POST /api/rollouts/{id}/observe`.
+
+The target must be one of the `allowed_actions` and must support undo.
 
 ## Forecast a series
 

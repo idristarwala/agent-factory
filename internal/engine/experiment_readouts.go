@@ -29,6 +29,8 @@ type ExperimentReadoutInput struct {
 	FindingType    string `json:"finding_type,omitempty"`
 	FindingClaim   string `json:"finding_claim,omitempty"`
 	HigherIsBetter *bool  `json:"higher_is_better"`
+	// ActionID is the change that was measured, when the factory made it.
+	ActionID string `json:"-"`
 }
 
 // ExperimentReadout is a stored readout. OutcomeID is set when the lift was clear
@@ -115,7 +117,7 @@ func (f *Factory) RecordExperimentReadout(ctx context.Context, actorID string, i
 		without, with := got.Counterfactual, got.TreatedPost
 		out, err := f.RecordOutcome(actorID, OutcomeInput{
 			DomainID: in.DomainID, TargetField: in.Spec.Outcome, Actual: got.Lift.Estimate, ObservedAt: ended.Format(time.RFC3339),
-			IdempotencyKey: "experiment:" + hash, FindingID: in.FindingID, FindingType: in.FindingType, FindingClaim: in.FindingClaim,
+			IdempotencyKey: "experiment:" + hash, FindingID: in.FindingID, ActionID: in.ActionID, FindingType: in.FindingType, FindingClaim: in.FindingClaim,
 			PreMetric: &without, PostMetric: &with, HigherIsBetter: in.HigherIsBetter, VerificationIDs: []string{rec.ID},
 		})
 		if err != nil {

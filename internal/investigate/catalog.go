@@ -1,6 +1,7 @@
 package investigate
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -14,9 +15,10 @@ const (
 	ToolListSources   = "list_sources"
 	ToolSchemaCatalog = "schema_catalog"
 	ToolRequestData   = "request_data"
+	ToolProposeChange = "propose_change"
 )
 
-var catalogToolNames = []string{ToolListSources, ToolSchemaCatalog, ToolRequestData}
+var catalogToolNames = []string{ToolListSources, ToolSchemaCatalog, ToolRequestData, ToolProposeChange}
 
 // SourceInfo is one place data can come from. Loaded means that this run can read
 // its rows. It never carries an address, a query, or a credential.
@@ -56,13 +58,30 @@ type Catalog interface {
 	RequestData(DataRequest) (DataRequest, error)
 }
 
+// Proposer is a Catalog that also takes proposals for a change. A proposal changes
+// nothing by itself: the host checks it, and its own gates decide what is sent.
+type Proposer interface {
+	ProposeChange(ctx context.Context, proposal map[string]any, history []map[string]any) (any, error)
+}
+
 func catalogTools() []Tool {
-	text := map[string]any{"type": "string"}
+	text, number, yes := map[string]any{"type": "string"}, map[string]any{"type": "number"}, map[string]any{"type": "boolean"}
+	texts, free := map[string]any{"type": "array", "items": text}, map[string]any{"type": "object"}
+	metric := map[string]any{"column": text, "higher_is_better": yes}
 	return []Tool{
 		{ToolListSources, "List the data sources this domain may use: the tables of this run, and connected sources that are not loaded.", object(nil, map[string]any{})},
 		{ToolSchemaCatalog, "Show the columns of the loaded tables with their types, keys, time column, and the columns that join them. Pass source for one of them.", object(nil, map[string]any{"source": text})},
 		{ToolRequestData, "Record that a hypothesis cannot be settled with the data at hand, and which data would settle it. This does not fetch anything. Keep working with what there is.", object([]any{"hypothesis", "needed", "decides"}, map[string]any{
 			"hypothesis": text, "hypothesis_id": text, "needed": text, "source": text, "columns": map[string]any{"type": "array", "items": text}, "grain": text, "time_range": text, "decides": text,
+		})},
+		{ToolProposeChange, "Propose a change that would fix a verified finding. Without finding_id it lists the verified findings and the systems that can take a change. Give the history of the measured column from a table or a query, and a reason to expect a gain: a price or stock simulation with its costs, a treatment with its dose, or an experiment_id. The factory works the reason out again, refuses a change that sells more but loses profit, tries it on a few units first, and undoes it when it does not help. Nothing is sent by this call.", object(nil, map[string]any{
+			"finding_id": text, "name": text, "target": text, "content": free, "units_field": text, "units": texts, "scope": free,
+			"policy_effects": map[string]any{"type": "array", "items": object([]any{"conflict_group", "direction"}, map[string]any{"conflict_group": text, "direction": text, "parameter": text})},
+			"measure": object([]any{"column", "higher_is_better", "unit", "time", "periods", "min_effect_percent"}, map[string]any{
+				"column": text, "higher_is_better": yes, "unit": text, "time": text, "periods": map[string]any{"type": "integer"}, "min_effect_percent": number,
+				"guards": map[string]any{"type": "array", "items": object([]any{"column", "higher_is_better"}, metric)},
+			}),
+			"table": text, "query": text, "source": text, "simulation": free, "treatment": free, "dose": number, "experiment_id": text, "metric_worth_usd": number, "fixed_cost_usd": number, "cost_per_unit_usd": number,
 		})},
 	}
 }
@@ -214,6 +233,27 @@ func sharedKeys(a, b catalogTable) []string {
 }
 
 const maxRequestText = 1000
+
+func (s *Session) proposeChange(ctx context.Context, args map[string]any, lim Limits) (any, error) {
+	host, ok := s.Catalog.(Proposer)
+	if !ok {
+		return nil, fmt.Errorf("this run has nowhere to send a proposal")
+	}
+	var history []map[string]any
+	if cleanText(args["finding_id"]) != "" {
+		var err error
+		if history, err = s.inputRows(ctx, args, lim); err != nil {
+			return nil, err
+		}
+	}
+	proposal := map[string]any{}
+	for k, v := range args {
+		if k != "table" && k != "query" && k != "history" && k != "domain_id" {
+			proposal[k] = v
+		}
+	}
+	return host.ProposeChange(ctx, proposal, history)
+}
 
 func (s *Session) requestData(args map[string]any) (any, error) {
 	if s.Catalog == nil {

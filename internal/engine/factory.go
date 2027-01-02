@@ -249,6 +249,7 @@ type DefineInput struct {
 	EdgeCompress                 model.EdgeCompressConfig
 	WebSearch                    model.WebSearchConfig
 	OutcomeAutonomy              model.OutcomeAutonomyConfig
+	Rollout                      model.RolloutPolicy
 }
 
 func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
@@ -982,6 +983,7 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		EdgeCompress:        in.EdgeCompress,
 		WebSearch:           in.WebSearch,
 		OutcomeAutonomy:     normalizeOutcomeAutonomy(in.OutcomeAutonomy),
+		Rollout:             in.Rollout,
 	}
 	if in.TriageCascade != nil {
 		normalized, cascadeErr := observe.NormalizeTriageCascade(in.TriageCascade)
@@ -1317,7 +1319,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		TrustLadder: loaded.TrustLadder, Critic: loaded.Critic,
 		ToolGuardrail: loaded.ToolGuardrail, CommandPolicy: loaded.CommandPolicy,
 		EdgeCompress: loaded.EdgeCompress, WebSearch: loaded.WebSearch,
-		OutcomeAutonomy: loaded.OutcomeAutonomy,
+		OutcomeAutonomy: loaded.OutcomeAutonomy, Rollout: loaded.Rollout,
 	})
 	if err != nil {
 		return d, cfg, err

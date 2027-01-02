@@ -55,6 +55,18 @@ type OutcomeAutonomyConfig struct {
 	HigherIsBetter        *bool   `json:"higher_is_better,omitempty" yaml:"higher_is_better"`
 }
 
+// RolloutPolicy limits changes that are made because of a finding. Zero means the
+// default of internal/rollout.
+type RolloutPolicy struct {
+	// MaterialityUSD is where hybrid mode starts to ask a person.
+	MaterialityUSD float64 `json:"materiality_usd,omitempty" yaml:"materiality_usd"`
+	// CanaryShare and CanaryUnits cap how many units a first try may change.
+	CanaryShare   float64 `json:"canary_share,omitempty" yaml:"canary_share"`
+	CanaryUnits   int     `json:"canary_units,omitempty" yaml:"canary_units"`
+	CanaryCostUSD float64 `json:"canary_cost_usd,omitempty" yaml:"canary_cost_usd"`
+	CostUSD       float64 `json:"cost_usd,omitempty" yaml:"cost_usd"`
+}
+
 // OutcomeScore is one realized comparison of a forecast, finding, or action.
 type OutcomeScore struct {
 	ID              string         `json:"id"`
