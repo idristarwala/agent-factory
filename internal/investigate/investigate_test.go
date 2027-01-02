@@ -387,6 +387,24 @@ func TestHiddenColumnNamesDoNotFailTheAudit(t *testing.T) {
 	}
 }
 
+func TestAnInvestigatorStopsAtItsOwnLimit(t *testing.T) {
+	look := providers.Response{Usage: providers.Usage{TotalTokens: 100}, ToolCalls: []providers.ToolCall{{ID: "c", Function: providers.ToolCallFunction{Name: ToolListTables, Arguments: `{}`}}}}
+	own := AgentLimits{Reached: func(tokens int, _, _ float64) string {
+		if tokens >= 200 {
+			return "agent_max_tokens"
+		}
+		return ""
+	}}
+	session := &Session{Data: sampleDataset(t), Budget: &Budget{MaxCalls: 8}, Own: own}
+	got, err := session.Run(context.Background(), &scriptedProvider{turns: []providers.Response{look, look, look}}, "what stands out?", ToolNames())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Tokens != 200 || !got.Incomplete || !strings.Contains(got.Warning, "agent_max_tokens") {
+		t.Fatalf("%+v", got)
+	}
+}
+
 func TestUnreadableAnswerIsIncomplete(t *testing.T) {
 	data := sampleDataset(t)
 	session := &Session{Data: data, Budget: &Budget{MaxCalls: 8}, Limits: Limits{}}

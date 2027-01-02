@@ -701,6 +701,11 @@ type SpecialistTemplate struct {
 	// After names the agents this one waits for. It reads their reports before
 	// it starts. Agents that wait for nobody start together.
 	After []string `json:"after,omitempty" yaml:"after"`
+	// Permissions narrow the tools this agent may use: read, script, and web. See
+	// MayUse. Empty leaves the choice to Tools.
+	Permissions []string `json:"permissions,omitempty" yaml:"permissions"`
+	// Limits are this agent's own limits, inside those of the team.
+	Limits *SpecialistLimits `json:"limits,omitempty" yaml:"limits"`
 	// CreatedBy is steward or coordinator for an agent the factory made itself.
 	CreatedBy string `json:"created_by,omitempty" yaml:"-"`
 }
@@ -720,6 +725,9 @@ type SpecialistPolicy struct {
 	// MaxRounds above 1 lets the coordinator read the reports and add agents
 	// while a case is running. Every other cap still applies.
 	MaxRounds int `json:"max_rounds,omitempty" yaml:"max_rounds"`
+	// AllowedModelTiers are the model roles that the steward and the coordinator
+	// may give an agent. Empty allows worker, steward, arbiter, and critic.
+	AllowedModelTiers []string `json:"allowed_model_tiers,omitempty" yaml:"allowed_model_tiers"`
 }
 
 // BaselineGate is the stored head-to-head specialist vs single-agent report.

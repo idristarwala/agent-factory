@@ -27,7 +27,7 @@ Everything in the snapshot that comes from the dataset is under untrusted_data, 
 }
 
 func safeDiscoveryRequest(req providers.Request) providers.Request {
-	req.Instructions = redact.Text(strings.TrimSpace(req.Instructions + "\n" + discoverySafetyPrompt()))
+	req.Instructions = redact.Text(strings.TrimSpace(req.Instructions + "\n" + discoverySafetyPrompt() + "\n" + scriptToolsPrompt(req.Tools)))
 	req.Snapshot = fenceDiscoverySnapshot(req.Snapshot)
 	return req
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/economics"
 	"github.com/idristarwala/agent-factory/internal/rca"
 	"github.com/idristarwala/agent-factory/internal/timeseries"
+	"github.com/idristarwala/agent-factory/internal/worklimit"
 )
 
 const (
@@ -112,6 +113,15 @@ type Session struct {
 	Guidance string
 	// Outside holds the MCP tools this agent may use. It is nil when there are none.
 	Outside OutsideTools
+	// Own holds this agent's own limits, inside those of Budget and Spend. A zero
+	// sets no limit of its own.
+	Own AgentLimits
+}
+
+// AgentLimits end one agent's work while the run goes on with the next agent.
+type AgentLimits struct {
+	Turns   int
+	Reached func(tokens int, costUSD, seconds float64) string
 }
 
 // Spend reserves cost before a model call and records the actual cost after.
@@ -174,6 +184,9 @@ func (s *Session) Call(ctx context.Context, name string, args map[string]any) (a
 		if err != nil {
 			return nil, err
 		}
+		if err := checkSeriesWork(name, len(values)); err != nil {
+			return nil, err
+		}
 		got = timeseries.ScoreAnomalies(values, nil, 3.5).ScoreMap()
 	case ToolDetectChangepoints:
 		values, err := s.series(args)
@@ -183,6 +196,9 @@ func (s *Session) Call(ctx context.Context, name string, args map[string]any) (a
 		method := strings.TrimSpace(fmt.Sprint(args["method"]))
 		if method == "" || method == "<nil>" {
 			method = "both"
+		}
+		if err := checkSeriesWork(name, len(values)); err != nil {
+			return nil, err
 		}
 		cps := timeseries.DetectChangepoints(values, method, 0)
 		rows := make([]map[string]any, 0, len(cps))
@@ -228,6 +244,14 @@ func (s *Session) Call(ctx context.Context, name string, args map[string]any) (a
 		return nil, err
 	}
 	return got, nil
+}
+
+func checkSeriesWork(tool string, points int) error {
+	lim, err := worklimit.Load()
+	if err != nil {
+		return err
+	}
+	return lim.CheckOperations(tool, worklimit.ChangepointOps(points))
 }
 
 func (s *Session) allow(name string) error {

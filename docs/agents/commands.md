@@ -22,7 +22,7 @@ go vet ./...
 go test -race ./...
 ./agent-factory version
 ./agent-factory quickstart
-./agent-factory build --goal TEXT [--cases FILE] [--mode investigation] [--datasets FILE] [--min-skill N] [--spending-limit USD | --unlimited] [--max-tokens N] [--ask-me]
+./agent-factory build --goal TEXT [--cases FILE] [--mode investigation] [--datasets FILE] [--min-skill N] [--spending-limit USD | --unlimited] [--max-tokens N] [--team-limits LIST] [--ask-me]
 ./agent-factory build --resume BUILD_ID --spending-limit USD
 ./agent-factory serve --addr 127.0.0.1:8765
 ./agent-factory serve --addr 127.0.0.1:8765 --no-workers
@@ -90,6 +90,7 @@ python3 benchmarks/phase13/harness/pack_guard.py --binary ./agent-factory
 ./agent-factory load-domain examples/product-grouping
 ./agent-factory domain resolve examples/product-grouping --json
 ./agent-factory domain test examples/product-grouping
+./agent-factory domain waits product-grouping   # what can still wait for a person
 ./agent-factory --help
 python3 scripts/check_agent_docs.py
 python3 scripts/check_precheck.py

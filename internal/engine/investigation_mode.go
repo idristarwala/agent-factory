@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/discovery"
@@ -228,12 +229,15 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 		if len(granted) == 0 {
 			granted = d.PatternVocab.Tools
 		}
-		outside := f.agentOutsideTools(ctx, d, run.ID, agent.Tools, len(d.Specialists) == 0)
+		refused := func(tool string) bool { return !agent.MayUse(tool) }
+		granted = slices.DeleteFunc(slices.Clone(granted), refused)
+		outside := f.agentOutsideTools(ctx, d, run.ID, slices.DeleteFunc(slices.Clone(agent.Tools), refused), len(d.Specialists) == 0)
 		session := &investigate.Session{
 			Data: data, Budget: runBudget,
 			Limits: investigate.Limits{}, Granted: granted, Canaries: req.Canaries, Spend: spend, Guidance: d.Skill,
 			Catalog:     domainCatalog{f: f, domain: d, investigationID: run.ID},
 			Temperature: req.Temperature, Seed: req.ModelSeed,
+			Own: investigate.AgentLimits{Turns: agent.Limits.Turns(0), Reached: agent.Limits.Reached},
 		}
 		if outside != nil {
 			session.Outside = outside

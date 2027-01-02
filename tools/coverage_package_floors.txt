@@ -64,6 +64,7 @@ internal/timeseries 78.7
 internal/untrusted 88.5
 internal/webui 41.6
 internal/worker 82.4
+internal/worklimit 73.0
 pkg/factory 74.5
 pkg/target 37.3
 sdk/go 95.4

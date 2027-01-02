@@ -88,6 +88,13 @@ func TestBuildRejectsATokenLimitThatIsNotPositive(t *testing.T) {
 	}
 }
 
+func TestBuildRejectsATeamLimitItDoesNotKnow(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"build", "--goal", "Sort parcels", "--team-limits", "speed=3"}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), `unknown team limit "speed"`) {
+		t.Fatalf("code %d, stderr %s", code, stderr.String())
+	}
+}
+
 func TestUnknownCommandPointsToHelp(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := run([]string{"nope"}, &stdout, &stderr)

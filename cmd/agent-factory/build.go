@@ -32,6 +32,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	domain := fs.String("domain", "", "name for the new domain")
 	rounds := fs.Int("rounds", 0, "designs the steward may try, default 3")
 	agents := fs.Int("max-agents", 0, "most agents the steward may create, default 4")
+	teamLimits := fs.String("team-limits", "", "limits for the team, such as agents=6,turns=10,tokens=300000,model_tiers=worker|steward; default AGENT_FACTORY_TEAM_LIMITS")
 	minSkill := fs.Float64("min-skill", 0, "how much lower a numeric design's error must be than repeating today's value, default 0.10")
 	timeField := fs.String("time-field", "", "column that says when a past case happened; without it, names such as timestamp and date are tried")
 	splitBy := fs.String("split-by", "", "column, such as store_id, whose values may not be both in practice and among the held-back cases")
@@ -50,7 +51,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if strings.TrimSpace(*resume) == "" && strings.TrimSpace(*goal) == "" {
-		fmt.Fprintln(stderr, "usage: agent-factory build --goal TEXT [--cases FILE] [--answer COLUMN] [--rule TEXT] [--min-skill N] [--time-field COLUMN] [--split-by COLUMN] [--spending-limit USD | --unlimited] [--max-tokens N] [--ask-me] [--json]")
+		fmt.Fprintln(stderr, "usage: agent-factory build --goal TEXT [--cases FILE] [--answer COLUMN] [--rule TEXT] [--min-skill N] [--time-field COLUMN] [--split-by COLUMN] [--spending-limit USD | --unlimited] [--max-tokens N] [--team-limits LIST] [--ask-me] [--json]")
 		fmt.Fprintln(stderr, "       agent-factory build --resume BUILD_ID --spending-limit USD [--json]")
 		return 2
 	}
@@ -75,7 +76,12 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
-	in := engine.BuildSwarmInput{Goal: *goal, Rules: rules, DomainID: *domain, ActorID: "local", MaxRounds: *rounds, MaxAgents: *agents, MaxTokens: *tokens, MinSkill: *minSkill, TimeField: *timeField, SplitBy: *splitBy, SpendingLimit: *limit, UnlimitedSpending: *unlimited, Mode: *mode}
+	team, err := engine.ParseTeamLimits(*teamLimits)
+	if err != nil {
+		fmt.Fprintln(stderr, "--team-limits:", err)
+		return 2
+	}
+	in := engine.BuildSwarmInput{Goal: *goal, Rules: rules, DomainID: *domain, ActorID: "local", MaxRounds: *rounds, MaxAgents: *agents, Team: team, MaxTokens: *tokens, MinSkill: *minSkill, TimeField: *timeField, SplitBy: *splitBy, SpendingLimit: *limit, UnlimitedSpending: *unlimited, Mode: *mode}
 	if strings.TrimSpace(*datasets) != "" {
 		raw, err := os.ReadFile(*datasets)
 		if err != nil {
@@ -125,7 +131,6 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	var build model.SwarmBuild
-	var err error
 	if strings.TrimSpace(*resume) != "" {
 		if !limitSet {
 			fmt.Fprintln(stderr, "build --resume needs a new --spending-limit higher than what the build already spent")

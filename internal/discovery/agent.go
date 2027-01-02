@@ -256,7 +256,7 @@ func (l *Loop) queryDiscovery(ctx context.Context, plan DiscoveryQueryPlan, d mo
 		if err != nil {
 			return nil, plan, err
 		}
-		result, err := codemode.EvalPure(ctx, script, map[string]any{
+		result, err := l.evalDiscoveryScript(ctx, d, records, script, map[string]any{
 			"records":       typed,
 			"tables":        tables,
 			"table_schemas": schemaMaps,
@@ -316,7 +316,7 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 		return nil, fmt.Errorf("starlark discovery script produced an invalid result")
 	}
 	found := parseDiscoveryFindings(raw, plan)
-	if len(found) > 0 && len(records) > 0 && plan.Kind != "sql" && scriptIgnoresRecords(ctx, plan, d, req) {
+	if len(found) > 0 && len(records) > 0 && plan.Kind != "sql" && l.scriptIgnoresRecords(ctx, plan, d, req) {
 		// A script that names its findings without reading a row would repeat them
 		// on any holdout. Test those slices directly instead.
 		for i := range found {
@@ -340,8 +340,12 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 
 // scriptIgnoresRecords reports whether a script still returns findings when it
 // is given no rows at all.
-func scriptIgnoresRecords(ctx context.Context, plan DiscoveryQueryPlan, d model.Domain, req Request) bool {
-	found, err := (&Loop{}).ExecuteDiscoveryPlan(ctx, plan, d, req, []map[string]any{})
+func (l *Loop) scriptIgnoresRecords(ctx context.Context, plan DiscoveryQueryPlan, d model.Domain, req Request) bool {
+	probe := &Loop{}
+	if l != nil {
+		probe.Host = l.Host
+	}
+	found, err := probe.ExecuteDiscoveryPlan(ctx, plan, d, req, []map[string]any{})
 	return err == nil && len(found) > 0
 }
 
