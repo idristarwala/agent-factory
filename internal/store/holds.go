@@ -101,8 +101,8 @@ func (k *holdKeeper) close() {
 }
 
 func (s *Store) renewOwnHolds(now time.Time) error {
-	return s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`UPDATE reservations SET renewed_at = ? WHERE owner = ? AND status = 'reserved'`), clock.Format(now), s.holds.owner)
+	return s.Tx(func(tx *sql.Tx) error {
+		_, err := tx.Exec(s.q(`UPDATE reservations SET renewed_at = ? WHERE owner = ? AND status = 'reserved'`), clock.Format(now), s.holds.owner)
 		return err
 	})
 }
@@ -117,8 +117,8 @@ type abandonedHold struct{ id, tenant string }
 // every tenant, and returns how many holds it settled. A hold without a time
 // comes from an older version, which may still be running, so its time starts now.
 func (s *Store) SettleAbandonedHolds(now time.Time) (int, error) {
-	if err := s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`UPDATE reservations SET renewed_at = ? WHERE status = 'reserved' AND renewed_at = ''`), clock.Format(now))
+	if err := s.Tx(func(tx *sql.Tx) error {
+		_, err := tx.Exec(s.q(`UPDATE reservations SET renewed_at = ? WHERE status = 'reserved' AND renewed_at = ''`), clock.Format(now))
 		return err
 	}); err != nil {
 		return 0, err
