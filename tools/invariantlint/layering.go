@@ -67,7 +67,7 @@ var allowedImports = map[string]string{
 	"scorecard":   "errs",
 	"secrets":     "egress redact",
 	"source":      "egress model",
-	"steward":     "canonical domains errs ids images learning model providers redact",
+	"steward":     "canonical clock domains errs ids images learning model providers redact",
 	"store":       "canonical clock errs ids model redact secrets",
 	"streams":     "model store",
 	"supply":      "",
