@@ -69,18 +69,6 @@
 
 ### Security
 
-- An outside action is authorized once and sent at most once, also under concurrent calls. Sending again takes a new preview. An action that waits for a second approval can be withdrawn. See #984, #920.
-- Standing-permission limits count JSON numbers, written amounts such as `$1,234.50`, and negative amounts at their full size. An amount that cannot be read is refused. Pins are checked against the values a reviewer confirmed. See #920.
-- A standing permission can be granted only by a person who holds the action. `*` needs `owner` or `policy`. See #964.
-- The fresh-context critic calls a model with the evidence, and its facts are compared with the recorded values. No usable answer stops the action. An approval covers only the exact action that was reviewed. See #963.
-- The adversarial and cold verifiers approve only on a complete, readable approval. See #969.
-- Secrets are masked in tool inputs before the tool runs, and the injection guard also checks results that held a secret. The guard matches across line breaks. See #962, #979.
-- Secret scans and masks cover the same secrets, add Slack, GitHub, and AWS keys, and reach nested typed values. Streams hold a PEM block for at most 16 KiB. See #925, #983.
-- Every request of the shared outgoing client is checked against the address policy. See #982.
-- `db rotate-keys` replaces the data key, and wrapped keys are unwrapped once instead of on every read. See #981.
-- A case can use only its own domain's wiki. Reviewing a page and deleting personal data need authority, and an export refuses an unknown clearance. See #967.
-- Deciding a case keeps other tenants' review claims, releasing a claim needs a person, and proposal sets pass their done criteria before downstream cases start. See #980.
-- Signing out of the web app, or an expired session, clears all of that person's state and stream positions. See #975.
 - The prompt injection guard no longer believes a judge that answered after its time limit when the machine's timer runs late. It fails closed. See #785.
 
 ## 1.9.0 - 2026-12-31
