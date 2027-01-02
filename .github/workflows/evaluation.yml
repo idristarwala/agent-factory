@@ -8,10 +8,11 @@ on:
   schedule:
     - cron: "0 6 * * 1"
 
-# A new push to a pull request stops the checks of the previous push.
+# A new push to a pull request or to main stops the checks of the previous one.
+# Scheduled and manual runs always finish.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
   evaluate:
