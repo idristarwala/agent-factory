@@ -10,8 +10,10 @@ import (
 // causeTurns is how many turns an agent gets to explain what it found.
 const causeTurns = 3
 
-// maxCause is how long a finding may be once it also says why.
-const maxCause = 600
+// maxCause is how long the text on a cause may be.
+const maxCause = 400
+
+const causeLabel = ". Cause: "
 
 // explain gives the agent a few turns to find out why each supported finding
 // happens. While it tests, it is busy proving that something is wrong, and tends to
@@ -67,15 +69,17 @@ func (x *exploration) supportedBy(entry discoveryLedgerEntry) int {
 	return -1
 }
 
-// addCauses takes over what the agent says about the cause of a finding, when it
-// names the query that shows it. The tested numbers stay as they are.
+// addCauses puts what the agent says about the cause of a finding behind its text,
+// when it names the query that shows it. The text and the tested numbers stay, because
+// they are what the engine confirmed and the cause is not. A later cause replaces an
+// earlier one.
 func (x *exploration) addCauses(raw any, turn int) (int, error) {
 	taken, errs := 0, []error{}
 	for _, row := range hypothesisRows(raw) {
-		id, statement := asString(row["id"]), clipDiscoveryText(asString(row["statement"]), maxCause)
+		id, cause := asString(row["id"]), clipDiscoveryText(asString(row["cause"]), maxCause)
 		for i := range x.ledger.entries {
 			entry := &x.ledger.entries[i]
-			if entry.Status != ledgerSupported || !strings.EqualFold(entry.ID, id) || statement == "" {
+			if entry.Status != ledgerSupported || !strings.EqualFold(entry.ID, id) || cause == "" {
 				continue
 			}
 			at := x.supportedBy(*entry)
@@ -86,7 +90,9 @@ func (x *exploration) addCauses(raw any, turn int) (int, error) {
 				errs = append(errs, fmt.Errorf("the cause of %s was not taken over: give the query that shows it, exactly as you ran it", entry.ID))
 				continue
 			}
-			x.supported[at].Statement, entry.Hypothesis, entry.Round = statement, statement, turn
+			finding, _, _ := strings.Cut(x.supported[at].Statement, causeLabel)
+			x.supported[at].Statement = strings.TrimRight(finding, ". ") + causeLabel + cause
+			entry.Hypothesis, entry.Round = x.supported[at].Statement, turn
 			taken++
 		}
 	}
