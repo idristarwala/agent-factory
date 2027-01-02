@@ -238,6 +238,18 @@ commands:
 `
 }
 
+// ensureDatabaseDir creates the parent folder of a local SQLite file. A database
+// address is not a path: its parts can hold a password, so it never becomes a
+// folder name.
+func ensureDatabaseDir(dsn string) error {
+	path := strings.TrimPrefix(strings.TrimSpace(dsn), "sqlite:")
+	path, _, _ = strings.Cut(path, "?")
+	if path == "" || path == ":memory:" || strings.Contains(path, "://") || strings.HasPrefix(path, "file:") {
+		return nil
+	}
+	return os.MkdirAll(filepath.Dir(path), 0o755)
+}
+
 func dbPath() string {
 	if v := os.Getenv("DATABASE_URL"); v != "" {
 		return v
@@ -272,11 +284,9 @@ func openFactory(stderr io.Writer) (*engine.Factory, int) {
 		return nil, 1
 	}
 	db := dbPath()
-	if path := strings.TrimPrefix(db, "sqlite:"); !strings.Contains(path, "://") && !strings.HasPrefix(path, "file:") {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			fmt.Fprintln(stderr, err)
-			return nil, 1
-		}
+	if err := ensureDatabaseDir(db); err != nil {
+		fmt.Fprintln(stderr, err)
+		return nil, 1
 	}
 	f, err := engine.Open(db, providers.SelectFromEnv(), nil)
 	if err != nil {
@@ -358,7 +368,10 @@ func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTar
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	_ = os.MkdirAll(filepath.Dir(db), 0o755)
+	if err := ensureDatabaseDir(db); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	f, err := engine.Open(db, providers.SelectFromEnv(), nil)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -1699,7 +1712,6 @@ func runGenerality(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	_ = os.MkdirAll(filepath.Dir(dbPath()), 0o755)
 	f, code := openFactory(stderr)
 	if f == nil {
 		return code
@@ -1727,7 +1739,6 @@ func runLearningCurve(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	_ = os.MkdirAll(filepath.Dir(dbPath()), 0o755)
 	f, code := openFactory(stderr)
 	if f == nil {
 		return code

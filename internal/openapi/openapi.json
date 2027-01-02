@@ -2810,6 +2810,9 @@
                 "enabled": {
                   "type": "boolean"
                 },
+                "has_secret": {
+                  "type": "boolean"
+                },
                 "id": {
                   "type": "string"
                 },
@@ -2833,9 +2836,6 @@
                 },
                 "replay_window_seconds": {
                   "type": "integer"
-                },
-                "secret": {
-                  "type": "string"
                 }
               },
               "required": [

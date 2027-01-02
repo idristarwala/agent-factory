@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/idristarwala/agent-factory/internal/confine"
 	"github.com/idristarwala/agent-factory/internal/errs"
 )
 
@@ -631,15 +632,30 @@ func replicationFromRuns(runs []any) map[string]any {
 	return map[string]any{"n": fewest, "metrics": metrics}
 }
 
-func scorecardDir(version string) string {
-	if v := strings.TrimSpace(os.Getenv("AGENT_FACTORY_PROVEIT_SCORECARD")); v != "" {
-		return v
-	}
+// scorecardDir finds the directory of a published version. The version is one
+// path segment, and the directory must stay under the scorecards root even when
+// it is a symbolic link.
+func scorecardDir(version string) (string, error) {
+	version = strings.TrimSpace(version)
 	if version == "" || version == "latest" {
 		version = Version
 	}
 	version = strings.TrimPrefix(version, "v")
-	return filepath.Join(repoRootGuess(), "benchmarks", "proveit", "scorecards", "v"+version)
+	if err := confine.SafeSegment(version); err != nil {
+		return "", errs.Refuse("scorecard version is invalid")
+	}
+	if v := strings.TrimSpace(os.Getenv("AGENT_FACTORY_PROVEIT_SCORECARD")); v != "" {
+		return v, nil
+	}
+	root := filepath.Join(repoRootGuess(), "benchmarks", "proveit", "scorecards")
+	dir := filepath.Join(root, "v"+version)
+	if _, err := os.Lstat(dir); err != nil {
+		return dir, nil // nothing to read, so the caller reports it as missing
+	}
+	if _, err := confine.Path(root, "v"+version); err != nil {
+		return "", err
+	}
+	return dir, nil
 }
 
 func ScanPublication(root string) []string {
@@ -685,7 +701,11 @@ func readNormalized(path string) (string, error) {
 func Verify(dir, expectedCommit string, requireGates bool) []string {
 	var errors []string
 	if dir == "" {
-		dir = scorecardDir("")
+		found, err := scorecardDir("")
+		if err != nil {
+			return []string{err.Error()}
+		}
+		dir = found
 	}
 	for _, name := range scorecardRequired {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
@@ -821,7 +841,10 @@ func readCSVFile(path string) ([]map[string]string, error) {
 
 // Load reads a published scorecard directory.
 func Load(version string) (map[string]any, error) {
-	dir := scorecardDir(version)
+	dir, err := scorecardDir(version)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := os.Stat(filepath.Join(dir, "scorecard.json")); err != nil {
 		return nil, errs.NewNotFound("proveit scorecard " + version)
 	}

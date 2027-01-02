@@ -661,14 +661,16 @@ type MemoryEmbedding struct {
 	CreatedAt       string    `json:"created_at"`
 }
 
-// TriggerSpec is a domain-declared schedule or signed webhook.
+// TriggerSpec is a domain-declared schedule or signed webhook. Domain files may
+// set Secret, but it is never written back out. See trigger_spec.go.
 type TriggerSpec struct {
 	ID              string         `json:"id" yaml:"id"`
 	Kind            string         `json:"kind" yaml:"kind"`
 	Enabled         *bool          `json:"enabled,omitempty" yaml:"enabled"`
 	Cron            string         `json:"cron,omitempty" yaml:"cron"`
 	IntervalSeconds int            `json:"interval_seconds,omitempty" yaml:"interval_seconds"`
-	Secret          string         `json:"secret,omitempty" yaml:"secret"`
+	Secret          string         `json:"-" yaml:"secret"`
+	HasSecret       bool           `json:"has_secret,omitempty" yaml:"-"`
 	ItemID          string         `json:"item_id,omitempty" yaml:"item_id"`
 	Input           map[string]any `json:"input,omitempty" yaml:"input"`
 	ReplayWindowSec int            `json:"replay_window_seconds,omitempty" yaml:"replay_window_seconds"`
