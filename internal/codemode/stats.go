@@ -459,7 +459,11 @@ func (s *evalState) statGroupBy(_ *starlark.Thread, _ *starlark.Builtin, args st
 		if err != nil || !found {
 			return nil, fmt.Errorf("group_by key %s is missing", key)
 		}
-		label := fmt.Sprint(fromStarlark(kv))
+		keyValue, err := s.fromStarlark(kv)
+		if err != nil {
+			return nil, fmt.Errorf("group_by key %s: %w", key, err)
+		}
+		label := fmt.Sprint(keyValue)
 		counts[label]++
 		if measure == "" {
 			continue
