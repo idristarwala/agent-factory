@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 
@@ -162,7 +163,7 @@ func cleanDiscoveryText(text string, untrusted bool) string {
 		return text
 	}
 	if hits := checks.ScanInjection(text); len(hits) > 0 {
-		text = checks.ApplyToolResultGuardrail(nil, checks.InjectionConfig{Enabled: true, Action: checks.InjectionActionRedact}, "discovery", text, nil).Output
+		text = checks.ApplyToolResultGuardrail(context.Background(), checks.InjectionConfig{Enabled: true, Action: checks.InjectionActionRedact}, "discovery", text, nil).Output
 	}
 	// Removing one marker can join the pieces of another.
 	for strings.Contains(text, untrustedOpen) || strings.Contains(text, untrustedClose) {
