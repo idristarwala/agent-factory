@@ -37,6 +37,9 @@ func ReconcileMinT(nodes []HierarchyNode, nonNeg bool) (ReconcileResult, error) 
 		if len(n.Forecast) != horizon {
 			return ReconcileResult{}, fmt.Errorf("all node forecasts must share a horizon")
 		}
+		if _, ok := index[n.ID]; ok {
+			return ReconcileResult{}, fmt.Errorf("node id %s appears more than once", n.ID)
+		}
 		index[n.ID] = i
 	}
 	children := map[string][]string{}
@@ -48,6 +51,9 @@ func ReconcileMinT(nodes []HierarchyNode, nonNeg bool) (ReconcileResult, error) 
 			}
 			children[n.Parent] = append(children[n.Parent], n.ID)
 		}
+	}
+	if id := cyclicNode(nodes, index); id != "" {
+		return ReconcileResult{}, fmt.Errorf("hierarchy has a cycle through %s", id)
 	}
 	for _, n := range nodes {
 		if len(children[n.ID]) == 0 {
@@ -129,6 +135,28 @@ func ReconcileMinT(nodes []HierarchyNode, nonNeg bool) (ReconcileResult, error) 
 		Engine: EngineGoFallback, Method: "mint_ols", Coherent: maxGap < 1e-6,
 		MaxAbsGap: maxGap, Forecasts: out, NonNeg: nonNeg, Fallback: true,
 	}, nil
+}
+
+// cyclicNode returns a node that is its own ancestor, or "". A node has one
+// parent, so walking up from each node visits every node once in total.
+func cyclicNode(nodes []HierarchyNode, index map[string]int) string {
+	walk := make([]int, len(nodes)) // the walk that first reached each node
+	for start := range nodes {
+		for i := start; ; {
+			if walk[i] == start+1 {
+				return nodes[i].ID
+			}
+			if walk[i] != 0 {
+				break
+			}
+			walk[i] = start + 1
+			if nodes[i].Parent == "" {
+				break
+			}
+			i = index[nodes[i].Parent]
+		}
+	}
+	return ""
 }
 
 func coherenceGap(nodes []HierarchyNode, children map[string][]string, fc map[string][]float64, h int) float64 {

@@ -112,6 +112,11 @@ func pitObserved(args map[string]any) ([]float64, []float64, CutoffResult, error
 			return nil, nil, CutoffResult{}, err
 		}
 	}
+	if args["timestamps"] != nil {
+		if stamps, err = parseTimestamps(args["timestamps"], len(values)); err != nil {
+			return nil, nil, CutoffResult{}, err
+		}
+	}
 	asOf := strings.TrimSpace(fmt.Sprint(args["as_of"]))
 	if asOf == "<nil>" {
 		asOf = ""
@@ -147,6 +152,33 @@ func pitObserved(args map[string]any) ([]float64, []float64, CutoffResult, error
 		return nil, nil, cut, fmt.Errorf("no observations remain at or before the cutoff")
 	}
 	return cut.Values, inventory, cut, nil
+}
+
+// parseTimestamps reads one timestamp per value, for callers that pass values
+// as plain numbers.
+func parseTimestamps(raw any, n int) ([]string, error) {
+	var out []string
+	switch list := raw.(type) {
+	case []string:
+		out = list
+	case []any:
+		for _, item := range list {
+			ts, ok := item.(string)
+			if !ok {
+				return nil, fmt.Errorf("timestamps must be text")
+			}
+			out = append(out, ts)
+		}
+	default:
+		return nil, fmt.Errorf("timestamps must be an array")
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	if len(out) != n {
+		return nil, fmt.Errorf("timestamps has %d entries and the series has %d values", len(out), n)
+	}
+	return out, nil
 }
 
 func imputedHistory(observed, inventory []float64) ([]float64, []StockoutWindow) {
@@ -257,10 +289,6 @@ func toolBacktest(args map[string]any) (any, error) {
 	}
 	horizon := intArg(args["horizon"], 8)
 	requestedPeriod := intArg(args["period"], 0)
-	period := requestedPeriod
-	if period <= 0 {
-		period = DetectPeriod(observed)
-	}
 	origins := intArg(args["origins"], 3)
 	if origins < 1 {
 		origins = 1
@@ -270,7 +298,7 @@ func toolBacktest(args map[string]any) (any, error) {
 	if isAutoModel(requested) {
 		model = "auto"
 	}
-	minTrain := intArg(args["min_train"], max(period*2, 12))
+	minTrain := intArg(args["min_train"], max(requestedPeriod*2, 12))
 	if minTrain >= len(observed) {
 		minTrain = max(4, len(observed)/2)
 	}
@@ -283,6 +311,7 @@ func toolBacktest(args map[string]any) (any, error) {
 	leak := 0
 	used := 0
 	censoredHoldout := 0
+	period := requestedPeriod // the newest fold's period when none was given
 	for o := 0; o < origins; o++ {
 		end := len(observed) - horizon - o*step
 		if end < minTrain {
@@ -297,7 +326,11 @@ func toolBacktest(args map[string]any) (any, error) {
 		// cannot borrow the held-back actuals.
 		train, actual := inventoryFold(observed, inventory, end, horizon)
 		foldModel := model
-		foldPeriod := period
+		// The held-back actuals must not influence the period either.
+		foldPeriod := requestedPeriod
+		if foldPeriod <= 0 {
+			foldPeriod = DetectPeriod(train)
+		}
 		if model == "auto" {
 			// Nested selection sees the same observed window and aligned stock.
 			// Backtest points are clipped, so selection scores clipped forecasts.
@@ -306,9 +339,6 @@ func toolBacktest(args map[string]any) (any, error) {
 				foldInventory = inventory[:end]
 			}
 			foldModel = ChooseAutoModel(observed[:end], foldInventory, horizon, requestedPeriod, true).Model
-			if requestedPeriod <= 0 {
-				foldPeriod = DetectPeriod(train)
-			}
 		}
 		point := clipNonNeg(forecastCandidate(foldModel, train, horizon, foldPeriod, DetectPeriods(train)))
 		scoredActual, scoredPoint, skipped := observedHoldout(actual, point, observed, stock, end)
@@ -318,14 +348,18 @@ func toolBacktest(args map[string]any) (any, error) {
 		}
 		qs := residualQuantiles(train, point, []float64{0.1, 0.5, 0.9})
 		qmap := observedQuantiles(qs, actual, observed, stock, end)
-		mase := MASE(scoredActual, scoredPoint, train, period)
+		mase := MASE(scoredActual, scoredPoint, train, foldPeriod)
 		wql := WQL(scoredActual, qmap)
 		maseSum += mase
 		wqlSum += wql
 		used++
+		if period <= 0 {
+			period = foldPeriod
+		}
 		fold := map[string]any{
 			"origin": end, "mase": round6(mase), "wql": round6(wql),
 			"train_n": len(train), "horizon": horizon, "censored_holdout": skipped,
+			"period": foldPeriod,
 		}
 		if model == "auto" {
 			fold["selected"] = foldModel
@@ -524,22 +558,23 @@ func toolIntermittent(args map[string]any) (any, error) {
 }
 
 func toolImpute(args map[string]any) (any, error) {
-	sales, _, err := ParseSeries(firstArg(args, "sales", "values"))
+	cutArgs := map[string]any{"values": firstArg(args, "sales", "values")}
+	for _, key := range []string{"timestamps", "inventory", "as_of", "cutoff_index", "refuse_future"} {
+		cutArgs[key] = args[key]
+	}
+	// Later sales would otherwise fill an earlier stockout.
+	sales, stock, cut, err := pitObserved(cutArgs)
 	if err != nil {
 		return nil, err
 	}
-	inv, _, err := ParseSeries(args["inventory"])
-	if err != nil {
+	if len(stock) != len(sales) {
 		return nil, fmt.Errorf("inventory is required for stockout imputation")
-	}
-	stock, err := stockForSales(sales, inv)
-	if err != nil {
-		return nil, err
 	}
 	imputed, windows, flags := ImputeStockouts(sales, stock)
 	return map[string]any{
 		"engine": EngineGoFallback, "fallback": true, "imputed": imputed,
 		"windows": windows, "censored": flags, "n_windows": len(windows),
+		"cutoff": cut, "leakage_events": cut.LeakageEvents,
 	}, nil
 }
 
@@ -737,13 +772,6 @@ func periodStock(series, inventory []float64) ([]float64, error) {
 	default:
 		return nil, inventoryShapeError(len(inventory), len(series))
 	}
-}
-
-// stockForSales aligns inventory to a sales series for stockout imputation.
-// Sales stay the period flows, so inventory may match that length or hold one
-// extra boundary level. A longer sales series is not treated as stock levels.
-func stockForSales(sales, inventory []float64) ([]float64, error) {
-	return periodStock(sales, inventory)
 }
 
 func inventoryShapeError(invN, seriesN int) error {

@@ -20,6 +20,8 @@ func (f *Factory) forecastBuiltinTools() []registeredTool {
 	numberSeries := func() map[string]any {
 		return map[string]any{"type": "array", "items": map[string]any{"type": "number"}}
 	}
+	timestamps := map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "The time of each value, such as 2026-01-31. Required with as_of."}
+	asOf := map[string]any{"type": "string", "description": "Use only values at or before this time. Needs timestamps."}
 	schemaValues := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
@@ -30,7 +32,8 @@ func (f *Factory) forecastBuiltinTools() []registeredTool {
 			"period":        map[string]any{"type": "integer"},
 			"model":         map[string]any{"type": "string"},
 			"backend":       map[string]any{"type": "string"},
-			"as_of":         map[string]any{"type": "string"},
+			"timestamps":    timestamps,
+			"as_of":         asOf,
 			"cutoff_index":  map[string]any{"type": "integer"},
 			"refuse_future": map[string]any{"type": "boolean"},
 			"quantiles":     numberSeries(),
@@ -46,9 +49,11 @@ func (f *Factory) forecastBuiltinTools() []registeredTool {
 		builtinTool(forecast.ToolImputeStockouts, "Flag zero-sales with zero-inventory windows and impute censored demand before fitting.", map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"sales":     map[string]any{"type": "array", "items": map[string]any{"type": "number"}},
-				"values":    map[string]any{"type": "array", "items": map[string]any{"type": "number"}},
-				"inventory": map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "description": "Stock for the same periods, or one more level than sales when a level is recorded at each end of a period."},
+				"sales":      map[string]any{"type": "array", "items": map[string]any{"type": "number"}},
+				"values":     map[string]any{"type": "array", "items": map[string]any{"type": "number"}},
+				"inventory":  map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "description": "Stock for the same periods, or one more level than sales when a level is recorded at each end of a period."},
+				"timestamps": timestamps, "as_of": asOf,
+				"cutoff_index": map[string]any{"type": "integer"}, "refuse_future": map[string]any{"type": "boolean"},
 			},
 		}),
 		builtinTool(forecast.ToolReconcileHierarchy, "Reconcile hierarchical forecasts with MinT OLS and optional non-negativity so children sum to parents.", map[string]any{
