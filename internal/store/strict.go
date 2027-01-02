@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -261,14 +262,18 @@ func (s *Store) EnqueueWork(tx *sql.Tx, item model.WorkItem) error {
 func (s *Store) ClaimWork(workerID, token, now, leaseUntil string) (*model.WorkItem, error) {
 	var claimed *model.WorkItem
 	err := s.Tx(func(tx *sql.Tx) error {
-		query := `SELECT id, case_id, kind, status, fencing_token, worker_id, lease_until, attempts, next_attempt_at, created_at
+		query := `SELECT id, case_id, kind, status, fencing_token, worker_id, lease_until, attempts, next_attempt_at, created_at, COALESCE(tenant_id, '')
 			FROM work_queue
 			WHERE (status = 'ready' OR (status = 'leased' AND lease_until IS NOT NULL AND lease_until < ?))
 			AND (next_attempt_at IS NULL OR next_attempt_at <= ?)`
 		args := []any{now, now}
-		if clause, extra := s.tenantClause(""); clause != "" {
-			query += clause
-			args = append(args, extra...)
+		// A tenant-bound view claims only that tenant. The unbound process store
+		// claims every tenant so the worker pool can dispatch WithTenant.
+		if s.tenantBound {
+			if clause, extra := s.tenantClause(""); clause != "" {
+				query += clause
+				args = append(args, extra...)
+			}
 		}
 		query += `
 			ORDER BY created_at, id`
@@ -287,10 +292,14 @@ func (s *Store) ClaimWork(workerID, token, now, leaseUntil string) (*model.WorkI
 		item.LeaseUntil = leaseUntil
 		item.Attempts++
 		if _, err := tx.Exec(s.q(`UPDATE work_queue SET status = ?, worker_id = ?, fencing_token = ?, lease_until = ?, attempts = ? WHERE id = ? AND COALESCE(tenant_id, '') = ?`),
-			item.Status, item.WorkerID, item.FencingToken, item.LeaseUntil, item.Attempts, item.ID, s.currentTenantID()); err != nil {
+			item.Status, item.WorkerID, item.FencingToken, item.LeaseUntil, item.Attempts, item.ID, item.TenantID); err != nil {
 			return err
 		}
-		if err := s.PutTx(tx, "work", item.ID, item); err != nil {
+		writer := s
+		if !s.tenantBound {
+			writer = s.For(WithTenant(context.Background(), item.TenantID))
+		}
+		if err := writer.PutTx(tx, "work", item.ID, item); err != nil {
 			return err
 		}
 		claimed = &item
@@ -657,7 +666,7 @@ func (s *Store) execFencedWork(tx *sql.Tx, query string, args ...any) (int64, er
 func scanWork(row *sql.Row) (model.WorkItem, error) {
 	var item model.WorkItem
 	var fence, worker, lease, next sql.NullString
-	err := row.Scan(&item.ID, &item.CaseID, &item.Kind, &item.Status, &fence, &worker, &lease, &item.Attempts, &next, &item.CreatedAt)
+	err := row.Scan(&item.ID, &item.CaseID, &item.Kind, &item.Status, &fence, &worker, &lease, &item.Attempts, &next, &item.CreatedAt, &item.TenantID)
 	item.FencingToken = fence.String
 	item.WorkerID = worker.String
 	item.LeaseUntil = lease.String

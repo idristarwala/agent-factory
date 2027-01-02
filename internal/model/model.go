@@ -1534,6 +1534,7 @@ type WorkItem struct {
 	Attempts      int    `json:"attempts"`
 	NextAttemptAt string `json:"next_attempt_at,omitempty"`
 	CreatedAt     string `json:"created_at"`
+	TenantID      string `json:"tenant_id,omitempty"`
 }
 
 type Event struct {
