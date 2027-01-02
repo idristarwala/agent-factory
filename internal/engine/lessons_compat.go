@@ -584,8 +584,8 @@ func (f *Factory) recordShadowProposalTx(tx *sql.Tx, d model.Domain, c model.Cas
 func (f *Factory) rememberForecastModel(caseID string, result any) {
 	f.lessons().RememberForecastModel(caseID, result)
 }
-func (f *Factory) rememberReplicationHoldout(subjectID string, evidence ReplicationEvidence) {
-	f.lessons().RememberReplicationHoldout(subjectID, evidence)
+func (f *Factory) rememberReplicationHoldout(domainID, subjectID string, evidence ReplicationEvidence) {
+	f.lessons().RememberReplicationHoldout(domainID, subjectID, evidence)
 }
 func (f *Factory) replayAnswer(ctx context.Context, c model.Case, d model.Domain, cfg model.Configuration, candidate *model.Lesson) (any, error) {
 	return f.lessons().ReplayAnswer(ctx, c, d, cfg, candidate)

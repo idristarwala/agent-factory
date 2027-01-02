@@ -443,12 +443,7 @@ func (s *Service) TestRules(ctx context.Context, d model.Domain, design steward.
 	if err != nil {
 		return false, err
 	}
-	discovered := 0
-	for _, rule := range rules {
-		if rule.Source == model.RuleDiscovered && rule.About != "" && rule.State != model.LessonClosed {
-			discovered++
-		}
-	}
+	discovered := discoveredRules(rules)
 	for _, rule := range rules {
 		isNew := ruleState(rule) == model.RuleTesting
 		isOn := rule.State == model.LessonActive && rule.About != "" && rule.About != model.RuleAboutTeam
@@ -485,6 +480,18 @@ func (s *Service) TestRules(ctx context.Context, d model.Domain, design steward.
 		}
 	}
 	return true, nil
+}
+
+// discoveredRules counts the rules the factory tried by itself. It is at least
+// one, because the chance of a lucky rule is shared out over them.
+func discoveredRules(rules []model.Lesson) int {
+	n := 0
+	for _, rule := range rules {
+		if rule.Source == model.RuleDiscovered && rule.State != model.LessonClosed {
+			n++
+		}
+	}
+	return max(n, 1)
 }
 
 func casesFor(rule model.Lesson, design steward.Design) []steward.Case {
@@ -682,10 +689,13 @@ func (s *Service) LearnInBackground(ctx context.Context) {
 		return
 	}
 	pending, err := s.PendingFeedback()
-	if err != nil || (len(pending) == 0 && time.Since(s.shared().learnedAt) < learnEvery) {
+	if err != nil {
 		return
 	}
-	s.shared().learnedAt = time.Now()
+	waiting := map[string]bool{}
+	for _, fb := range pending {
+		waiting[s.FeedbackDomain(fb)] = true
+	}
 	designs, err := s.Host.ListKind("swarm_design")
 	if err != nil {
 		slog.Error("rule learning failed", "err", err)
@@ -693,13 +703,27 @@ func (s *Service) LearnInBackground(ctx context.Context) {
 	}
 	for _, raw := range designs {
 		design, err := decode[steward.Design](raw)
-		if err != nil || design.Draft.Skill == "" || ctx.Err() != nil {
+		if err != nil || design.Draft.Skill == "" || ctx.Err() != nil || !s.learningDue(design.DomainID, waiting[design.DomainID]) {
 			continue
 		}
 		if _, err := s.LearnRulesNow(ctx, design.DomainID, false); err != nil {
 			slog.Error("rule learning failed", "domain", design.DomainID, "err", err)
 		}
 	}
+}
+
+// learningDue says whether a domain may learn now, and if so starts its interval
+// again. Each tenant and domain has its own interval.
+func (s *Service) learningDue(domainID string, feedback bool) bool {
+	key := stateKey{tenant: s.tenant(), domain: domainID}
+	st := s.shared()
+	st.learnedMu.Lock()
+	defer st.learnedMu.Unlock()
+	if !feedback && time.Since(st.learnedAt[key]) < learnEvery {
+		return false
+	}
+	st.learnedAt[key] = time.Now()
+	return true
 }
 
 // StartLearning is LearnRules in the background. The rules list shows the result.

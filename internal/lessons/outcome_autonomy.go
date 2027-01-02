@@ -475,12 +475,22 @@ func (s *Service) ApplyTrustFromScores(d model.Domain, findingType string) (mode
 	if want != model.TrustLevelDemoted && rec.Level == model.TrustLevelDemoted && rec.RecentMean >= cfg.PromoteScore && rec.ScoredOutcomes >= cfg.MinScoredOutcomes {
 		want = model.TrustLevelCanary
 	}
-	rec.BlastRadiusCap, rec.CostCapUSD = capsForLevel(cfg, want)
-	if rec.LiveActions >= rec.BlastRadiusCap || rec.SpentUSD >= rec.CostCapUSD {
-		rec.ExpansionHalted = true
-		rec.BlastRadiusCap, rec.CostCapUSD = capsForLevel(cfg, rec.Level)
+	// The caps of the new level apply only once the promotion has gone through.
+	rec.BlastRadiusCap, rec.CostCapUSD = capsForLevel(cfg, from)
+	if err := s.RefreshExpansionHalt(d, &rec); err != nil {
+		return rec, err
 	}
 	promote := trustRank(want) > trustRank(from)
+	if promote && rec.ExpansionHalted {
+		rec.PendingLevel = want
+		if err := s.SaveTrust(rec); err != nil {
+			return rec, err
+		}
+		return rec, s.AppendOutcomeAudit(model.OutcomeAuditEntry{
+			DomainID: d.ID, Kind: "trust_blocked", FindingType: findingType, TrustFrom: from, TrustTo: want,
+			Detail: map[string]any{"reason": "expansion is halted while the current caps are used up", "live": rec.LiveActions, "spent": rec.SpentUSD},
+		})
+	}
 	if promote && !agentsDecide(d) {
 		rec.PendingLevel = want
 		if err := s.SaveTrust(rec); err != nil {
@@ -505,6 +515,7 @@ func (s *Service) ApplyTrustFromScores(d model.Domain, findingType string) (mode
 	}
 	rec.Level = want
 	rec.PendingLevel = ""
+	rec.BlastRadiusCap, rec.CostCapUSD = capsForLevel(cfg, want)
 	if err := s.SaveTrust(rec); err != nil {
 		return rec, err
 	}
@@ -521,6 +532,20 @@ func (s *Service) ApplyTrustFromScores(d model.Domain, findingType string) (mode
 		})
 	}
 	return rec, nil
+}
+
+// RefreshExpansionHalt says whether the finding type has used up the caps of its
+// current level. It is measured again each time, because a scored action gives
+// its slot back and spending leaves the window.
+func (s *Service) RefreshExpansionHalt(d model.Domain, rec *model.FindingTypeTrust) error {
+	live, spent, err := s.LiveActionsForType(d.ID, rec.FindingType, "")
+	if err != nil {
+		return err
+	}
+	blast, cost := capsForLevel(NormalizeOutcomeAutonomy(d.OutcomeAutonomy), rec.Level)
+	rec.LiveActions, rec.SpentUSD = live, spent
+	rec.ExpansionHalted = live >= blast || spent >= cost
+	return nil
 }
 
 func trustRank(level string) int {
@@ -572,6 +597,12 @@ func (s *Service) ConfirmFindingTrust(domainID, findingType, actorID string) (mo
 	rec := s.LoadTrust(domainID, findingType)
 	if rec.PendingLevel == "" {
 		return rec, s.Host.Refuse("OutcomeAutonomy", "no pending trust change")
+	}
+	if err := s.RefreshExpansionHalt(d, &rec); err != nil {
+		return rec, err
+	}
+	if rec.ExpansionHalted {
+		return rec, s.Host.Refuse("OutcomeAutonomy", "the current caps are used up; confirm the promotion once its live actions have a result")
 	}
 	from := rec.Level
 	rec.Level = rec.PendingLevel
@@ -1074,7 +1105,7 @@ func (s *Service) PauseHarmfulOutcomeRules(d model.Domain, score model.OutcomeSc
 		if err != nil || lesson.State != model.LessonActive {
 			continue
 		}
-		if _, err := s.PauseLessonAs(lesson.ID, model.OutcomeLoopActor, "realized outcomes showed this rule made the target metric worse"); err != nil {
+		if _, err := s.pauseLessonLocked(lesson.ID, model.OutcomeLoopActor, "realized outcomes showed this rule made the target metric worse"); err != nil {
 			continue
 		}
 		_ = s.AppendOutcomeAudit(model.OutcomeAuditEntry{

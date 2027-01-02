@@ -518,6 +518,18 @@ func (s *Service) ActiveLessons() []model.Lesson {
 	return out
 }
 
+// activeLessonsIn is the active lessons of one domain. A lesson never applies
+// outside its domain, so it cannot conflict there.
+func (s *Service) activeLessonsIn(domainID string) []model.Lesson {
+	var out []model.Lesson
+	for _, lesson := range s.ActiveLessons() {
+		if lesson.DomainID == domainID {
+			out = append(out, lesson)
+		}
+	}
+	return out
+}
+
 func (s *Service) PeerLessons(candidate model.Lesson) []model.Lesson {
 	all, _ := s.Host.FindDomain("lesson", candidate.DomainID)
 	var out []model.Lesson
@@ -1154,7 +1166,7 @@ func (s *Service) ActivateLessonForceReason(lessonID, actorID string, consented 
 	if lesson.State != model.LessonUnderAssessment {
 		return model.Configuration{}, s.Host.Refuse("Activate", "lesson is not ready for activation")
 	}
-	if conflicts := learning.FindConflicts(lesson, s.ActiveLessons()); len(conflicts) > 0 {
+	if conflicts := learning.FindConflicts(lesson, s.activeLessonsIn(lesson.DomainID)); len(conflicts) > 0 {
 		return model.Configuration{}, s.Host.Refuse("Activate", "it conflicts with an active lesson")
 	}
 	overridden := ""

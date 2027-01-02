@@ -21,22 +21,30 @@ import (
 // Host stays on each Service so a tenant copy reads that tenant's store.
 type State struct {
 	learnMu            *sync.Mutex
-	learnedAt          time.Time
+	learnedMu          *sync.Mutex
+	learnedAt          map[stateKey]time.Time
 	driftMu            *sync.Mutex
 	driftCache         []model.DriftSample
 	driftCacheOK       bool
 	driftCacheTenant   string
 	replicationMu      *sync.Mutex
-	replicationHoldout map[string]ReplicationEvidence
+	replicationHoldout map[stateKey]heldReplication
+	replicationOrder   []stateKey
 }
+
+// stateKey keeps shared state apart by tenant, domain, and subject. Tenant
+// views of one factory share a State, and subjects can have the same id.
+type stateKey struct{ tenant, domain, subject string }
 
 // NewState returns shared lessons locks, drift cache, and replication holdout.
 func NewState() *State {
 	return &State{
 		learnMu:            &sync.Mutex{},
+		learnedMu:          &sync.Mutex{},
+		learnedAt:          map[stateKey]time.Time{},
 		driftMu:            &sync.Mutex{},
 		replicationMu:      &sync.Mutex{},
-		replicationHoldout: map[string]ReplicationEvidence{},
+		replicationHoldout: map[stateKey]heldReplication{},
 	}
 }
 
@@ -71,6 +79,13 @@ func (s *Service) Store() *store.Store {
 		return nil
 	}
 	return s.Host.Store()
+}
+
+func (s *Service) tenant() string {
+	if st := s.Store(); st != nil {
+		return st.CurrentTenant()
+	}
+	return ""
 }
 
 func (s *Service) Clock() clock.Clock {
