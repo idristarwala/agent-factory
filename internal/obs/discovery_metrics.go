@@ -12,7 +12,7 @@ import (
 var (
 	investigationBounds = []float64{0.1, 0.5, 1, 5, 10, 30, 60, 300, 900, 1800, 3600, 7200}
 
-	investigationStatuses = []string{"completed", "cancelled", "failed", "budget_exhausted"}
+	investigationStatuses = []string{"completed", "cancelled", "failed", "budget_exhausted", "interrupted"}
 	budgetReasons         = []string{"max_wall_time", "hard_budget_cap"}
 	sandboxes             = []string{SandboxStarlark, SandboxSQL}
 	sandboxLimits         = []string{SandboxTimeout, SandboxMemory, SandboxSteps, SandboxRows}

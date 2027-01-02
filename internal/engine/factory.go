@@ -97,6 +97,7 @@ type Factory struct {
 	investCancel       map[string]context.CancelFunc
 	investLoops        map[string]*discovery.Loop
 	investBudget       map[string]*investigate.Budget
+	investQueue        *investigationQueue
 	swarmMu            *sync.Mutex
 	ReplicationScorer  func(ReplicationRequest) model.ReplicationRun
 	lessonsMu          *sync.Mutex
@@ -306,6 +307,7 @@ func openWith(st *store.Store, provider providers.Provider, clk clock.Clock) (*F
 		brokerLeases: map[string]string{},
 		webhooks:     newWebhookQueue(),
 	}
+	f.investQueue = newInvestigationQueue(f)
 	f.loadGovernance()
 	f.initStreams()
 	f.ensureCoreStreams()
@@ -502,6 +504,7 @@ func (f *Factory) persistGovernance() {
 }
 
 func (f *Factory) Close() error {
+	f.StopInvestigations()
 	f.webhooks.close(webhookDrainTimeout)
 	f.persistGovernance()
 	f.closeMCP()
