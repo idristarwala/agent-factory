@@ -122,7 +122,13 @@ func (f *Factory) StartDatasetInvestigation(ctx context.Context, domainID, quest
 			req.Records = rows
 		}
 	}
-	return f.StartInvestigationContext(ctx, req)
+	run, err := f.StartInvestigationContext(ctx, req)
+	if ctx != nil && ctx.Err() != nil && run.ID != "" && !investigationEnded(run) {
+		// The caller was stopped, and nobody else waits for the answer.
+		run, _ = f.CancelInvestigation(run.ID)
+		return run, ctx.Err()
+	}
+	return run, err
 }
 
 // StartRuntimeInvestigation is the runtime entry point for an investigation.
@@ -187,7 +193,10 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 		maxTokens = 60000
 	}
 	spend := &investigationSpend{factory: f, domain: d, guard: guard, reserved: 0}
-	runBudget := &investigate.Budget{MaxCalls: 32 * max(1, len(d.Specialists)), MaxTokens: maxTokens}
+	// An interrupted run starts over, and what it used before still counts.
+	tokens, cost := run.TokensUsed, run.CostUSD
+	guard.Commit(0, cost)
+	runBudget := &investigate.Budget{MaxCalls: 32 * max(1, len(d.Specialists)), MaxTokens: maxTokens, UsedTokens: tokens}
 	agents := d.Specialists
 	if len(agents) == 0 {
 		granted := d.PatternVocab.Tools
@@ -198,12 +207,11 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 	}
 	var transcript []map[string]any
 	var findings []map[string]any
-	tokens := 0
-	cost := 0.0
 	incomplete := false
 	warning := ""
 	for _, agent := range agents {
 		if err := ctx.Err(); err != nil {
+			run.TokensUsed, run.CostUSD = tokens, cost
 			return f.failInvestigation(run, err)
 		}
 		granted := agent.Tools

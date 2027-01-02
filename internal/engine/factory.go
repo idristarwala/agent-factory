@@ -95,6 +95,7 @@ type Factory struct {
 	investCancel       map[string]context.CancelFunc
 	investLoops        map[string]*discovery.Loop
 	investBudget       map[string]*investigate.Budget
+	investQueue        *investigationQueue
 	swarmMu            *sync.Mutex
 	ReplicationScorer  func(ReplicationRequest) model.ReplicationRun
 	lessonsMu          *sync.Mutex
@@ -148,6 +149,10 @@ type mcpSession struct {
 	// the fields below them.
 	servers   []domains.MCPServer
 	refreshMu sync.Mutex
+	// reviewMu orders agent reviews of changed tools and guards reviewAfter,
+	// the earliest time for the next one after a failure.
+	reviewMu    sync.Mutex
+	reviewAfter string
 	// listed is what each server offers. tools holds the approved ones, and
 	// held the observed digest of each tool that waits for approval.
 	listed     [][]mcp.Tool
@@ -304,6 +309,7 @@ func openWith(st *store.Store, provider providers.Provider, clk clock.Clock) (*F
 		brokerLeases: map[string]string{},
 		webhooks:     newWebhookQueue(),
 	}
+	f.investQueue = newInvestigationQueue(f)
 	f.loadGovernance()
 	f.initStreams()
 	f.ensureCoreStreams()
@@ -500,6 +506,7 @@ func (f *Factory) persistGovernance() {
 }
 
 func (f *Factory) Close() error {
+	f.StopInvestigations()
 	f.webhooks.close(webhookDrainTimeout)
 	f.persistGovernance()
 	f.closeMCP()

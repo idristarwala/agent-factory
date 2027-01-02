@@ -932,7 +932,7 @@ func (s *Store) AppendEvent(at, kind string, body map[string]any) error {
 		var last error
 		for attempt := 0; attempt < 8; attempt++ {
 			var seq int64
-			if err := s.db.QueryRow(s.q(`SELECT COALESCE(MAX(seq), 0) + 1 FROM events WHERE COALESCE(tenant_id, '') = ?`), hot.TenantID).Scan(&seq); err != nil {
+			if err := s.db.QueryRow(s.q(`SELECT COALESCE(MAX(seq), 0) + 1 FROM events WHERE tenant_id = ?`), hot.TenantID).Scan(&seq); err != nil {
 				return err
 			}
 			_, last = s.db.Exec(s.q(`INSERT INTO events(seq, at, kind, body, tenant_id, domain_id) VALUES (?, ?, ?, ?, ?, ?)`), seq, at, kind, string(raw), hot.TenantID, emptyToNil(hot.DomainID))
@@ -949,7 +949,7 @@ func (s *Store) AppendEvent(at, kind string, body map[string]any) error {
 }
 
 func (s *Store) Events() ([]model.Event, error) {
-	query := `SELECT seq, at, kind, body FROM events WHERE COALESCE(tenant_id, '') = ?`
+	query := `SELECT seq, at, kind, body FROM events WHERE tenant_id = ?`
 	args := []any{s.currentTenantID()}
 	query += ` ORDER BY seq`
 	rows, err := s.reader().Query(s.q(query), args...)
@@ -1100,7 +1100,7 @@ func (s *Store) refuseForeignRecord(kind, id string) error {
 
 func (s *Store) refuseForeignRecordTx(tx *sql.Tx, kind, id string) error {
 	var tenant sql.NullString
-	query := s.q(`SELECT tenant_id FROM records WHERE kind = ? AND id = ? AND COALESCE(tenant_id, '') = ?`)
+	query := s.q(`SELECT tenant_id FROM records WHERE kind = ? AND id = ? AND tenant_id = ?`)
 	var err error
 	if tx != nil {
 		err = tx.QueryRow(query, kind, id, s.currentTenantID()).Scan(&tenant)
@@ -1134,28 +1134,37 @@ func (s *Store) Lookup(key string) (map[string]any, error) {
 // Remember stores result for key and returns nil, or returns the result that is
 // already stored.
 func (s *Store) Remember(key string, result map[string]any) (map[string]any, error) {
+	var existing map[string]any
+	err := s.Tx(func(tx *sql.Tx) error {
+		var err error
+		existing, err = s.RememberTx(tx, key, result)
+		return err
+	})
+	return existing, err
+}
+
+// RememberTx is Remember inside a transaction. It returns the stored result when
+// the key was used before, and nil when this call stored it.
+func (s *Store) RememberTx(tx *sql.Tx, key string, result map[string]any) (map[string]any, error) {
 	raw, err := canonical.JSON(result)
 	if err != nil {
 		return nil, err
 	}
+	res, err := tx.Exec(s.q(`INSERT INTO idempotency(key, result, created_at, tenant_id) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`),
+		key, string(raw), clock.Format(time.Now().UTC()), s.currentTenantID())
+	if err != nil {
+		return nil, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 1 {
+		return nil, err
+	}
+	var body string
+	query, args := s.bindTenant(`SELECT result FROM idempotency WHERE key = ?`, []any{key}, "", true)
+	if err := tx.QueryRow(s.q(query), args...).Scan(&body); err != nil {
+		return nil, err
+	}
 	var existing map[string]any
-	err = s.Tx(func(tx *sql.Tx) error {
-		existing = nil
-		res, err := tx.Exec(s.q(`INSERT INTO idempotency(key, result, created_at, tenant_id) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`),
-			key, string(raw), clock.Format(time.Now().UTC()), s.currentTenantID())
-		if err != nil {
-			return err
-		}
-		if n, err := res.RowsAffected(); err != nil || n == 1 {
-			return err
-		}
-		var body string
-		query, args := s.bindTenant(`SELECT result FROM idempotency WHERE key = ?`, []any{key}, "", true)
-		if err := tx.QueryRow(s.q(query), args...).Scan(&body); err != nil {
-			return err
-		}
-		return json.Unmarshal([]byte(body), &existing)
-	})
+	err = json.Unmarshal([]byte(body), &existing)
 	return existing, err
 }
 
@@ -1174,13 +1183,13 @@ func (s *Store) HasPersonal(id string) (bool, error) {
 }
 
 func (s *Store) DeletePersonal(id string) error {
-	_, err := s.db.Exec(s.q(`UPDATE personal SET payload = NULL, removed = 1 WHERE id = ? AND COALESCE(tenant_id, '') = ?`), id, s.currentTenantID())
+	_, err := s.db.Exec(s.q(`UPDATE personal SET payload = NULL, removed = 1 WHERE id = ? AND tenant_id = ?`), id, s.currentTenantID())
 	return err
 }
 
 func (s *Store) PersonalRemoved(id string) (bool, error) {
 	var removed int
-	err := s.reader().QueryRow(s.q(`SELECT removed FROM personal WHERE id = ? AND COALESCE(tenant_id, '') = ?`), id, s.currentTenantID()).Scan(&removed)
+	err := s.reader().QueryRow(s.q(`SELECT removed FROM personal WHERE id = ? AND tenant_id = ?`), id, s.currentTenantID()).Scan(&removed)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}

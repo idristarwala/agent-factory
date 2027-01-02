@@ -93,6 +93,9 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 		if cancelled, current := f.investigationCancelled(run.ID); cancelled {
 			return current, nil
 		}
+		if interrupted(ctx) {
+			return run, ctx.Err()
+		}
 		if ctx.Err() != nil {
 			stopReason = "max_wall_time"
 			run.Status, run.State = model.InvestigationBudget, model.InvestigationBudget
@@ -125,6 +128,12 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 		for _, item := range ranked {
 			part := partitionByKey(partitions, item.Key)
 			if partitionFinishedInRound(part, round) {
+				// This round was interrupted after it finished this partition.
+				for _, rec := range part.Findings {
+					if hit, ok := patternFromRecord(rec); ok {
+						roundFindings = append(roundFindings, hit)
+					}
+				}
 				continue
 			}
 			if !guard.Reserve(item.EstimatedCost) {
@@ -161,7 +170,13 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 			if req.Budget != nil {
 				run.CostUSD = req.Budget.SpentCost()
 				run.TokensUsed = req.Budget.SpentTokens()
-				_ = f.save("investigation_run", run.ID, run)
+				// Saving over a cancel request would lose it.
+				if cancelled, _ := f.investigationCancelled(run.ID); !cancelled {
+					_ = f.save("investigation_run", run.ID, run)
+				}
+			}
+			if execErr != nil && interrupted(ctx) {
+				break
 			}
 			claimed.Findings = patternsToMaps(found)
 			claimed.UpdatedAt = f.Clock.NowISO()
@@ -187,6 +202,13 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 			partitions = replacePartition(partitions, claimed)
 		}
 
+		if interrupted(ctx) {
+			if cancelled, current := f.investigationCancelled(run.ID); cancelled {
+				return current, nil
+			}
+			// The round is not recorded, so it continues from its open partitions.
+			return run, ctx.Err()
+		}
 		merged := mergePatterns(roundFindings, rawDiscovery)
 		allFindings = append(allFindings, roundFindings...)
 		metric := bestEffect(merged)
