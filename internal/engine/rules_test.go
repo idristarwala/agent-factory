@@ -576,6 +576,33 @@ func TestAWithdrawnRuleCannotWinAConflict(t *testing.T) {
 	}
 }
 
+func TestTheStricterReadingOfADiscoveredRuleCounts(t *testing.T) {
+	for _, tc := range []struct{ first, second, want string }{
+		{"none", "money", "money"}, {"none", "maybe", "unclear"}, {"customers", "none", "customers"}, {"maybe", "money", "money"}, {"maybe", "none", "unclear"},
+	} {
+		t.Run(tc.first+" then "+tc.second, func(t *testing.T) {
+			second := func(string) string { return reading("x", "answers", tc.second) }
+			f := ruleFactory(t, &swarmModel{soloLimit: 1000, teamLimit: 1000, readRule: second, found: fmt.Sprintf(`{"rules":[
+				{"statement":"Parcels are big from 50 up.","about":"answers","affects":"none"},
+				{"statement":"Parcels are big from 52 up.","about":"answers","affects":%q}]}`, tc.first)})
+			learn(t, f)
+			rules, err := f.ListRules("parcels")
+			if err != nil || len(rules) != 2 {
+				t.Fatalf("rules %+v: %v", rules, err)
+			}
+			for _, rule := range rules {
+				affects, state := "none", model.RuleOn
+				if strings.Contains(rule.Statement, "52") {
+					affects, state = tc.want, model.RuleWaiting
+				}
+				if rule.Affects != affects || rule.State != state {
+					t.Fatalf("affects %q, state %q: %+v", rule.Affects, rule.State, rule)
+				}
+			}
+		})
+	}
+}
+
 func TestDiscoveredRulesAreComparedWithEachOther(t *testing.T) {
 	for name, second := range map[string]func(string) string{
 		"contradicts": func(raw string) string { return reading("x", "answers", "none", ruleIDs.FindAllString(raw, -1)...) },

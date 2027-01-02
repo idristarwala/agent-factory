@@ -116,3 +116,23 @@ func TestMatchedControlsCommonShockAndSliceEffect(t *testing.T) {
 		t.Fatalf("missing controls=%#v", missing)
 	}
 }
+
+func TestHarmUsesItsUpperBound(t *testing.T) {
+	policy := DefaultHarmPolicy("judgment", "low", 0.05, nil)
+	small := EvaluateHarm(19, 1, 20, BinomialTail(19, 20), 0.05, 0, []HarmCase{{CaseID: "c1", Magnitude: 0.1}}, policy)
+	if small.Pass || small.HarmUpper <= policy.MaxHarmRate || PassingAssessment(small.Verdict) {
+		t.Fatalf("1 of 20 cannot show harm stays under 5%%: %#v", small)
+	}
+	// Reference value for the 95%% Wilson upper limit of 1 in 20.
+	if small.HarmUpper < 0.2360 || small.HarmUpper > 0.2362 {
+		t.Fatalf("harm upper=%v", small.HarmUpper)
+	}
+	bounded := EvaluateHarm(180, 1, 181, BinomialTail(180, 181), 1.0/181, 0, []HarmCase{{CaseID: "c1", Magnitude: 1}}, policy)
+	if !bounded.Pass || bounded.Verdict != VerdictBoundedHarm || !PassingAssessment(bounded.Verdict) {
+		t.Fatalf("a pass with a worse case needs its own verdict: %#v", bounded)
+	}
+	clean := EvaluateHarm(8, 0, 8, BinomialTail(8, 8), 0, 0, nil, policy)
+	if !clean.Pass || clean.Verdict != VerdictNoRegressions {
+		t.Fatalf("no worse case: %#v", clean)
+	}
+}
