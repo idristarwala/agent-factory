@@ -76,6 +76,8 @@ A restart moves `sent` to `unknown`. An unknown result is never resent blindly. 
 
 A domain folder holds `domain.yaml`, `schema.json`, `policies.yaml`, and `SKILL.md`. It needs `id`, `goal`, `case_definition`, `allowed_answers` or `answer_fields`, and positive `h_max`, `spending_limit`, and `expert_time_limit`. It can extend another domain, declare evidence sources and MCP servers, and link to other domains.
 
+`examples/exception-sensing` detects, deduplicates, attributes, and routes operational exceptions. The offline eval is `python3 benchmarks/exception-sensing/eval/run.py --offline`. It scores detection and dedup, attribution, and routing. Heizen labels are CC BY 4.0. DataCo is CC BY 4.0 on Mendeley and CC0 on the Kaggle listing; personal columns are dropped, and routing fields are derived. Store-inventory labels are derived from CC0 Kaggle data. Perpetual-inventory labels are planted by a seeded generator. Method: `docs/benchmarks/exception-sensing.md`.
+
 ## Providers
 
 Set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, or `XAI_API_KEY`. For a gateway, set `AGENT_FACTORY_PROVIDER=openai-compatible`, `OPENAI_COMPATIBLE_BASE_URL`, `OPENAI_COMPATIBLE_API_KEY`, and `OPENAI_COMPATIBLE_MODEL`. Choose a model per role with `AGENT_FACTORY_WORKER_MODEL`, `AGENT_FACTORY_STEWARD_MODEL`, and `AGENT_FACTORY_JUDGE_MODEL`. With no provider set, the deterministic offline provider is used.
