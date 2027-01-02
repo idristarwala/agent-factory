@@ -16,6 +16,8 @@ Load a domain that suits the data, then ask a question:
 ./agent-factory investigation --id <id> --results
 ```
 
+`--records` also accepts JSONL or CSV, or a comma-separated list of table files. `POST /api/investigations` accepts `records` or named `tables`.
+
 Name the numeric column to explain with `--measure`. Without it, the column that the question names is used. If the question does not settle it, the run fails and lists the columns to choose from.
 
 An investigation returns ranked patterns, an explicit "no pattern" result, or an execution error. Each pattern names the affected slice, such as a store or a version, and the likely mechanism.

@@ -71,8 +71,40 @@ func (h factoryDiscoveryHost) RecordEvent(kind string, payload map[string]any) {
 	h.f.event(kind, payload)
 }
 
+type discoveryLoopKey struct{}
+
 func (f *Factory) discoveryLoop() *discovery.Loop {
+	return f.discoveryLoopFrom(context.Background())
+}
+
+func (f *Factory) discoveryLoopFrom(ctx context.Context) *discovery.Loop {
+	if ctx != nil {
+		if loop, ok := ctx.Value(discoveryLoopKey{}).(*discovery.Loop); ok && loop != nil {
+			return loop
+		}
+	}
 	return &discovery.Loop{Host: factoryDiscoveryHost{f: f}}
+}
+
+func (f *Factory) investigationLoop(id string) *discovery.Loop {
+	if f == nil || id == "" {
+		return nil
+	}
+	f.investMu.Lock()
+	defer f.investMu.Unlock()
+	if f.investLoops == nil {
+		return nil
+	}
+	return f.investLoops[id]
+}
+
+func (f *Factory) dropInvestigationLoop(id string) {
+	if f == nil {
+		return
+	}
+	f.investMu.Lock()
+	defer f.investMu.Unlock()
+	delete(f.investLoops, id)
 }
 
 func discoveryRequest(req InvestigationRequest) discovery.Request {
@@ -133,13 +165,13 @@ func (f *Factory) RunDiscoverySpecialist(ctx context.Context, d model.Domain, re
 	dreq.UnitCosts = d.UnitCosts
 	dreq.Memory = f.loadDiscoveryMemory(d.ID, req)
 	dreq.Budget = f.bindDiscoveryBudget(d, req)
-	plan, found, err := f.discoveryLoop().RunDiscoverySpecialist(ctx, d, dreq, records, partition)
+	plan, found, err := f.discoveryLoopFrom(ctx).RunDiscoverySpecialist(ctx, d, dreq, records, partition)
 	f.persistDiscoveryOutcome(d, req, plan, found)
 	return plan, found, err
 }
 
 func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan, d model.Domain, req InvestigationRequest, records []map[string]any) ([]detectedPattern, error) {
-	return f.discoveryLoop().ExecuteDiscoveryPlan(ctx, plan, d, discoveryRequest(req), records)
+	return f.discoveryLoopFrom(ctx).ExecuteDiscoveryPlan(ctx, plan, d, discoveryRequest(req), records)
 }
 
 func (f *Factory) replicateDiscoveryHoldout(plan DiscoveryQueryPlan, cand detectedPattern, holdout []map[string]any, d model.Domain, req InvestigationRequest) (bool, detectedPattern, error) {

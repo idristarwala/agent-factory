@@ -2108,6 +2108,7 @@ type DatasetSnapshot struct {
 	DomainID  string           `json:"domain_id"`
 	Version   int              `json:"version"`
 	Records   []map[string]any `json:"records"`
+	Tables    any              `json:"tables,omitempty"`
 	RowCount  int              `json:"row_count"`
 	Truncated bool             `json:"truncated,omitempty"`
 	Complete  bool             `json:"complete"`

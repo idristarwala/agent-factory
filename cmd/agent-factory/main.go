@@ -25,6 +25,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/quickstart"
 	"github.com/idristarwala/agent-factory/internal/reports"
+	"github.com/idristarwala/agent-factory/internal/source"
 	"github.com/idristarwala/agent-factory/internal/store"
 	"github.com/idristarwala/agent-factory/internal/webui"
 	"github.com/idristarwala/agent-factory/internal/worker"
@@ -864,7 +865,7 @@ func runInvestigate(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	domainID := fs.String("domain", "", "domain id")
 	question := fs.String("question", "", "dataset discovery question")
-	recordsPath := fs.String("records", "", "JSON array of records")
+	recordsPath := fs.String("records", "", "JSON, JSONL, or CSV records, or comma-separated table files")
 	measure := fs.String("measure", "", "target measure field")
 	groupBy := fs.String("group-by", "", "comma-separated group fields")
 	wait := fs.Bool("wait", true, "wait for the investigation to finish")
@@ -877,15 +878,13 @@ func runInvestigate(args []string, stdout, stderr io.Writer) int {
 	}
 	var records []map[string]any
 	if *recordsPath != "" {
-		raw, err := os.ReadFile(*recordsPath)
+		paths := strings.Split(*recordsPath, ",")
+		loaded, err := source.LoadTableFiles(paths)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
-		if err := json.Unmarshal(raw, &records); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
+		records = loaded
 	}
 	f, code := openFactory(stderr)
 	if f == nil {
