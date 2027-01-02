@@ -1,0 +1,44 @@
+{
+  "id": "retail-discovery",
+  "version": "1.0",
+  "license": "MIT",
+  "practice_seed": "practice-2027-01",
+  "start_date": "2026-03-02",
+  "days": 126,
+  "scenarios": {"planted": 6, "quiet": 2, "holiday": 2},
+  "problems_per_planted": 3,
+  "segments": {
+    "sales": ["sales", "calendar"],
+    "pricing_promotions": ["promotions", "price_history"],
+    "inventory": ["stock_book", "cycle_counts", "deliveries"],
+    "supply": ["suppliers", "purchase_orders", "shipments"],
+    "returns_shrink": ["returns"],
+    "labor": ["shifts"],
+    "ecommerce": ["online_orders"]
+  },
+  "tables": {
+    "stores": {"store_id": "text", "region": "text", "format": "text", "dc_id": "text"},
+    "products": {"product_id": "text", "category": "text", "supplier_id": "text", "pack_size": "integer", "unit_cost": "real"},
+    "suppliers": {"supplier_id": "text", "country": "text", "agreed_lead_days": "integer"},
+    "calendar": {"date": "date", "holiday": "integer", "avg_temp_c": "real"},
+    "sales": {"date": "date", "store_id": "text", "product_id": "text", "units": "integer", "net_price": "real"},
+    "stock_book": {"date": "date", "store_id": "text", "product_id": "text", "on_hand_units": "integer"},
+    "cycle_counts": {"date": "date", "store_id": "text", "product_id": "text", "counted_units": "integer"},
+    "deliveries": {"date": "date", "store_id": "text", "product_id": "text", "units": "integer"},
+    "purchase_orders": {"po_id": "text", "ordered_on": "date", "dc_id": "text", "product_id": "text", "cases_ordered": "integer"},
+    "shipments": {"shipment_id": "text", "po_id": "text", "received_on": "date", "units_received": "integer"},
+    "promotions": {"promo_id": "text", "product_id": "text", "region": "text", "start_date": "date", "end_date": "date", "discount_pct": "integer"},
+    "price_history": {"product_id": "text", "channel": "text", "effective_from": "date", "list_price": "real"},
+    "returns": {"return_id": "text", "date": "date", "store_id": "text", "product_id": "text", "units": "integer"},
+    "shifts": {"date": "date", "store_id": "text", "hours_scheduled": "real", "hours_worked": "real"},
+    "online_orders": {"order_id": "text", "date": "date", "region": "text", "dc_id": "text", "product_id": "text", "units": "integer", "price_paid": "real", "promised_days": "integer", "delivered_days": "integer"}
+  },
+  "scoring": {
+    "context_overlap": 0.5,
+    "variables_f1": 0.5,
+    "period_days": 14,
+    "false_finding_penalty": 0.5,
+    "max_fdr": 0.05,
+    "impact_tolerance": 0.5
+  }
+}

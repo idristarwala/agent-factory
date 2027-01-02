@@ -58,6 +58,10 @@ jobs:
         run: |
           python3 benchmarks/exception-sensing/eval/run.py --offline --out /tmp/exception-sensing-scorecard.json
           python3 -m unittest discover -s benchmarks/exception-sensing/eval/tests
+      - name: Retail discovery offline evaluation
+        run: |
+          python3 benchmarks/retail-discovery/run.py --offline --out /tmp/retail-discovery
+          python3 -m unittest discover -s benchmarks/retail-discovery/tests
       - name: forecasting sidecar unit tests
         run: PYTHONPATH=tools python3 -m unittest discover -s tools/forecast_mcp/tests
       - name: prove it offline smoke
