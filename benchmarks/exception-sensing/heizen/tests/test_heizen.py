@@ -49,10 +49,26 @@ class HeizenAdapterTests(unittest.TestCase):
         self.assertTrue(report["dedup"]["train"]["repeat_text_seen_on_originals"])
         self.assertTrue(report["dedup"]["heldout"]["repeat_text_seen_on_originals"])
         self.assertEqual(report["dedup"]["train"]["missing_original"], [])
-        self.assertIn("accuracy", report["severity"]["heldout_per_code_majority"])
-        self.assertIn("accuracy", report["resolution_kind"]["heldout_per_code_majority"])
-        self.assertEqual(report["severity"]["heldout_per_code_majority"]["predictor"], "per_code_majority")
+        self.assertIn("accuracy", report["severity"]["heldout_text_majority"])
+        self.assertIn("accuracy", report["resolution_kind"]["heldout_text_majority"])
+        self.assertEqual(report["severity"]["heldout_text_majority"]["predictor"], "train_text_majority")
+        self.assertEqual(report["severity"]["oracle_code_majority"]["predictor"], "oracle_code_majority")
+        self.assertNotIn("heldout_per_code_majority", report["severity"])
         self.assertIn("false_supplier_flags", report["patterns"]["frequency_baseline"])
+
+    def test_text_baseline_does_not_read_heldout_labels(self) -> None:
+        train_agent = score.read_jsonl(SAMPLE / "train" / "agent.jsonl")
+        train_labels = score.read_jsonl(SAMPLE / "train" / "labels.jsonl")
+        held_agent = score.read_jsonl(SAMPLE / "heldout" / "agent.jsonl")
+        baseline = score.text_majority(train_agent, train_labels, "severity")
+        stripped = [{"id": row["id"], "description": row["description"]} for row in held_agent]
+        held_labels = score.read_jsonl(SAMPLE / "heldout" / "labels.jsonl")
+        report = score.score_text_field(stripped, held_labels, "severity", baseline)
+        self.assertEqual(report["predictor"], "train_text_majority")
+        self.assertGreater(report["total"], 0)
+        for row in stripped:
+            self.assertNotIn("code", row)
+            self.assertNotIn("severity", row)
 
     def test_train_and_heldout_ids_do_not_overlap(self) -> None:
         train = {row["id"] for row in score.read_jsonl(SAMPLE / "train" / "agent.jsonl")}

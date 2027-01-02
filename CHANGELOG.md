@@ -8,6 +8,7 @@
 - The DataCo late-delivery adapter drops customer personal columns, splits by order date, and keeps canceled shipments out of the on-time class. Detection, order-item dedup, and slice attribution score predictions keyed by id. Majority and per-mode baselines are learned on train. Severity, owner role, and resolution kind are derived by documented rules. CI uses the committed sample. See #833.
 - Store-inventory exceptions are derived by versioned rules for forecast divergence, low days of cover, and promo-adjusted overstock. Holiday, promotion, and weather days are distractors unless a rule fires. Detection, consecutive-day dedup, and root-cause attribution score predictions keyed by id. CI uses the committed CC0 sample. See #834.
 - A seeded generator plants perpetual-inventory and shrink scenarios, including null controls and near misses. Train and held-out use different stores, SKUs, and quantities. Agent ids do not name the scenario. Scoring takes predictions keyed by id and reports detection, linked dedup, and root cause. Null controls stay under a 0.05 false-discovery limit. See #835.
+- One offline command scores detection and dedup, attribution, and routing across the Heizen, DataCo, store-inventory, and perpetual-inventory slices, and writes a scorecard. Heizen severity and resolution kind are reported next to a text baseline fitted on train descriptions. The per-code majority is labeled `oracle_code_majority` because it uses the held-out code. CI runs the harness with no network or paid calls. See #836.
 
 ### Domains
 
