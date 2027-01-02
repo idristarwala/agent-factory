@@ -100,7 +100,7 @@ setup_ci_go() {
     return 1
   fi
   if [[ -z "${GOFLAGS:-}" ]]; then
-    export GOFLAGS="'-gcflags=modernc.org/...=-d=checkptr=0 -race=false'"
+    export GOFLAGS="'-gcflags=modernc.org/...=-d=checkptr=0' '-gcflags=modernc.org/sqlite/lib=-d=checkptr=0 -race=false'"
   fi
 }
 
@@ -120,8 +120,8 @@ coverage_and_race_tests() {
   "$GO_BIN" test -race -timeout 10m -covermode=atomic -coverprofile=coverage-packages.out "${pkgs[@]}" || return 1
   "$GO_BIN" test -race -timeout 10m -covermode=atomic -coverprofile=coverage-slow-packages.out ./internal/lessons ./internal/api ./internal/store || return 1
   local shard
-  for shard in 0 1 2 3; do
-    bash scripts/ci_engine_shard.sh "$shard" 4 || return 1
+  for shard in 0 1 2 3 4; do
+    bash scripts/ci_engine_shard.sh "$shard" 5 || return 1
   done
 }
 
@@ -413,7 +413,7 @@ run_step "go vet" "$GO_BIN" vet ./...
 run_step "GOOS=windows go vet" windows_vet
 
 # ci-step: go-packages/engine shard matrix
-run_step "engine shard matrix" "$GO_BIN" run scripts/engine_shard.go check-workflow 4 2
+run_step "engine shard matrix" "$GO_BIN" run scripts/engine_shard.go check-workflow 5 2
 
 # ci-step: go-packages/test
 # ci-step: go-slow-packages/test

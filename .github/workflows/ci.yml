@@ -19,9 +19,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      # Our code runs under the race detector. The SQLite library (modernc.org)
-      # does not: it is not our code, and checking it took almost half the time.
-      GOFLAGS: "'-gcflags=modernc.org/...=-d=checkptr=0 -race=false'"
+      # The race detector covers everything except sqlite/lib, the C code of
+      # SQLite translated to Go, which took a third of the time. Do not exclude
+      # any other package: Go shares generic functions such as sync.OnceValue
+      # between packages, and an unchecked copy gives false alarms and hides races.
+      GOFLAGS: "'-gcflags=modernc.org/...=-d=checkptr=0' '-gcflags=modernc.org/sqlite/lib=-d=checkptr=0 -race=false'"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -42,7 +44,7 @@ jobs:
       - name: vet for Windows
         run: GOOS=windows go vet ./...
       - name: engine shard matrix
-        run: go run scripts/engine_shard.go check-workflow 4 2
+        run: go run scripts/engine_shard.go check-workflow 5 2
       - name: test
         run: |
           # Engine tests run in go-engine shards. Slow packages run in go-slow-packages.
@@ -71,7 +73,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      GOFLAGS: "'-gcflags=modernc.org/...=-d=checkptr=0 -race=false'"
+      GOFLAGS: "'-gcflags=modernc.org/...=-d=checkptr=0' '-gcflags=modernc.org/sqlite/lib=-d=checkptr=0 -race=false'"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -95,11 +97,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      GOFLAGS: "'-gcflags=modernc.org/...=-d=checkptr=0 -race=false'"
+      GOFLAGS: "'-gcflags=modernc.org/...=-d=checkptr=0' '-gcflags=modernc.org/sqlite/lib=-d=checkptr=0 -race=false'"
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -109,7 +111,7 @@ jobs:
             go.sum
             .github/workflows/ci.yml
       - name: test engine shard
-        run: bash scripts/ci_engine_shard.sh "${{ matrix.shard }}" 4
+        run: bash scripts/ci_engine_shard.sh "${{ matrix.shard }}" 5
 
   go:
     name: go
@@ -164,7 +166,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     env:
-      GOFLAGS: "'-gcflags=modernc.org/...=-d=checkptr=0 -race=false'"
+      GOFLAGS: "'-gcflags=modernc.org/...=-d=checkptr=0' '-gcflags=modernc.org/sqlite/lib=-d=checkptr=0 -race=false'"
       POSTGRES_URL: postgres://agent:agent@127.0.0.1:5432
     steps:
       - uses: actions/checkout@v7
