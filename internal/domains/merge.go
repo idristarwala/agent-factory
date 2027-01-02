@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-
-	"github.com/idristarwala/agent-factory/internal/model"
 )
 
 var namedListKeys = map[string][]string{
@@ -275,43 +273,7 @@ func materialize(merged *mergedPack) (*Domain, error) {
 	if err := json.Unmarshal(encoded, &d); err != nil {
 		return nil, fmt.Errorf("merged domain: %w", err)
 	}
-	if d.ID == "" || d.Goal == "" || d.CaseDefinition == "" {
-		return nil, fmt.Errorf("domain manifest is missing id, goal, or case_definition")
-	}
-	if d.HMax <= 0 || d.ExpertTimeLimit <= 0 {
-		return nil, fmt.Errorf("harm limit h_max and expert time T must be positive")
-	}
-	if err := model.CheckSpending(d.SpendingLimit, d.UnlimitedSpending); err != nil {
-		return nil, err
-	}
-	if len(d.AllowedAnswers) == 0 && len(d.AnswerFields) == 0 {
-		return nil, fmt.Errorf("allowed_answers or answer_fields is required")
-	}
-	if err := validateAnswerFields(d.AnswerFields); err != nil {
-		return nil, err
-	}
-	if err := validateLoadedChecks(&d); err != nil {
-		return nil, err
-	}
-	if err := validatePersonRequired(d.PersonRequired); err != nil {
-		return nil, err
-	}
-	if err := validatePersonRequiredFields(d.PersonRequired, d.AnswerFields); err != nil {
-		return nil, err
-	}
-	if err := validateMCPServers(d.MCP); err != nil {
-		return nil, err
-	}
-	if err := validateWave2(&d); err != nil {
-		return nil, err
-	}
-	if err := validateWave2Ops(&d); err != nil {
-		return nil, err
-	}
-	if err := validatePipelineLinks(&d); err != nil {
-		return nil, err
-	}
-	if err := validateCapabilities(d.Capabilities); err != nil {
+	if err := validateLoaded(&d); err != nil {
 		return nil, err
 	}
 	skill := strings.TrimSpace(merged.Skill)
