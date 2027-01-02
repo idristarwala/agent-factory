@@ -271,8 +271,18 @@ func (s *Server) sseStream(w http.ResponseWriter, r *http.Request, id, offset st
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "offset is required"})
 		return
 	}
+	// Fix "now" before the client sees the response and before the subscribe below,
+	// so every later append counts as new.
+	var headErr error
+	if strings.TrimSpace(offset) == "now" {
+		var head model.DurableStream
+		head, headErr = s.fac(r).StreamsBackend().Head(r.Context(), id)
+		if head.TailOffset != "" {
+			offset = head.TailOffset
+		}
+	}
 	stream, ok := openStream(w)
-	if !ok {
+	if !ok || headErr != nil {
 		return
 	}
 	deadline := time.Now().Add(55 * time.Second)

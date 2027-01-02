@@ -200,3 +200,32 @@ func TestLocalWaitSubscribesOnceBeforeItReads(t *testing.T) {
 		t.Fatalf("wait left subscribers behind: %d", len(local.subs))
 	}
 }
+
+// While the subscriber lock is held, Wait cannot subscribe. A message appended then
+// came after the wait started, so Wait must return it.
+func TestLocalWaitFromNowKeepsAMessageAppendedWhileItSubscribes(t *testing.T) {
+	local := openLocal(t)
+	ctx := context.Background()
+	if _, err := local.Append(ctx, "busy", []byte(`"old"`), model.StreamAppend{}); err != nil {
+		t.Fatal(err)
+	}
+	local.mu.Lock()
+	type result struct {
+		got ReadResult
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		got, err := local.Wait(ctx, "busy", "now", time.Second)
+		done <- result{got, err}
+	}()
+	time.Sleep(200 * time.Millisecond)
+	_, err := local.Store.AppendStream("busy", []byte(`"new"`), model.StreamAppend{})
+	local.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := <-done; got.err != nil || string(got.got.Body) != `["new"]` {
+		t.Fatalf("wait from now returned %s, %v", got.got.Body, got.err)
+	}
+}

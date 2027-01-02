@@ -114,16 +114,17 @@ func (l *Local) Read(_ context.Context, id, offset string, limit int) (ReadResul
 
 // Wait returns the messages after offset, or an empty page once timeout passes.
 // It subscribes before the first read, so an append between a read and the wait
-// still wakes it.
+// still wakes it. "now" is fixed before that, so an append during the subscribe
+// counts as new.
 func (l *Local) Wait(ctx context.Context, id, offset string, timeout time.Duration) (ReadResult, error) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
-	wake, cancel := l.Subscribe(id)
-	defer cancel()
 	offset, err := l.resolveNow(ctx, id, offset)
 	if err != nil {
 		return ReadResult{}, err
 	}
+	wake, cancel := l.Subscribe(id)
+	defer cancel()
 	var poll <-chan time.Time
 	if l.Store == nil || l.Store.Dialect() != store.Postgres {
 		ticker := time.NewTicker(150 * time.Millisecond)
