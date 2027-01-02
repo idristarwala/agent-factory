@@ -3,6 +3,8 @@ package changepoint
 import (
 	"math"
 	"math/rand"
+	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -180,6 +182,43 @@ func TestBOCPDIgnoresASingleSpike(t *testing.T) {
 	}
 	if alarms > 1 {
 		t.Fatalf("%d of 20 single spikes reported as a new regime", alarms)
+	}
+}
+
+func TestBOCPDLaterPointsDoNotChangeEarlierResults(t *testing.T) {
+	for name, tail := range map[string]struct{ level, noise float64 }{
+		"wild": {5000, 300}, "same regime": {1120, 30}, "higher": {1240, 30}, "quiet": {1120, 5},
+	} {
+		for seed := int64(0); seed < 20; seed++ {
+			prefix := noisySeries(seed, 120, 1000, 30, 0.3, 4)
+			whole := append(append([]float64{}, prefix...), noisySeries(seed+100, 120, tail.level, tail.noise, 0, 0)...)
+			alone, longer := BOCPD(prefix, BOCPDOptions{}), BOCPD(whole, BOCPDOptions{})
+			if !reflect.DeepEqual(alone.PChange, longer.PChange[:120]) || !reflect.DeepEqual(alone.RunLength, longer.RunLength[:120]) {
+				t.Fatalf("%s, seed %d: later points changed earlier probabilities", name, seed)
+			}
+			// A change is confirmed a few points after it starts, so the longer
+			// series may add one near the end of the prefix but never drop one.
+			n := len(alone.ChangePoints)
+			if len(longer.ChangePoints) < n || !slices.Equal(alone.ChangePoints, longer.ChangePoints[:n]) {
+				t.Fatalf("%s, seed %d: %v became %v", name, seed, alone.ChangePoints, longer.ChangePoints)
+			}
+			for _, idx := range longer.ChangePoints[n:] {
+				if idx <= 120-bocpdRecent {
+					t.Fatalf("%s, seed %d: later points added a change at %d", name, seed, idx)
+				}
+			}
+		}
+	}
+}
+
+func TestBOCPDFindsTheFirstSalesAfterZeros(t *testing.T) {
+	values := make([]float64, 80)
+	for i := 40; i < 80; i++ {
+		values[i] = 20 + float64(i*37%11)
+	}
+	got := BOCPD(values, BOCPDOptions{})
+	if len(got.ChangePoints) != 1 || got.ChangePoints[0] < 39 || got.ChangePoints[0] > 42 {
+		t.Fatalf("change points %v, want one near 40", got.ChangePoints)
 	}
 }
 

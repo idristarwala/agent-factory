@@ -14,12 +14,17 @@ const (
 	bocpdConfirm = 3
 	// bocpdMinShift is how many standard errors the level must move.
 	bocpdMinShift = 4.5
+	// bocpdWarmup is how many points the first noise estimate needs. Nothing is
+	// reported before it.
+	bocpdWarmup = 16
+	// bocpdNoiseWindow is how many recent points the noise estimate uses.
+	bocpdNoiseWindow = 256
 )
 
 // BOCPDOptions configures Bayesian online change-point detection. When Mu0 and
-// Beta0 are both unset, the series is first centered and scaled by its own
-// median and noise level, so the answer does not depend on the unit of
-// measure. Set them to give the prior in the units of the series.
+// Beta0 are both unset, a new run starts from the median and noise level of the
+// points just before it, so the answer does not depend on the unit of measure.
+// Set them to give the prior in the units of the series.
 type BOCPDOptions struct {
 	Hazard     float64 // P(change) per step; default 1/100
 	Mu0        float64
@@ -37,6 +42,9 @@ type BOCPDOptions struct {
 // whose mass always equals the hazard. A change is reported only when the level
 // also moved, because a single spike resets the run length without starting a
 // new regime. RunLength stops growing at MaxRunKeep-1.
+//
+// Results at t use values up to t only, so later points never change them.
+// PChange is 0 and nothing is reported for the first bocpdWarmup-1 points.
 type BOCPDResult struct {
 	ChangePoints []int     `json:"change_points"`
 	Scores       []float64 `json:"scores"`
@@ -45,7 +53,8 @@ type BOCPDResult struct {
 	N            int       `json:"n"`
 }
 
-// BOCPD runs Adams-MacKay Gaussian BOCPD with a constant hazard.
+// BOCPD runs Adams-MacKay Gaussian BOCPD with a constant hazard. Values must be
+// finite; the tools that call it refuse other numbers.
 func BOCPD(values []float64, opt BOCPDOptions) BOCPDResult {
 	n := len(values)
 	hazard := opt.Hazard
@@ -76,10 +85,11 @@ func BOCPD(values []float64, opt BOCPDOptions) BOCPDResult {
 	if maxKeep < bocpdRecent+2 {
 		maxKeep = bocpdRecent + 2
 	}
-	center, noise, rho := noiseLevel(values)
-	raw := values
-	if opt.Mu0 == 0 && opt.Beta0 <= 0 {
-		values = standardize(values, center, noise)
+	ownPrior := opt.Mu0 == 0 && opt.Beta0 <= 0
+	// The warm-up points share one estimate. After them it only looks back.
+	center, noise, rho := noiseLevel(values[:min(n, bocpdWarmup)])
+	if ownPrior {
+		mu0, beta0 = center, noise*noise
 	}
 
 	// Joint P(r_t, x_1:t) over run lengths.
@@ -97,7 +107,8 @@ func BOCPD(values []float64, opt BOCPDOptions) BOCPDResult {
 	for t, x := range values {
 		pred := make([]float64, len(joint))
 		for r := range joint {
-			pred[r] = studentPDF(x, mu[r], beta[r]*(kappa[r]+1)/(alpha[r]*kappa[r]), 2*alpha[r])
+			// In noise units, so that the density floor means the same in any unit.
+			pred[r] = studentPDF((x-mu[r])/noise, 0, beta[r]*(kappa[r]+1)/(alpha[r]*kappa[r])/(noise*noise), 2*alpha[r])
 		}
 		growth := make([]float64, len(joint)+1)
 		cpMass := 0.0
@@ -115,6 +126,13 @@ func BOCPD(values []float64, opt BOCPDOptions) BOCPDResult {
 		}
 		for i := range growth {
 			growth[i] /= norm
+		}
+
+		if t >= bocpdWarmup {
+			center, noise, rho = noiseLevel(values[max(0, t+1-bocpdNoiseWindow) : t+1])
+			if ownPrior {
+				mu0, beta0 = center, noise*noise
+			}
 		}
 
 		// Predictive parameter update.
@@ -156,7 +174,7 @@ func BOCPD(values []float64, opt BOCPDOptions) BOCPDResult {
 		runMAP[t] = bestR
 		// A run of length r covers the last r points. Runs of length t+1 started
 		// with the series itself, so they are not a change.
-		for r := 1; r <= bocpdRecent && r <= t && r < len(growth); r++ {
+		for r := 1; t >= bocpdWarmup-1 && r <= bocpdRecent && r <= t && r < len(growth); r++ {
 			pChange[t] += growth[r]
 		}
 		if pChange[t] >= thresh && bestR >= bocpdConfirm && bestR <= bocpdRecent {
@@ -164,7 +182,7 @@ func BOCPD(values []float64, opt BOCPDOptions) BOCPDResult {
 			if len(cps) > 0 {
 				before = cps[len(cps)-1]
 			}
-			if start-before >= bocpdConfirm && levelShift(raw[before:start], raw[start:t+1], noise, rho) >= bocpdMinShift {
+			if start-before >= bocpdConfirm && levelShift(values[before:start], values[start:t+1], noise, rho) >= bocpdMinShift {
 				cps = append(cps, start)
 				scores = append(scores, pChange[t])
 			}
@@ -203,22 +221,18 @@ func noiseLevel(values []float64) (center, noise, rho float64) {
 		}
 		rho = math.Max(0, math.Min(0.95, 1+2*cross/square))
 		noise = step / math.Sqrt(2*(1-rho))
+		// A short stretch can look less correlated than it is, so add one
+		// standard error.
+		rho = math.Min(0.95, rho+1/math.Sqrt(float64(len(diffs))))
 	} else {
 		// Most neighbors are equal.
 		noise = math.Sqrt(variance(values))
 	}
-	if !(noise > floor) || math.IsInf(noise, 0) {
-		noise = 1
+	if noise <= floor {
+		// A constant series. Any visible step is far outside this.
+		noise = math.Max(1e-3*math.Abs(center), 1e-9)
 	}
 	return center, noise, rho
-}
-
-func standardize(values []float64, center, noise float64) []float64 {
-	out := make([]float64, len(values))
-	for i, v := range values {
-		out[i] = (v - center) / noise
-	}
-	return out
 }
 
 // levelShift returns how many standard errors apart two stretches are. It

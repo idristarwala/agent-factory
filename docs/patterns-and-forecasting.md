@@ -41,7 +41,7 @@ Domains that declare `pattern_vocab` give agents these read-only tools. They are
 | --- | --- |
 | `decompose_series` | Split a series into trend, seasonality, and remainder |
 | `score_anomalies` | Score unusual points after removing trend and seasonality |
-| `detect_changepoints` | Find where a series changes level, slope, or variance. The online method, `bocpd`, reports level changes only |
+| `detect_changepoints` | Find where a series changes level, slope, or variance. The online method, `bocpd`, reports level changes only, and a steady trend counts as one. It reports nothing in the first 15 points |
 | `score_subsequences` | Find unusual stretches |
 | `slice_drilldown` | Compare one slice with the rest |
 | `localize_multidim_rca` | Find the smallest combination of dimensions behind a change |

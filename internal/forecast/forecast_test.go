@@ -389,3 +389,21 @@ func TestOnlineRegimeShiftsAreReported(t *testing.T) {
 		t.Fatalf("regimes %+v, want one near 40", regimes)
 	}
 }
+
+func TestNumbersThatAreNotFiniteAreRefused(t *testing.T) {
+	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		floats, mixed := make([]float64, 80), make([]any, 80)
+		for i := range floats {
+			floats[i] = 1000 + float64(i/40)*400
+			mixed[i] = floats[i]
+		}
+		floats[10], mixed[10] = bad, bad
+		for _, values := range []any{floats, mixed} {
+			for _, method := range []string{"bocpd", "pelt"} {
+				if out, err := Handle(ToolDetectRegimes, map[string]any{"values": values, "method": method}); err == nil {
+					t.Fatalf("%v in %T with %s gave %v", bad, values, method, out)
+				}
+			}
+		}
+	}
+}
