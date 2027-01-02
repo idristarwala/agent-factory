@@ -932,7 +932,7 @@ func (s *Store) AppendEvent(at, kind string, body map[string]any) error {
 		var last error
 		for attempt := 0; attempt < 8; attempt++ {
 			var seq int64
-			if err := s.db.QueryRow(s.q(`SELECT COALESCE(MAX(seq), 0) + 1 FROM events WHERE COALESCE(tenant_id, '') = ?`), hot.TenantID).Scan(&seq); err != nil {
+			if err := s.db.QueryRow(s.q(`SELECT COALESCE(MAX(seq), 0) + 1 FROM events WHERE tenant_id = ?`), hot.TenantID).Scan(&seq); err != nil {
 				return err
 			}
 			_, last = s.db.Exec(s.q(`INSERT INTO events(seq, at, kind, body, tenant_id, domain_id) VALUES (?, ?, ?, ?, ?, ?)`), seq, at, kind, string(raw), hot.TenantID, emptyToNil(hot.DomainID))
@@ -949,7 +949,7 @@ func (s *Store) AppendEvent(at, kind string, body map[string]any) error {
 }
 
 func (s *Store) Events() ([]model.Event, error) {
-	query := `SELECT seq, at, kind, body FROM events WHERE COALESCE(tenant_id, '') = ?`
+	query := `SELECT seq, at, kind, body FROM events WHERE tenant_id = ?`
 	args := []any{s.currentTenantID()}
 	query += ` ORDER BY seq`
 	rows, err := s.reader().Query(s.q(query), args...)
@@ -1100,7 +1100,7 @@ func (s *Store) refuseForeignRecord(kind, id string) error {
 
 func (s *Store) refuseForeignRecordTx(tx *sql.Tx, kind, id string) error {
 	var tenant sql.NullString
-	query := s.q(`SELECT tenant_id FROM records WHERE kind = ? AND id = ? AND COALESCE(tenant_id, '') = ?`)
+	query := s.q(`SELECT tenant_id FROM records WHERE kind = ? AND id = ? AND tenant_id = ?`)
 	var err error
 	if tx != nil {
 		err = tx.QueryRow(query, kind, id, s.currentTenantID()).Scan(&tenant)
@@ -1183,13 +1183,13 @@ func (s *Store) HasPersonal(id string) (bool, error) {
 }
 
 func (s *Store) DeletePersonal(id string) error {
-	_, err := s.db.Exec(s.q(`UPDATE personal SET payload = NULL, removed = 1 WHERE id = ? AND COALESCE(tenant_id, '') = ?`), id, s.currentTenantID())
+	_, err := s.db.Exec(s.q(`UPDATE personal SET payload = NULL, removed = 1 WHERE id = ? AND tenant_id = ?`), id, s.currentTenantID())
 	return err
 }
 
 func (s *Store) PersonalRemoved(id string) (bool, error) {
 	var removed int
-	err := s.reader().QueryRow(s.q(`SELECT removed FROM personal WHERE id = ? AND COALESCE(tenant_id, '') = ?`), id, s.currentTenantID()).Scan(&removed)
+	err := s.reader().QueryRow(s.q(`SELECT removed FROM personal WHERE id = ? AND tenant_id = ?`), id, s.currentTenantID()).Scan(&removed)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}

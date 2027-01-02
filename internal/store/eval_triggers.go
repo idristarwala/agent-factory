@@ -107,7 +107,7 @@ func (s *Store) GetTrigger(id string) (*model.InboundTrigger, error) {
 	var enabled int
 	var tr model.InboundTrigger
 	err := s.reader().QueryRow(s.q(`SELECT id, domain_id, kind, enabled, spec, secret, last_run_at, next_run_at, created_at, updated_at
-		FROM inbound_triggers WHERE id = ? AND COALESCE(tenant_id, '') = ?`), id, s.currentTenantID()).Scan(
+		FROM inbound_triggers WHERE id = ? AND tenant_id = ?`), id, s.currentTenantID()).Scan(
 		&tr.ID, &tr.DomainID, &tr.Kind, &enabled, &spec, &secret, &last, &next, &tr.CreatedAt, &tr.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -233,7 +233,7 @@ func (s *Store) PutTriggerRun(run model.TriggerRun) (model.TriggerRun, bool, err
 			return nil
 		}
 		return tx.QueryRow(s.q(`SELECT id, trigger_id, domain_id, idempotency_key, COALESCE(case_id, ''), status, COALESCE(detail, ''), created_at
-			FROM trigger_runs WHERE trigger_id = ? AND idempotency_key = ? AND COALESCE(tenant_id, '') = ?`), run.TriggerID, run.IdempotencyKey, s.currentTenantID()).
+			FROM trigger_runs WHERE trigger_id = ? AND idempotency_key = ? AND tenant_id = ?`), run.TriggerID, run.IdempotencyKey, s.currentTenantID()).
 			Scan(&existing.ID, &existing.TriggerID, &existing.DomainID, &existing.IdempotencyKey, &existing.CaseID, &existing.Status, &existing.Detail, &existing.CreatedAt)
 	})
 	return existing, inserted, err
@@ -252,7 +252,7 @@ func (s *Store) ListTriggerRuns(domainID, triggerID string, limit int) ([]model.
 	if limit <= 0 {
 		limit = 50
 	}
-	query := `SELECT id, trigger_id, domain_id, idempotency_key, COALESCE(case_id, ''), status, COALESCE(detail, ''), created_at FROM trigger_runs WHERE COALESCE(tenant_id, '') = ?`
+	query := `SELECT id, trigger_id, domain_id, idempotency_key, COALESCE(case_id, ''), status, COALESCE(detail, ''), created_at FROM trigger_runs WHERE tenant_id = ?`
 	args := []any{s.currentTenantID()}
 	if domainID != "" {
 		query += ` AND domain_id = ?`
@@ -288,7 +288,7 @@ func (s *Store) ClaimScheduleFire(triggerID, windowKey, now string) (bool, error
 		claimed = false
 		res, err := tx.Exec(s.q(`INSERT INTO trigger_runs(id, trigger_id, domain_id, idempotency_key, status, created_at, tenant_id)
 			SELECT ?, id, domain_id, ?, 'started', ?, tenant_id FROM inbound_triggers
-			WHERE id = ? AND enabled = 1 AND COALESCE(tenant_id, '') = ? ON CONFLICT DO NOTHING`),
+			WHERE id = ? AND enabled = 1 AND tenant_id = ? ON CONFLICT DO NOTHING`),
 			ids.New("trun"), windowKey, now, triggerID, s.currentTenantID())
 		if err != nil {
 			return err
@@ -298,7 +298,7 @@ func (s *Store) ClaimScheduleFire(triggerID, windowKey, now string) (bool, error
 			return err
 		}
 		claimed = true
-		_, err = tx.Exec(s.q(`UPDATE inbound_triggers SET last_run_at = ?, updated_at = ? WHERE id = ? AND COALESCE(tenant_id, '') = ?`), now, now, triggerID, s.currentTenantID())
+		_, err = tx.Exec(s.q(`UPDATE inbound_triggers SET last_run_at = ?, updated_at = ? WHERE id = ? AND tenant_id = ?`), now, now, triggerID, s.currentTenantID())
 		return err
 	})
 	return claimed && err == nil, err
