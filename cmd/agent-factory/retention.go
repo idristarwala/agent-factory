@@ -81,8 +81,9 @@ func retainOnce(st *store.Store, holder string, retain func() error) (bool, erro
 			case <-done:
 				return
 			case <-ticker.C:
-				if _, err := st.HeartbeatLease(retentionLease, holder, fence, retentionLeaseTTL, time.Now().UTC()); err != nil {
-					slog.Error("retention lease renewal failed", "err", err)
+				held, err := st.HeartbeatLease(retentionLease, holder, fence, retentionLeaseTTL, time.Now().UTC())
+				if err != nil || !held {
+					slog.Error("retention lease renewal failed", "held", held, "err", err)
 				}
 			}
 		}
@@ -90,7 +91,7 @@ func retainOnce(st *store.Store, holder string, retain func() error) (bool, erro
 	err = retain()
 	close(done)
 	renewing.Wait()
-	if releaseErr := st.ReleaseLease(retentionLease, holder); err == nil {
+	if releaseErr := st.ReleaseLease(retentionLease, holder, fence); err == nil {
 		err = releaseErr
 	}
 	return true, err
