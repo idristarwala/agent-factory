@@ -637,6 +637,10 @@ func compareFloat(lv float64, op string, rv float64, label string) Result {
 		if lv == rv {
 			return Result{OK: true, Detail: fmt.Sprintf("%s == %v", label, rv)}
 		}
+	case "neq":
+		if lv != rv {
+			return Result{OK: true, Detail: fmt.Sprintf("%s != %v", label, rv)}
+		}
 	}
 	return Result{Detail: fmt.Sprintf("%s is %v, must be %s %v", label, lv, op, rv)}
 }
@@ -677,8 +681,14 @@ func lookup(ctx Context, path string) (any, bool, bool) {
 		if v, ok := mapLookup(proposalMap(ctx), trimmed); ok {
 			return v, true, false
 		}
-		if ns == "answer" || trimmed == "" {
+		if trimmed == "" {
 			return ctx.Answer, ctx.Answer != nil, false
+		}
+		if ns == "answer" {
+			if answer, ok := ctx.Answer.(map[string]any); ok {
+				v, found := mapLookup(answer, trimmed)
+				return v, found, false
+			}
 		}
 		return nil, false, false
 	case "input":

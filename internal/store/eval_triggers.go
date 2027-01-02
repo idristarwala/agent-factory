@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/idristarwala/agent-factory/internal/canonical"
+	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/secrets"
 )
@@ -212,30 +213,28 @@ func (s *Store) ListDueScheduleTriggers(now string) ([]model.InboundTrigger, err
 	return out, nil
 }
 
+// PutTriggerRun stores run unless its trigger already has a run with the same
+// idempotency key. It returns the stored run and whether this call stored it.
 func (s *Store) PutTriggerRun(run model.TriggerRun) (model.TriggerRun, bool, error) {
-	var existing model.TriggerRun
-	inserted := false
+	existing, inserted := run, false
 	err := s.Tx(func(tx *sql.Tx) error {
-		var id, triggerID, domainID, key, caseID, status, detail, created string
-		err := tx.QueryRow(s.q(`SELECT id, trigger_id, domain_id, idempotency_key, COALESCE(case_id, ''), status, COALESCE(detail, ''), created_at
-			FROM trigger_runs WHERE trigger_id = ? AND idempotency_key = ? AND COALESCE(tenant_id, '') = ?`), run.TriggerID, run.IdempotencyKey, s.currentTenantID()).
-			Scan(&id, &triggerID, &domainID, &key, &caseID, &status, &detail, &created)
-		if err == nil {
-			existing = model.TriggerRun{ID: id, TriggerID: triggerID, DomainID: domainID, IdempotencyKey: key, CaseID: caseID, Status: status, Detail: detail, CreatedAt: created}
-			return nil
-		}
-		if err != sql.ErrNoRows {
-			return err
-		}
-		_, err = tx.Exec(s.q(`INSERT INTO trigger_runs(id, trigger_id, domain_id, idempotency_key, case_id, status, detail, created_at, tenant_id)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		res, err := tx.Exec(s.q(`INSERT INTO trigger_runs(id, trigger_id, domain_id, idempotency_key, case_id, status, detail, created_at, tenant_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`),
 			run.ID, run.TriggerID, run.DomainID, run.IdempotencyKey, emptyToNil(run.CaseID), run.Status, emptyToNil(run.Detail), run.CreatedAt, s.currentTenantID())
 		if err != nil {
 			return err
 		}
-		existing = run
-		inserted = true
-		return nil
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if inserted = n == 1; inserted {
+			existing = run
+			return nil
+		}
+		return tx.QueryRow(s.q(`SELECT id, trigger_id, domain_id, idempotency_key, COALESCE(case_id, ''), status, COALESCE(detail, ''), created_at
+			FROM trigger_runs WHERE trigger_id = ? AND idempotency_key = ? AND COALESCE(tenant_id, '') = ?`), run.TriggerID, run.IdempotencyKey, s.currentTenantID()).
+			Scan(&existing.ID, &existing.TriggerID, &existing.DomainID, &existing.IdempotencyKey, &existing.CaseID, &existing.Status, &existing.Detail, &existing.CreatedAt)
 	})
 	return existing, inserted, err
 }
@@ -281,26 +280,28 @@ func (s *Store) ListTriggerRuns(domainID, triggerID string, limit int) ([]model.
 	return out, rows.Err()
 }
 
+// ClaimScheduleFire claims one schedule window of an enabled trigger by storing
+// its run. Of several nodes that claim the same window, one gets true.
 func (s *Store) ClaimScheduleFire(triggerID, windowKey, now string) (bool, error) {
 	claimed := false
 	err := s.Tx(func(tx *sql.Tx) error {
-		var existing string
-		err := tx.QueryRow(s.q(`SELECT id FROM trigger_runs WHERE trigger_id = ? AND idempotency_key = ? AND COALESCE(tenant_id, '') = ?`), triggerID, windowKey, s.currentTenantID()).Scan(&existing)
-		if err == nil {
-			claimed = false
-			return nil
-		}
-		if err != sql.ErrNoRows {
-			return err
-		}
-		_, err = tx.Exec(s.q(`UPDATE inbound_triggers SET last_run_at = ?, updated_at = ? WHERE id = ? AND enabled = 1 AND COALESCE(tenant_id, '') = ?`), now, now, triggerID, s.currentTenantID())
+		claimed = false
+		res, err := tx.Exec(s.q(`INSERT INTO trigger_runs(id, trigger_id, domain_id, idempotency_key, status, created_at, tenant_id)
+			SELECT ?, id, domain_id, ?, 'started', ?, tenant_id FROM inbound_triggers
+			WHERE id = ? AND enabled = 1 AND COALESCE(tenant_id, '') = ? ON CONFLICT DO NOTHING`),
+			ids.New("trun"), windowKey, now, triggerID, s.currentTenantID())
 		if err != nil {
 			return err
 		}
+		n, err := res.RowsAffected()
+		if err != nil || n == 0 {
+			return err
+		}
 		claimed = true
-		return nil
+		_, err = tx.Exec(s.q(`UPDATE inbound_triggers SET last_run_at = ?, updated_at = ? WHERE id = ? AND COALESCE(tenant_id, '') = ?`), now, now, triggerID, s.currentTenantID())
+		return err
 	})
-	return claimed, err
+	return claimed && err == nil, err
 }
 
 func triggerStoreError(op string, err error) error {

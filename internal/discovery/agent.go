@@ -13,6 +13,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/codemode"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/source"
 )
@@ -713,6 +714,7 @@ func queryDiscoveryCatalog(ctx context.Context, loaded *source.Catalog, query st
 		return nil, err
 	}
 	if page.Meta.Truncated {
+		obs.IncSandboxLimit(obs.SandboxSQL, obs.SandboxRows)
 		return page.Rows, fmt.Errorf("sql result truncated at %d rows", maxRows)
 	}
 	aliases := schema.Aliases

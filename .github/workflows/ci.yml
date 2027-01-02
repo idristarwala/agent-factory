@@ -220,11 +220,14 @@ jobs:
             .github/workflows/ci.yml
       # Only the tests that open PostgreSQL. The others use SQLite and already
       # run in go-packages and go-engine.
-      - name: engine tests on PostgreSQL
+      - name: engine and stream tests on PostgreSQL
         run: |
           pattern="$(go run scripts/postgres_tests.go ./internal/engine)"
           DATABASE_URL="${POSTGRES_URL}/agent_factory?sslmode=disable" \
             go test -race -timeout 10m ./internal/engine -count=1 -run "$pattern"
+          pattern="$(go run scripts/postgres_tests.go ./internal/streams)"
+          DATABASE_URL="${POSTGRES_URL}/agent_factory?sslmode=disable" \
+            go test -race -timeout 5m ./internal/streams -count=1 -run "$pattern"
       # The store tests roll the schema back, so they need a database that no
       # other package is using.
       - name: store tests on PostgreSQL
@@ -241,13 +244,6 @@ jobs:
           pattern="$(go run scripts/postgres_tests.go ./internal/api)"
           DATABASE_URL="${POSTGRES_URL}/agent_factory_api?sslmode=disable" \
             go test -race -timeout 10m ./internal/api -count=1 -run "$pattern"
-      - name: streams tests on PostgreSQL
-        if: ${{ !cancelled() }}
-        run: |
-          psql "${POSTGRES_URL}/agent_factory" -c 'CREATE DATABASE agent_factory_streams'
-          pattern="$(go run scripts/postgres_tests.go ./internal/streams)"
-          DATABASE_URL="${POSTGRES_URL}/agent_factory_streams?sslmode=disable" \
-            go test -race -timeout 10m ./internal/streams -count=1 -run "$pattern"
 
   web:
     name: web
@@ -307,6 +303,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: python3 scripts/check_agent_docs.py
+      - run: python3 scripts/check_precheck.py
       - run: python3 scripts/check_prepared_scorecard.py
       - run: python3 scripts/check_release_workflow.py
       - run: python3 scripts/generate_routedef.py && git diff --exit-code internal/api/routedef_table.go

@@ -1,4 +1,4 @@
-.PHONY: help web go-build build test lint format vet typecheck quickstart evaluate check docs-check check-docs release-prep clean forecast-test forecast-eval live-domain-proof live-domain-proof-offline
+.PHONY: help web go-build build test lint format vet typecheck quickstart evaluate check docs-check check-docs precheck release-prep clean forecast-test forecast-eval live-domain-proof live-domain-proof-offline
 
 VERSION ?= dev
 COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
@@ -13,6 +13,7 @@ help:
 	@echo "  make check-docs  Run python3 scripts/check_agent_docs.py"
 	@echo "  make release-prep VERSION=x.y.z  Generate the Prove It scorecard before tagging"
 	@echo "  make check       Lint, vet, test, and check agent docs"
+	@echo "  make precheck    Run the same checks as required CI and print a summary"
 	@echo "  make clean       Remove the binary and generated UI build output"
 
 web:
@@ -71,6 +72,9 @@ live-domain-proof: go-build
 	AGENT_FACTORY_BIN=$(CURDIR)/agent-factory python3 benchmarks/live-domain-proof/harness/run.py --spend-cap-usd $${LIVE_DOMAIN_PROOF_SPEND_CAP_USD:-5}
 
 check: lint vet test docs-check
+
+precheck:
+	bash scripts/precheck.sh $(if $(POSTGRES),--postgres,)
 
 clean:
 	rm -f agent-factory agent-factory.exe
