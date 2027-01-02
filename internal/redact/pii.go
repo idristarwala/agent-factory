@@ -27,7 +27,15 @@ var identityWords = map[string]bool{
 	"loyalty": true, "street": true,
 }
 
-var piiFollow = map[string]bool{"address": true, "number": true, "id": true}
+var piiFollow = map[string]bool{
+	"address": true, "number": true, "id": true, "no": true, "num": true,
+	"addr": true, "line": true, "home": true, "work": true, "primary": true,
+	"secondary": true, "last": true, "last4": true,
+}
+
+var countPrefixes = map[string]bool{
+	"clicks": true, "orders": true, "sessions": true, "revenue": true,
+}
 
 var piiPhrases = []string{
 	"customer_name", "customer_email", "customer_phone", "customer_phone_number",
@@ -61,6 +69,7 @@ func keyWords(key string) []string {
 
 func looksPIIKey(key string) bool {
 	words := keyWords(key)
+	words = stripKeyDigits(words)
 	if len(words) == 0 {
 		return false
 	}
@@ -99,6 +108,30 @@ func looksPIIKey(key string) bool {
 		}
 	}
 	return false
+}
+
+func stripKeyDigits(words []string) []string {
+	out := make([]string, 0, len(words))
+	for _, word := range words {
+		trimmed := strings.TrimRightFunc(word, unicode.IsDigit)
+		if trimmed == "" {
+			continue
+		}
+		out = append(out, trimmed)
+	}
+	return out
+}
+
+func countPrefixKey(key string) bool {
+	words := keyWords(key)
+	if len(words) == 0 {
+		return false
+	}
+	return countPrefixes[words[0]]
+}
+
+func keepNumericMeasure(key string, v any) bool {
+	return numericValue(v) && (channelCountKey(key) || countPrefixKey(key))
 }
 
 func channelCountKey(key string) bool {
@@ -206,11 +239,11 @@ func personalValue(key string, v any) any {
 		out := make(map[string]any, len(t))
 		name, _ := t["name"].(string)
 		for k, item := range t {
-			if k == "value" && looksPIIKey(name) && !emptyValue(item) && !(channelCountKey(name) && numericValue(item)) {
+			if k == "value" && looksPIIKey(name) && !emptyValue(item) && !keepNumericMeasure(name, item) {
 				out[k] = redactedMark
 				continue
 			}
-			if looksPIIKey(k) && !emptyValue(item) && !(channelCountKey(k) && numericValue(item)) {
+			if looksPIIKey(k) && !emptyValue(item) && !keepNumericMeasure(k, item) {
 				out[k] = redactedMark
 				continue
 			}
@@ -249,10 +282,10 @@ func containsPII(key string, v any) bool {
 	case map[string]any:
 		name, _ := t["name"].(string)
 		for k, item := range t {
-			if k == "value" && looksPIIKey(name) && !emptyValue(item) && !(channelCountKey(name) && numericValue(item)) {
+			if k == "value" && looksPIIKey(name) && !emptyValue(item) && !keepNumericMeasure(name, item) {
 				return true
 			}
-			if looksPIIKey(k) && !emptyValue(item) && !(channelCountKey(k) && numericValue(item)) {
+			if looksPIIKey(k) && !emptyValue(item) && !keepNumericMeasure(k, item) {
 				return true
 			}
 			if containsPII(k, item) {

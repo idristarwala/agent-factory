@@ -2,6 +2,7 @@ package codemode
 
 import (
 	"fmt"
+	"strings"
 	"unsafe"
 
 	"go.starlark.net/starlark"
@@ -22,6 +23,9 @@ const (
 	codemodeListName    = "__codemode_list"
 	codemodeTupleName   = "__codemode_tuple"
 	codemodeSortedName  = "__codemode_sorted"
+	codemodeInvokeName  = "__codemode_invoke"
+	codemodeSliceName   = "__codemode_slice"
+	codemodeSetName     = "__codemode_set"
 )
 
 var guardedStringMethods = map[string]bool{
@@ -67,6 +71,9 @@ func rewriteStmt(stmt syntax.Stmt) syntax.Stmt {
 		if s.Op == syntax.PLUS_EQ {
 			s.RHS = callBuiltin(codemodeIAddName, s.LHS, s.RHS, s.OpPos)
 			s.Op = syntax.EQ
+		}
+		if index, ok := s.LHS.(*syntax.IndexExpr); ok && s.Op == syntax.EQ {
+			s.RHS = callBuiltinArgs(codemodeSetName, []syntax.Expr{index.X, index.Y, s.RHS}, s.OpPos)
 		}
 	case *syntax.ExprStmt:
 		s.X = rewriteExpr(s.X)
@@ -127,36 +134,20 @@ func rewriteExpr(expr syntax.Expr) syntax.Expr {
 		for i, arg := range e.Args {
 			e.Args[i] = rewriteExpr(arg)
 		}
-		if ident, ok := e.Fn.(*syntax.Ident); ok {
-			switch ident.Name {
-			case "getattr":
-				ident.Name = codemodeGetattrName
-			case "str":
-				ident.Name = codemodeStrName
-			case "repr":
-				ident.Name = codemodeReprName
-			case "list":
-				ident.Name = codemodeListName
-			case "tuple":
-				ident.Name = codemodeTupleName
-			case "sorted":
-				ident.Name = codemodeSortedName
-			}
-		}
 		if dot, ok := e.Fn.(*syntax.DotExpr); ok && dot.Name != nil {
 			switch dot.Name.Name {
 			case "append":
-				return callBuiltinArgs(codemodeAppendName, append([]syntax.Expr{dot.X}, e.Args...), e.Lparen)
+				return wrapInvoke(callBuiltinArgs(codemodeAppendName, append([]syntax.Expr{dot.X}, e.Args...), e.Lparen), e.Lparen)
 			case "extend":
-				return callBuiltinArgs(codemodeExtendName, append([]syntax.Expr{dot.X}, e.Args...), e.Lparen)
+				return wrapInvoke(callBuiltinArgs(codemodeExtendName, append([]syntax.Expr{dot.X}, e.Args...), e.Lparen), e.Lparen)
 			}
 			if guardedStringMethods[dot.Name.Name] {
 				args := []syntax.Expr{dot.X, stringLiteral(dot.Name.Name)}
 				args = append(args, e.Args...)
-				return callBuiltinArgs(codemodeMethodName, args, e.Lparen)
+				return wrapInvoke(callBuiltinArgs(codemodeMethodName, args, e.Lparen), e.Lparen)
 			}
 		}
-		return e
+		return wrapInvoke(e, e.Lparen)
 	case *syntax.ParenExpr:
 		e.X = rewriteExpr(e.X)
 	case *syntax.UnaryExpr:
@@ -177,6 +168,7 @@ func rewriteExpr(expr syntax.Expr) syntax.Expr {
 		e.Lo = rewriteExpr(e.Lo)
 		e.Hi = rewriteExpr(e.Hi)
 		e.Step = rewriteExpr(e.Step)
+		return callBuiltinArgs(codemodeSliceName, []syntax.Expr{e.X, sliceBound(e.Lo), sliceBound(e.Hi), sliceBound(e.Step)}, e.Lbrack)
 	case *syntax.ListExpr:
 		for i, item := range e.List {
 			e.List[i] = rewriteExpr(item)
@@ -218,6 +210,24 @@ func rewriteExpr(expr syntax.Expr) syntax.Expr {
 
 func guardedAttr(name string) bool {
 	return name == "append" || name == "extend" || guardedStringMethods[name]
+}
+
+func wrapInvoke(call syntax.Expr, pos syntax.Position) syntax.Expr {
+	if existing, ok := call.(*syntax.CallExpr); ok {
+		if ident, ok := existing.Fn.(*syntax.Ident); ok && ident.Name == codemodeInvokeName {
+			return existing
+		}
+		args := append([]syntax.Expr{existing.Fn}, existing.Args...)
+		return callBuiltinArgs(codemodeInvokeName, args, pos)
+	}
+	return call
+}
+
+func sliceBound(expr syntax.Expr) syntax.Expr {
+	if expr == nil {
+		return &syntax.Ident{Name: "None"}
+	}
+	return expr
 }
 
 func stringLiteral(value string) syntax.Expr {
@@ -286,7 +296,7 @@ func (s *evalState) builtinIAdd(thread *starlark.Thread, _ *starlark.Builtin, ar
 		return nil, err
 	}
 	if list, ok := x.(*starlark.List); ok {
-		if err := s.charge(16 * max(1, iterableLen(y))); err != nil {
+		if err := s.charge(storedItemsCharge(y)); err != nil {
 			return nil, err
 		}
 		method, err := list.Attr("extend")
@@ -541,7 +551,7 @@ func (s *evalState) builtinAppend(thread *starlark.Thread, _ *starlark.Builtin, 
 	if !ok {
 		return nil, fmt.Errorf("code_mode append needs a list")
 	}
-	if err := s.charge(16); err != nil {
+	if err := s.charge(storedCharge(args[1])); err != nil {
 		return nil, err
 	}
 	method, err := list.Attr("append")
@@ -559,7 +569,7 @@ func (s *evalState) builtinExtend(thread *starlark.Thread, _ *starlark.Builtin, 
 	if !ok {
 		return nil, fmt.Errorf("code_mode extend needs a list")
 	}
-	if err := s.charge(16 * max(1, iterableLen(args[1]))); err != nil {
+	if err := s.charge(storedItemsCharge(args[1])); err != nil {
 		return nil, err
 	}
 	method, err := list.Attr("extend")
@@ -779,6 +789,23 @@ func (s *evalState) accountStarlark(value starlark.Value) error {
 	return s.charge(starlarkBytes(value))
 }
 
+func (s *evalState) chargeNew(v starlark.Value) error {
+	if list, ok := v.(*starlark.List); ok {
+		ptr := listPointer(list)
+		s.mu.Lock()
+		if s.seenLists == nil {
+			s.seenLists = map[uintptr]bool{}
+		}
+		if s.seenLists[ptr] {
+			s.mu.Unlock()
+			return nil
+		}
+		s.seenLists[ptr] = true
+		s.mu.Unlock()
+	}
+	return s.charge(starlarkBytes(v))
+}
+
 func (s *evalState) charge(n int) error {
 	if n < 0 {
 		n = 0
@@ -799,4 +826,182 @@ func growsMemory(v starlark.Value) bool {
 	default:
 		return false
 	}
+}
+
+func storedCharge(v starlark.Value) int {
+	switch v.(type) {
+	case starlark.String, starlark.Bytes:
+		n := starlarkBytes(v)
+		if n < 16 {
+			return 16
+		}
+		return n
+	default:
+		return 16
+	}
+}
+
+func storedItemsCharge(v starlark.Value) int {
+	total := 0
+	n := 0
+	eachItem(v, func(item starlark.Value) {
+		n++
+		total += storedCharge(item)
+	})
+	if n == 0 {
+		return 16
+	}
+	return total
+}
+
+func alreadyChargedBuiltin(name string) bool {
+	if strings.HasPrefix(name, "__codemode_") {
+		return true
+	}
+	switch name {
+	case "str", "repr", "list", "tuple", "sorted", "getattr":
+		return true
+	}
+	return guardedAttr(name)
+}
+
+func (s *evalState) builtinInvoke(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	if len(args) < 1 {
+		return nil, fmt.Errorf("code_mode invoke needs a function")
+	}
+	fn := args[0]
+	out, err := starlark.Call(thread, fn, args[1:], kwargs)
+	if err != nil {
+		return nil, err
+	}
+	if builtin, ok := fn.(*starlark.Builtin); ok && !alreadyChargedBuiltin(builtin.Name()) && growsMemory(out) {
+		if err := s.chargeNew(out); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (s *evalState) builtinSlice(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var x, lo, hi, step starlark.Value
+	if err := starlark.UnpackPositionalArgs(codemodeSliceName, args, kwargs, 4, &x, &lo, &hi, &step); err != nil {
+		return nil, err
+	}
+	out, err := sliceValue(x, lo, hi, step)
+	if err != nil {
+		return nil, err
+	}
+	if growsMemory(out) {
+		if err := s.charge(starlarkBytes(out)); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (s *evalState) builtinSet(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var obj, key, value starlark.Value
+	if err := starlark.UnpackPositionalArgs(codemodeSetName, args, kwargs, 3, &obj, &key, &value); err != nil {
+		return nil, err
+	}
+	if err := s.charge(storedCharge(value)); err != nil {
+		return nil, err
+	}
+	switch target := obj.(type) {
+	case starlark.HasSetKey:
+		if err := target.SetKey(key, value); err != nil {
+			return nil, err
+		}
+	case starlark.HasSetIndex:
+		i, err := starlark.AsInt32(key)
+		if err != nil {
+			return nil, err
+		}
+		if i < 0 {
+			if seq, ok := obj.(starlark.Indexable); ok {
+				i += seq.Len()
+			}
+		}
+		if err := target.SetIndex(i, value); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, fmt.Errorf("code_mode cannot assign into %s", obj.Type())
+	}
+	return value, nil
+}
+
+func sliceValue(x, lo, hi, stepValue starlark.Value) (starlark.Value, error) {
+	sliceable, ok := x.(starlark.Sliceable)
+	if !ok {
+		return nil, fmt.Errorf("invalid slice operand %s", x.Type())
+	}
+	n := sliceable.Len()
+	step := 1
+	if stepValue != starlark.None {
+		var err error
+		step, err = starlark.AsInt32(stepValue)
+		if err != nil {
+			return nil, fmt.Errorf("invalid slice step: %s", err)
+		}
+		if step == 0 {
+			return nil, fmt.Errorf("zero is not a valid slice step")
+		}
+	}
+	var start, end int
+	if step > 0 {
+		start, end = 0, n
+		if err := sliceIndex(lo, n, &start); err != nil {
+			return nil, err
+		}
+		if err := sliceIndex(hi, n, &end); err != nil {
+			return nil, err
+		}
+		if start < 0 {
+			start = 0
+		} else if start > n {
+			start = n
+		}
+		if end < 0 {
+			end = 0
+		} else if end > n {
+			end = n
+		}
+		if end < start {
+			end = start
+		}
+	} else {
+		start, end = n-1, -1
+		if err := sliceIndex(lo, n, &start); err != nil {
+			return nil, err
+		}
+		if start >= n {
+			start = n - 1
+		}
+		if err := sliceIndex(hi, n, &end); err != nil {
+			return nil, err
+		}
+		if end < -1 {
+			end = -1
+		}
+		if start < end {
+			start = end
+		}
+	}
+	return sliceable.Slice(start, end, step), nil
+}
+
+func sliceIndex(v starlark.Value, n int, result *int) error {
+	if v == nil || v == starlark.None {
+		return nil
+	}
+	i, err := starlark.AsInt32(v)
+	if err != nil {
+		return err
+	}
+	if i < 0 {
+		i += n
+	}
+	*result = i
+	return nil
 }

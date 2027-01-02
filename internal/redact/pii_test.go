@@ -74,13 +74,27 @@ func TestPersonalValueMasksNamesAndKeepsChannelCounts(t *testing.T) {
 		"loyalty_tier":          "gold",
 		"street_count":          4,
 		"order_id":              int64(9007199254740993),
+		"phone_1":               "4155550100",
+		"phone2":                "4155550101",
+		"email_2":               "ada@example.com",
+		"phone_no":              "4155550102",
+		"mobile_no":             "4155550103",
+		"email_addr":            "grace@example.com",
+		"phone_home":            "4155550104",
+		"email_primary":         "primary@example.com",
+		"street_1":              "12 Market",
+		"street_line_1":         "12 Market",
+		"ssn_last4":             "6789",
+		"clicks_by_email":       9,
+		"orders_email":          5,
+		"sessions_mobile":       11,
 	}).(map[string]any)
-	for _, key := range []string{"customerName", "Customer Fname", "Customer Lname", "Customer Street", "guest_name", "customer_phone_number", "emails", "loyalty_id", "cust_name", "passenger_name", "loyaltyid", "cardnumber"} {
+	for _, key := range []string{"customerName", "Customer Fname", "Customer Lname", "Customer Street", "guest_name", "customer_phone_number", "emails", "loyalty_id", "cust_name", "passenger_name", "loyaltyid", "cardnumber", "phone_1", "phone2", "email_2", "phone_no", "mobile_no", "email_addr", "phone_home", "email_primary", "street_1", "street_line_1", "ssn_last4"} {
 		if got[key] != "[redacted]" {
 			t.Fatalf("%s=%#v", key, got[key])
 		}
 	}
-	for _, key := range []string{"email_open_rate", "mobile_sessions", "phone_orders", "email_sent", "email_campaign", "phone_model", "loyalty_tier", "street_count"} {
+	for _, key := range []string{"email_open_rate", "mobile_sessions", "phone_orders", "email_sent", "email_campaign", "phone_model", "loyalty_tier", "street_count", "clicks_by_email", "orders_email", "sessions_mobile"} {
 		if got[key] == "[redacted]" {
 			t.Fatalf("business column %s was hidden: %#v", key, got[key])
 		}

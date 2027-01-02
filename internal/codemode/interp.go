@@ -36,6 +36,7 @@ type evalState struct {
 	maxCalls        int
 	maxAlloc        int
 	allocated       int
+	seenLists       map[uintptr]bool
 	maxRows         int
 	stepsCharged    int
 	maxChargedSteps int
@@ -237,6 +238,9 @@ func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, h
 	predeclared[codemodeListName] = starlark.NewBuiltin(codemodeListName, state.builtinList)
 	predeclared[codemodeTupleName] = starlark.NewBuiltin(codemodeTupleName, state.builtinTuple)
 	predeclared[codemodeSortedName] = starlark.NewBuiltin(codemodeSortedName, state.builtinSorted)
+	predeclared[codemodeInvokeName] = starlark.NewBuiltin(codemodeInvokeName, state.builtinInvoke)
+	predeclared[codemodeSliceName] = starlark.NewBuiltin(codemodeSliceName, state.builtinSlice)
+	predeclared[codemodeSetName] = starlark.NewBuiltin(codemodeSetName, state.builtinSet)
 	predeclared["getattr"] = starlark.NewBuiltin("getattr", state.builtinGetattr)
 	predeclared["str"] = starlark.NewBuiltin("str", state.builtinStr)
 	predeclared["repr"] = starlark.NewBuiltin("repr", state.builtinRepr)

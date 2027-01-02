@@ -103,6 +103,40 @@ func TestStarlarkCopiesAndConvertedBuiltinsRespectMemoryCap(t *testing.T) {
 	}
 }
 
+func TestStarlarkBuiltinAndSliceCopiesRespectMemoryCap(t *testing.T) {
+	limits := codemode.Limits{Timeout: 3 * time.Second, MemoryMB: 8, MaxSteps: 200000}
+	cases := []string{
+		"a = [1] * 100000\nresult = [a[:] for i in range(300)]",
+		"a = [1] * 100000\nresult = [enumerate(a) for i in range(100)]",
+		"a = [1] * 100000\nresult = [zip(a, a) for i in range(100)]",
+		"a = [1] * 100000\nresult = [reversed(a) for i in range(100)]",
+		"s = 'x' * 100000\nresult = [s.split(',') for i in range(100)]",
+		"s = 'x' * 100000\nout = []\nfor i in range(1000):\n    b = s\n    b += 'y'\n    out.append(b)\nresult = len(out)",
+	}
+	for _, script := range cases {
+		_, err := codemode.EvalPure(context.Background(), script, nil, limits)
+		if err == nil {
+			t.Fatalf("expected memory cap for %q", script)
+		}
+	}
+}
+
+func TestStarlarkBuiltinNamesCanBeParameters(t *testing.T) {
+	got, err := codemode.EvalPure(context.Background(), `
+f = lambda list: list(3)
+g = lambda str: str(4)
+result = [f(lambda x: x + 1), g(lambda x: x + 2)]
+`, nil, codemode.Limits{Timeout: 2 * time.Second, MemoryMB: 8, MaxSteps: 10000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, _ := got.Value.(map[string]any)
+	items, _ := value["result"].([]any)
+	if len(items) != 2 || fmtLen(items[0]) != 4 || fmtLen(items[1]) != 6 {
+		t.Fatalf("parameter names list and str must stay local, got %#v", got.Value)
+	}
+}
+
 func fmtLen(v any) int {
 	switch n := v.(type) {
 	case int:
