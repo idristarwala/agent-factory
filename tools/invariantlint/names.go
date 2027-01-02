@@ -20,8 +20,8 @@ var domainNames = &analysis.Analyzer{
 	Run:  runDomainNames,
 }
 
-// domainFolders hold one folder per domain. The folder names are the names that
-// must not appear in internal/.
+// domainFolders hold one folder per domain. The names of the folders with a
+// domain definition are the names that must not appear in internal/.
 var domainFolders = []string{"examples", "benchmarks/phase13/domains"}
 
 // starterPackages run the shipped examples by name. They are not the foundation.
@@ -30,9 +30,9 @@ var starterPackages = map[string]bool{"internal/eval": true, "internal/quickstar
 // catalogFiles list the packs that a benchmark runs. They do not branch on them.
 var catalogFiles = map[string]bool{"internal/engine/proveit.go": true}
 
-// genericFolders are folder names that are also ordinary words for what the
+// genericDomains are names of domains that are also ordinary words for what the
 // foundation does.
-var genericFolders = map[string]bool{"addons": true, "pattern-discovery": true}
+var genericDomains = map[string]bool{"pattern-discovery": true}
 
 var notLetters = regexp.MustCompile(`[^a-z0-9]+`)
 
@@ -62,8 +62,17 @@ func readDomainNames(file string) ([]string, error) {
 			return nil, err
 		}
 		for _, entry := range entries {
-			if entry.IsDir() && !genericFolders[entry.Name()] {
-				names = append(names, entry.Name())
+			if !entry.IsDir() || genericDomains[entry.Name()] {
+				continue
+			}
+			// The same file names as the domain loader.
+			for _, definition := range []string{"domain.yaml", "domain.yml", "domain.json"} {
+				if _, err := os.Stat(filepath.Join(dir, folder, entry.Name(), definition)); err == nil {
+					names = append(names, entry.Name())
+					break
+				} else if !os.IsNotExist(err) {
+					return nil, err
+				}
 			}
 		}
 	}
