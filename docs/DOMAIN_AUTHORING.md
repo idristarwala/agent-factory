@@ -299,7 +299,7 @@ outcome_autonomy:
 | Mode | Behavior |
 | --- | --- |
 | `autonomous` | Never waits for a person. A separate agent approves or refuses new rules. Destructive actions follow `destructive_policy`. Unset policy is `deny`. `allow` and `approve` are explicit grants. `approve` means the owner already approved that class of action. `arbitrate` requires a real arbiter model verdict and fails closed |
-| `hybrid` (default) | Waits for a person until `deferred_policy.timeout_seconds`, then applies `deferred_policy.fallback`: `deny`, `escalate`, or `auto_arbitrate` |
+| `hybrid` (default) | Waits for a person until `deferred_policy.timeout_seconds`, then applies `deferred_policy.fallback`: `deny`, `escalate`, or `auto_arbitrate`. With `auto_arbitrate` the arbiter model decides, and a missing or failed arbiter means no |
 | `human_governed` | Waits for a person |
 
 These optional blocks add control. [Optional runtime fields](#optional-runtime-fields) shows their syntax.

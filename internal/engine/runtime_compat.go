@@ -617,6 +617,9 @@ func (h factoryRuntimeHost) EnforceNeverAndNotYet(d model.Domain, agentID, toolN
 func (h factoryRuntimeHost) DestructiveToolGate(ctx context.Context, c model.Case, d model.Domain, toolName string, args map[string]any) (map[string]any, error) {
 	return h.f.destructiveToolGate(ctx, c, d, toolName, args)
 }
+func (h factoryRuntimeHost) ArbitrateDeferred(ctx context.Context, c model.Case, d model.Domain, pause model.DeferredToolRequest, args map[string]any) model.ArbiterReceipt {
+	return h.f.gov().ArbitrateDeferred(ctx, c, d, pause, args)
+}
 func (h factoryRuntimeHost) GateCriticForTool(c model.Case, d model.Domain, toolName string, args map[string]any) (map[string]any, error) {
 	return h.f.gateCriticForTool(c, d, toolName, args)
 }

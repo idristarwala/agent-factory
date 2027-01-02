@@ -50,7 +50,8 @@ func (f *Factory) namedInvestigationTools(d model.Domain, names []string) []regi
 }
 
 func (f *Factory) handleInvestigationTool(ctx context.Context, c model.Case, d model.Domain, name string, args map[string]any) (any, bool, error) {
-	if !investigate.IsTool(name) {
+	// Other domains offer some of the same names as pattern tools.
+	if !investigate.IsTool(name) || len(f.investigationBuiltinTools(d)) == 0 {
 		return nil, false, nil
 	}
 	session, err := f.investigationSession(d, c.ID)
