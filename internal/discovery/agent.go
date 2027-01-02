@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/codemode"
-	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/source"
@@ -412,6 +411,7 @@ func findingsFromAny(raw any) []map[string]any {
 // from the records.
 func scoreDiscoveryFindings(found []Pattern, records []map[string]any, plan DiscoveryQueryPlan) []Pattern {
 	out := make([]Pattern, 0, len(found))
+	panels := map[string]*seriesPanel{}
 	for _, hit := range found {
 		if hit.LevelShift {
 			fillShiftLevels(&hit, records, first(hit.Measure, plan.Measure))
@@ -436,7 +436,10 @@ func scoreDiscoveryFindings(found []Pattern, records []map[string]any, plan Disc
 				continue
 			}
 		}
-		hit.PValue = discoverySlicePValue(hit, records, measure, plan.TimeFields...)
+		if panels[measure] == nil {
+			panels[measure] = newSeriesPanel(records, measure, plan.TimeFields)
+		}
+		hit.PValue = panelSlicePValue(panels[measure], hit, records, measure, plan.TimeFields...)
 		if hit.LevelShift {
 			fillShiftLevels(&hit, records, measure)
 		}
@@ -448,45 +451,33 @@ func scoreDiscoveryFindings(found []Pattern, records []map[string]any, plan Disc
 // discoverySlicePValue is never zero, because zero means "not computed" to the
 // callers. An exact separation keeps a tiny positive value.
 func discoverySlicePValue(hit Pattern, records []map[string]any, measure string, timeFields ...string) float64 {
-	return math.Max(slicePValue(hit, records, measure, timeFields...), 1e-300)
+	return panelSlicePValue(newSeriesPanel(records, measure, timeFields), hit, records, measure, timeFields...)
 }
 
-func slicePValue(hit Pattern, records []map[string]any, measure string, timeFields ...string) float64 {
-	inNum, outNum := []float64{}, []float64{}
-	inHits, inN, outHits, outN := 0, 0, 0, 0
-	binary := true
-	for _, rec := range records {
-		// A row from another table has no value for this measure. It is not a zero.
-		val, ok := measureValue(rec, measure)
-		if !ok {
-			continue
-		}
-		match := SliceMatches(hit.Slice, rec)
+func panelSlicePValue(panel *seriesPanel, hit Pattern, records []map[string]any, measure string, timeFields ...string) float64 {
+	return math.Max(slicePValue(panel, hit, records, measure, timeFields...), 1e-300)
+}
+
+func slicePValue(panel *seriesPanel, hit Pattern, records []map[string]any, measure string, timeFields ...string) float64 {
+	binary, inN := true, 0
+	for i, val := range panel.values {
 		if val != 0 && val != 1 {
 			binary = false
 		}
-		if match {
+		if SliceMatches(hit.Slice, panel.rows[i]) {
 			inN++
-			inNum = append(inNum, val)
-			if val > 0 {
-				inHits++
-			}
-		} else {
-			outN++
-			outNum = append(outNum, val)
-			if val > 0 {
-				outHits++
-			}
 		}
 	}
 	if inN < 2 {
 		return 1
 	}
-	if binary && outN > 0 {
-		return learning.FisherExactTwoSided(inHits, inN-inHits, outHits, outN-outHits)
-	}
-	if len(outNum) >= 2 {
-		return math.Min(1, 2*math.Min(learning.WelchTTest(inNum, outNum), extremeSharePValue(inNum, outNum)))
+	outN := len(panel.values) - inN
+	if outN >= 2 || binary && outN > 0 {
+		sample := panel.split(hit.Slice)
+		if binary {
+			return sample.ratePValue(positives(sample.in), positives(sample.rest))
+		}
+		return math.Min(1, 2*math.Min(sample.meanDifferencePValue(), sample.extremeSharePValue()))
 	}
 	// No other rows carry the measure, so the slice can only be compared with
 	// its own past. Being present in every row is not evidence.
@@ -494,13 +485,27 @@ func slicePValue(hit Pattern, records []map[string]any, measure string, timeFiel
 	return p
 }
 
+func positives(values []float64) int {
+	return atLeast(values, math.SmallestNonzeroFloat64)
+}
+
+func atLeast(values []float64, cut float64) int {
+	n := 0
+	for _, v := range values {
+		if v >= cut {
+			n++
+		}
+	}
+	return n
+}
+
 // extremeSharePValue asks whether extreme values are more common in the slice. A
 // short burst barely moves an average, so the mean test alone would miss it. The
 // p-value is multiplied by the number of cut points tried.
-func extremeSharePValue(in, rest []float64) float64 {
+func (s sliceSample) extremeSharePValue() float64 {
 	seen := map[float64]bool{}
 	cuts := []float64{}
-	for _, v := range append(append([]float64{}, in...), rest...) {
+	for _, v := range append(append([]float64{}, s.in...), s.rest...) {
 		if !seen[v] {
 			seen[v] = true
 			cuts = append(cuts, v)
@@ -516,20 +521,14 @@ func extremeSharePValue(in, rest []float64) float64 {
 	}
 	best := 1.0
 	for _, cut := range cuts {
-		a, b := 0, 0
-		for _, v := range in {
-			if v >= cut {
-				a++
-			}
-		}
-		for _, v := range rest {
-			if v >= cut {
-				b++
-			}
-		}
-		best = math.Min(best, learning.FisherExactTwoSided(a, len(in)-a, b, len(rest)-b))
+		best = math.Min(best, s.ratePValue(atLeast(s.in, cut), atLeast(s.rest, cut)))
 	}
 	return math.Min(1, best*float64(len(cuts)))
+}
+
+// extremeSharePValue is the same test for readings that have no order.
+func extremeSharePValue(in, rest []float64) float64 {
+	return sliceSample{in: in, rest: rest, inWorth: float64(len(in)), restWorth: float64(len(rest))}.extremeSharePValue()
 }
 
 func SliceMatches(slice map[string]any, rec map[string]any) bool {
@@ -922,7 +921,7 @@ func starlarkReadyRecords(records []map[string]any) []map[string]any {
 	for _, rec := range records {
 		row := make(map[string]any, len(rec))
 		for key, value := range rec {
-			if looksNumeric(value) {
+			if looksNumeric(value) && !codeLikeNumber(value) {
 				row[key] = asFloatVal(value)
 				continue
 			}

@@ -1067,9 +1067,9 @@ func findingsFromForecastResult(tool string, raw any, records []map[string]any, 
 }
 
 // levelShiftTest compares one series before and after a change point. A regime
-// claim is about time, so a slice-versus-rest test does not apply to it. Block
-// means absorb lag-1 autocorrelation, and the p-value is multiplied by the
-// number of positions the change-point search could have picked.
+// claim is about time, so a slice-versus-rest test does not apply to it. Related
+// neighbours count for less, and the p-value is multiplied by the number of
+// positions the change-point search could have picked.
 func levelShiftTest(values []float64, index int) (float64, float64) {
 	if index < 2 || index > len(values)-2 {
 		return 1, 0
@@ -1092,12 +1092,13 @@ func levelShiftTest(values []float64, index int) (float64, float64) {
 			}
 		}
 	}
-	block := 1
+	r := 0.0
 	if total > 0 {
-		r := math.Min(math.Max(cross/total, 0), 0.95)
-		block = int(math.Ceil((1+r)/(1-r) - 1e-9))
+		r = math.Max(cross/total, 0)
+		// Each side loses its own mean, so a short side understates it.
+		r = math.Min(r+(1+3*r)*2/float64(len(values)), serialMaxCorr)
 	}
-	p := learning.WelchTTest(blockMeans(before, block), blockMeans(after, block))
+	p := learning.WelchTTestEffective(before, after, readingsInRowWorth(len(before), r), readingsInRowWorth(len(after), r))
 	// Zero means "not computed" to the callers, so an exact separation keeps a
 	// tiny positive value.
 	return math.Min(1, math.Max(p*float64(len(values)-1), 1e-300)), effect
