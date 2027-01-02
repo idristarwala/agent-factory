@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Fail if a required CI run step has no equivalent in scripts/precheck.sh."""
+"""Fail if a required CI run step has no equivalent in scripts/precheck.sh.
+
+Also fail if a required check could report success without running: GitHub
+counts a skipped job as a pass.
+"""
 
 from __future__ import annotations
 
@@ -12,7 +16,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 PRECHECK = ROOT / "scripts" / "precheck.sh"
 
-# Required merge checks and the jobs they wait for. Windows jobs are optional.
+# Required merge checks. The jobs they wait for are required too.
 REQUIRED_JOB_NAMES = (
     "go",
     "postgres",
@@ -20,7 +24,7 @@ REQUIRED_JOB_NAMES = (
     "binary-quickstart",
     "agent-docs",
 )
-OPTIONAL_JOB_PREFIXES = ("windows",)
+RUN_UNLESS_STOPPED = "${{ !cancelled() }}"
 
 MARKER = re.compile(r"^\s*# ci-step:\s+(.+?)\s*$")
 
@@ -96,6 +100,9 @@ def parse_workflow(text: str) -> dict[str, dict]:
             needs_list = False
             if stripped.startswith("name:"):
                 job["name"] = _scalar(stripped[5:])
+            elif stripped.startswith(("if:", "continue-on-error:")):
+                key, value = stripped.split(":", 1)
+                job[key] = _scalar(value)
             elif stripped == "needs:":
                 needs_list = True
             elif stripped.startswith("needs:"):
@@ -151,13 +158,8 @@ def _assign_step(step: dict, line: str) -> None:
     key, value = line.split(":", 1)
     key = key.strip()
     value = value.strip()
-    if key in {"name", "uses", "run", "if"}:
+    if key in {"name", "uses", "run", "if", "continue-on-error"}:
         step[key] = _scalar(value) if key != "run" or not value.startswith("|") else value
-
-
-def job_is_optional(job: dict) -> bool:
-    name = str(job.get("name") or job["id"])
-    return name.startswith(OPTIONAL_JOB_PREFIXES) or job["id"].startswith(OPTIONAL_JOB_PREFIXES)
 
 
 def required_jobs(jobs: dict[str, dict]) -> list[str]:
@@ -173,8 +175,6 @@ def required_jobs(jobs: dict[str, dict]) -> list[str]:
         job = jobs.get(job_id)
         if job is None:
             raise SystemExit(f"ci.yml job {job_id} is needed but missing")
-        if job_is_optional(job):
-            return
         wanted.add(job_id)
         for dep in job.get("needs") or []:
             add(dep)
@@ -201,6 +201,51 @@ def required_run_steps(jobs: dict[str, dict]) -> list[str]:
                 continue
             keys.append(step_key(job_id, step, index))
     return keys
+
+
+def skip_errors(workflow_text: str) -> list[str]:
+    """Report every way a required check could pass without doing its work."""
+    errors: list[str] = []
+    triggers = workflow_text.split("\njobs:", 1)[0]
+    if re.search(r"^\s+[\"']?(paths|paths-ignore|branches-ignore|types)[\"']?:", _pull_request_trigger(triggers), re.M):
+        errors.append("ci.yml must run on every pull request: remove the filter under pull_request")
+    jobs = parse_workflow(workflow_text)
+    for job_id in required_jobs(jobs):
+        job = jobs[job_id]
+        where = f"required job {job_id}"
+        condition = job.get("if")
+        needs = job.get("needs") or []
+        if needs and condition != RUN_UNLESS_STOPPED:
+            errors.append(f"{where} waits for other jobs, so it needs 'if: {RUN_UNLESS_STOPPED}' or a failed job would skip it")
+        if not needs and condition is not None:
+            errors.append(f"{where} has an 'if', and a skipped job counts as a pass")
+        steps = job["steps"]
+        script = "\n".join(step.get("run") or "" for step in steps if "if" not in step)
+        for dep in needs:
+            line = f'test "${{{{ needs.{dep}.result }}}}" = success'
+            if line not in [item.strip() for item in script.splitlines()]:
+                errors.append(f"{where} does not check that {dep} succeeded")
+        if "continue-on-error" in job or any("continue-on-error" in step for step in steps):
+            errors.append(f"{where} uses continue-on-error, which hides a failure")
+        for index, step in enumerate(steps, start=1):
+            if step.get("if") not in (None, RUN_UNLESS_STOPPED):
+                errors.append(f"{where} can skip step {step.get('name') or index}")
+    return errors
+
+
+def _pull_request_trigger(text: str) -> str:
+    """Return the indented lines under pull_request: in the on: block."""
+    lines: list[str] = []
+    inside = False
+    for raw in text.splitlines():
+        indent = len(raw) - len(raw.lstrip(" "))
+        if inside and raw.strip() and indent <= 2:
+            break
+        if inside:
+            lines.append(raw)
+        elif indent == 2 and raw.strip().startswith("pull_request:"):
+            inside = True
+    return "\n".join(lines)
 
 
 def precheck_markers(text: str) -> list[str]:
@@ -254,7 +299,28 @@ def self_test() -> list[str]:
     missing_errors = coverage_errors(workflow, stripped + "\n")
     if not any("go-packages/gofmt" in item for item in missing_errors):
         return ["self-test failed: a missing precheck marker was not reported"]
-    return []
+    return skip_self_test(workflow)
+
+
+def skip_self_test(workflow: str) -> list[str]:
+    """Prove that each way of skipping a required check is reported."""
+    if skip_errors(workflow):
+        return ["self-test expected ci.yml to run every required check:"] + skip_errors(workflow)
+    cases = (
+        ("a path filter", "  pull_request:\n", '  pull_request:\n    paths: ["**.go"]\n'),
+        ("a job condition", "    name: postgres\n", "    name: postgres\n    if: ${{ false }}\n"),
+        ("a gate without its condition", "    if: ${{ !cancelled() }}\n    needs:", "    needs:"),
+        ("an unchecked job", '          test "${{ needs.go-engine.result }}" = success\n', ""),
+        ("continue-on-error", "    name: agent-docs\n", "    name: agent-docs\n    continue-on-error: true\n"),
+        ("a skipped step", "      - name: vet\n", "      - name: vet\n        if: ${{ false }}\n"),
+    )
+    errors = []
+    for label, old, new in cases:
+        if old not in workflow:
+            errors.append(f"self-test could not build the case for {label}")
+        elif not skip_errors(workflow.replace(old, new, 1)):
+            errors.append(f"self-test failed: {label} was not reported")
+    return errors
 
 
 def main() -> int:
@@ -270,6 +336,7 @@ def main() -> int:
             args.workflow.read_text(encoding="utf-8"),
             args.precheck.read_text(encoding="utf-8"),
         )
+        errors.extend(skip_errors(args.workflow.read_text(encoding="utf-8")))
         errors.extend(self_test())
         errors.extend(isolation_errors(args.precheck.read_text(encoding="utf-8")))
     if errors:
