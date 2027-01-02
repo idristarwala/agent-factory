@@ -41,6 +41,7 @@ func evalScript(ctx context.Context, script string, allowed []string, host codem
 	limits := codemode.Limits{
 		MaxSteps: lim.MaxSteps, MaxScript: lim.MaxScript + len(prelude), MemoryMB: lim.MemoryMB,
 		Timeout: time.Duration(lim.TimeoutMS) * time.Millisecond, MaxRows: lim.MaxRows,
+		GrantedModules: lim.GrantedModules, Embedder: lim.Embedder,
 	}
 	return codemode.EvalLimits(ctx, prelude+script, allowed, host, limits)
 }

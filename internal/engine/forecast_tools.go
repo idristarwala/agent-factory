@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/idristarwala/agent-factory/internal/codemode"
 	"github.com/idristarwala/agent-factory/internal/forecast"
 	"github.com/idristarwala/agent-factory/internal/investigate"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -316,10 +317,14 @@ func calculatingGrants() []string {
 // reach no network.
 var investigationGrants = investigate.ToolNames()
 
+// codeModeModuleGrants are the built-in Starlark analytics modules a steward may grant.
+var codeModeModuleGrants = codemode.KnownModules()
+
 // grantsFor lists the tools the steward may give in this build. Web search is one
 // when the worker model can search and the owner has not switched it off.
 func (f *Factory) grantsFor(in BuildSwarmInput) []string {
 	grants := append(slices.Clone(calculatingGrants()), investigationGrants...)
+	grants = append(grants, codeModeModuleGrants...)
 	if (in.WebSearch() != nil && !*in.WebSearch()) || !providers.SupportsWebSearch(f.workerProvider()) {
 		return grants
 	}

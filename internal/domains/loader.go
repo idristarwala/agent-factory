@@ -425,6 +425,11 @@ func validateWaveV1(d *Domain) error {
 	if d.CodeMode.TimeoutMS < 0 || d.CodeMode.CPUSeconds < 0 || d.CodeMode.MemoryMB < 0 || d.CodeMode.MaxSteps < 0 || d.CodeMode.MaxRows < 0 {
 		return fmt.Errorf("code_mode caps must be zero or positive")
 	}
+	for _, name := range d.CodeMode.GrantedModules {
+		if !codeModeModuleTool(name) {
+			return fmt.Errorf("code_mode.granted_modules: %q is not a built-in codemode module", name)
+		}
+	}
 	return nil
 }
 

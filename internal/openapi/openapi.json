@@ -1471,6 +1471,12 @@
               "enabled": {
                 "type": "boolean"
               },
+              "granted_modules": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "max_rows": {
                 "type": "integer"
               },
@@ -1484,6 +1490,9 @@
                 "type": "integer"
               }
             },
+            "required": [
+              "granted_modules"
+            ],
             "type": "object"
           },
           "command_policy": {

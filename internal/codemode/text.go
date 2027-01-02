@@ -80,10 +80,13 @@ func sanitizeAndFenceText(s string) string {
 	s = redact.PersonalText(redact.Text(s))
 	s = textExtraPhonePattern.ReplaceAllString(s, "[redacted]")
 	s = textDelimiterPattern.ReplaceAllString(s, "[removed]")
-	// Strip any pre-existing fence markers so untrusted input cannot close or
-	// forge the outer fence, then always wrap in a fresh fence pair.
-	s = strings.ReplaceAll(s, textFenceStart, "")
-	s = strings.ReplaceAll(s, textFenceEnd, "")
+	// Replace any pre-existing fence markers with a visible placeholder in a
+	// fixed-point loop so nested markers cannot coalesce into a new marker,
+	// then always wrap in a fresh outer fence pair.
+	for strings.Contains(s, textFenceStart) || strings.Contains(s, textFenceEnd) {
+		s = strings.ReplaceAll(s, textFenceStart, "[removed]")
+		s = strings.ReplaceAll(s, textFenceEnd, "[removed]")
+	}
 	trimmed := strings.TrimSpace(s)
 	return textFenceStart + " " + trimmed + " " + textFenceEnd
 }
@@ -526,6 +529,10 @@ func (s *evalState) textEmergingPhrases(_ *starlark.Thread, _ *starlark.Builtin,
 	var candidates []emerging
 	numTests := 0
 	allDocs := len(docs)
+	logFact := make([]float64, allDocs+1)
+	for i := 1; i <= allDocs; i++ {
+		logFact[i] = logFact[i-1] + math.Log(float64(i))
+	}
 	for phrase, tot := range totalDF {
 		if tot < minCount {
 			continue
@@ -539,6 +546,7 @@ func (s *evalState) textEmergingPhrases(_ *starlark.Thread, _ *starlark.Builtin,
 		bestScore := -1.0
 		var best emerging
 		cumDocs, cumHits := 0, 0
+		termsBilled := 0
 		for split := 1; split < len(buckets); split++ {
 			cumDocs += buckets[split-1].docN
 			cumHits += buckets[split-1].phrases[phrase]
@@ -559,7 +567,14 @@ func (s *evalState) textEmergingPhrases(_ *starlark.Thread, _ *starlark.Builtin,
 			pooled := float64(tot) / float64(allDocs)
 			se := math.Sqrt(pooled*(1-pooled)*(1.0/float64(cumDocs)+1.0/float64(afterDocs)) + 1e-12)
 			z := (aRate - bRate) / se
-			rawP := hypergeomUpperTail(allDocs, tot, afterDocs, afterHits)
+			rawP, terms := hypergeomUpperTailTable(logFact, allDocs, tot, afterDocs, afterHits)
+			termsBilled += terms
+			if termsBilled >= 512 {
+				if err := s.chargePattern(0, termsBilled); err != nil {
+					return nil, err
+				}
+				termsBilled = 0
+			}
 			if bestScore < 0 || rawP < best.rawP || (rawP == best.rawP && z > bestScore) {
 				bestScore = z
 				best = emerging{
@@ -572,6 +587,11 @@ func (s *evalState) textEmergingPhrases(_ *starlark.Thread, _ *starlark.Builtin,
 					rawP:       rawP,
 					totalCount: tot,
 				}
+			}
+		}
+		if termsBilled > 0 {
+			if err := s.chargePattern(0, termsBilled); err != nil {
+				return nil, err
 			}
 		}
 		if bestScore > 0 {
@@ -906,44 +926,45 @@ func parseSortableTimestamps(raw []any) ([]parsedTimestamp, error) {
 	return out, nil
 }
 
-// hypergeomUpperTail returns the exact one-sided Fisher/hypergeometric p-value
-// P(X >= k) when drawing n items without replacement from a population of size N
-// containing K successes.
-func hypergeomUpperTail(N, K, n, k int) float64 {
+// hypergeomUpperTailTable returns the exact one-sided Fisher/hypergeometric
+// p-value P(X >= k) using a precomputed log-factorial table, stopping once
+// tail terms become negligible, along with the number of terms evaluated.
+func hypergeomUpperTailTable(logFact []float64, N, K, n, k int) (float64, int) {
 	if k <= 0 {
-		return 1.0
+		return 1.0, 1
 	}
 	maxX := K
 	if n < maxX {
 		maxX = n
 	}
 	if k > maxX {
-		return 0.0
+		return 0.0, 1
 	}
-	logDenom := logChoose(N, n)
+	logChooseT := func(a, b int) float64 {
+		if b < 0 || b > a {
+			return math.Inf(-1)
+		}
+		return logFact[a] - logFact[b] - logFact[a-b]
+	}
+	logDenom := logChooseT(N, n)
 	sum := 0.0
+	terms := 0
 	for x := k; x <= maxX; x++ {
 		if n-x > N-K {
 			continue
 		}
-		logP := logChoose(K, x) + logChoose(N-K, n-x) - logDenom
-		sum += math.Exp(logP)
+		terms++
+		term := math.Exp(logChooseT(K, x) + logChooseT(N-K, n-x) - logDenom)
+		sum += term
+		if sum > 0 && term < 1e-15*sum {
+			break
+		}
 	}
 	if sum > 1.0 {
-		return 1.0
+		sum = 1.0
 	}
 	if sum < 0.0 {
-		return 0.0
+		sum = 0.0
 	}
-	return sum
-}
-
-func logChoose(n, k int) float64 {
-	if k < 0 || k > n {
-		return math.Inf(-1)
-	}
-	ln, _ := math.Lgamma(float64(n + 1))
-	lk, _ := math.Lgamma(float64(k + 1))
-	lnk, _ := math.Lgamma(float64(n - k + 1))
-	return ln - lk - lnk
+	return sum, max(1, terms)
 }

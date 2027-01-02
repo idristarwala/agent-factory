@@ -77,17 +77,7 @@ func (r *Runner) runCodeMode(ctx context.Context, c model.Case, d model.Domain, 
 		return trace.Result, nil
 	}
 	timeout := time.Duration(d.CodeMode.TimeoutMS) * time.Millisecond
-	var granted []string
-	if d.CodeMode.GrantedModules != nil {
-		granted = d.CodeMode.GrantedModules
-	} else if d.PatternVocab.Tools != nil {
-		granted = []string{}
-		for _, name := range d.PatternVocab.Tools {
-			if codemode.IsKnownModule(name) {
-				granted = append(granted, name)
-			}
-		}
-	}
+	granted := codemode.ResolveGrantedModules(d.CodeMode.GrantedModules, d.PatternVocab.Tools)
 	var embedder codemode.TextEmbedder
 	if eh, ok := r.host.(interface{ TextEmbedder() codemode.TextEmbedder }); ok {
 		embedder = eh.TextEmbedder()

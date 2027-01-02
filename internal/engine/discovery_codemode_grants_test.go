@@ -9,9 +9,12 @@ import (
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/clock"
+	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/engine"
+	"github.com/idristarwala/agent-factory/internal/investigate"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/internal/store"
 )
 
 type captureGrantProvider struct {
@@ -109,7 +112,7 @@ result = [{"mechanism": "retail_signal", "slice": {"store_id": "S1"}, "measure":
 		t.Fatalf("expected discovery prompt to list granted retail and text modules")
 	}
 
-	// 2. Empty grant list: prompt omits retail/text and script cannot access retail or text.
+	// 2. Empty CodeMode.GrantedModules survives save+reload and withholds all modules.
 	provOff := &captureGrantProvider{script: starlarkScript}
 	fOff, err := engine.Open(filepath.Join(t.TempDir(), "grants-off.db"), provOff, clock.NewFrozen())
 	if err != nil {
@@ -121,13 +124,28 @@ result = [{"mechanism": "retail_signal", "slice": {"store_id": "S1"}, "measure":
 	embOff := &countingEmbedder{}
 	fOff.SetEmbedder(embOff)
 
-	dOff := defineDiscoveryDomain(t, fOff, model.PatternVocab{
-		SliceKeys:  []string{"store_id"},
-		Mechanisms: []string{"retail_signal"},
-		Tools:      []string{},
+	dOff, _, err := fOff.Define(engine.DefineInput{
+		Goal: "discover", Authorities: map[string][]string{"owner": {"decide", "act", "policy"}},
+		People: []model.Person{owner()}, AllowedAnswers: []string{"yes", "no"}, AllowedActions: []string{"mark"},
+		CaseDefinition: "row", Risk: "low", SpendingLimit: 50, HMax: 0.05, ExpertTimeLimit: 20,
+		Sources: []map[string]any{{"name": "x"}}, Checks: []map[string]any{{"name": "format"}},
+		RandomReviewRate: engine.Float64Ptr(-1),
+		CodeMode:         model.CodeModeConfig{Enabled: true, GrantedModules: []string{}},
+		PatternVocab:     model.PatternVocab{SliceKeys: []string{"store_id"}, Mechanisms: []string{"retail_signal"}},
 	})
-	_, _, err = fOff.RunDiscoverySpecialist(context.Background(), dOff, engine.InvestigationRequest{
-		DomainID: dOff.ID,
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Reload from the store so JSON round-trip of empty [] vs null is tested.
+	reloaded, err := store.GetTyped[model.Domain](fOff.Store, "domain", dOff.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.CodeMode.GrantedModules == nil || len(reloaded.CodeMode.GrantedModules) != 0 {
+		t.Fatalf("expected non-nil empty GrantedModules after store reload, got %#v", reloaded.CodeMode.GrantedModules)
+	}
+	_, _, err = fOff.RunDiscoverySpecialist(context.Background(), reloaded, engine.InvestigationRequest{
+		DomainID: reloaded.ID,
 		Question: "Find retail signals without grants",
 		Measures: []string{"sales"},
 		GroupBy:  []string{"store_id"},
@@ -142,6 +160,78 @@ result = [{"mechanism": "retail_signal", "slice": {"store_id": "S1"}, "measure":
 	offPrompt := strings.Join(provOff.instructions, "\n")
 	provOff.mu.Unlock()
 	if strings.Contains(offPrompt, "retail, text") || strings.Contains(offPrompt, "the stats,") {
-		t.Fatalf("expected discovery prompt to omit withheld modules when Tools is empty")
+		t.Fatalf("expected discovery prompt to omit withheld modules when GrantedModules is empty")
+	}
+
+	// 3. Domain with only investigation tools in PatternVocab.Tools (as steward builds)
+	// must NOT lose stats/pattern/retail/text modules.
+	provInv := &captureGrantProvider{script: starlarkScript}
+	fInv, err := engine.Open(filepath.Join(t.TempDir(), "grants-inv.db"), provInv, clock.NewFrozen())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fInv.Close() }()
+	fInv.Provider = provInv
+	fInv.Roles.Worker = provInv
+	embInv := &countingEmbedder{}
+	fInv.SetEmbedder(embInv)
+
+	dInv := defineDiscoveryDomain(t, fInv, model.PatternVocab{
+		SliceKeys:  []string{"store_id"},
+		Mechanisms: []string{"retail_signal"},
+		Tools:      []string{"query_sql", "run_script", "compare_records"},
+	})
+	_, _, err = fInv.RunDiscoverySpecialist(context.Background(), dInv, engine.InvestigationRequest{
+		DomainID: dInv.ID,
+		Question: "Steward-built investigation domain keeps default modules",
+		Measures: []string{"sales"},
+		GroupBy:  []string{"store_id"},
+	}, records, "all")
+	if err != nil {
+		t.Fatalf("RunDiscoverySpecialist (steward-built): %v", err)
+	}
+	if embInv.calls == 0 {
+		t.Fatalf("expected steward-built domain with only investigation tools to keep built-in modules")
+	}
+	provInv.mu.Lock()
+	invPrompt := strings.Join(provInv.instructions, "\n")
+	provInv.mu.Unlock()
+	if !strings.Contains(invPrompt, "stats") || !strings.Contains(invPrompt, "pattern") {
+		t.Fatalf("expected steward-built domain prompt to keep stats and pattern, got %q", invPrompt)
+	}
+
+	// 4. run_script in investigate.Session enforces GrantedModules.
+	data, err := investigate.OpenRecords(map[string][]map[string]any{"records": records})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := &investigate.Session{
+		Data:    data,
+		Budget:  &investigate.Budget{MaxCalls: 8},
+		Limits:  investigate.Limits{GrantedModules: []string{"stats"}},
+		Granted: []string{investigate.ToolRunScript},
+	}
+	if _, err := sess.Call(context.Background(), investigate.ToolRunScript, map[string]any{
+		"script": `result = retail.safety_stock(10.0, 2.0, 3.0)`,
+	}); err == nil {
+		t.Fatalf("expected investigate run_script to refuse ungranted retail module")
+	}
+	if _, err := sess.Call(context.Background(), investigate.ToolRunScript, map[string]any{
+		"script": `result = stats.mean([1, 2, 3])`,
+	}); err != nil {
+		t.Fatalf("expected investigate run_script to allow granted stats module, got %v", err)
+	}
+
+	// 5. Domain loader refuses unknown module names in CodeMode.GrantedModules.
+	badDef := &domains.Domain{
+		ID: "bad-grants", Version: "0.1.0", Goal: "test", CaseDefinition: "row",
+		AllowedAnswers: []string{"yes", "no"}, Risk: "low", HMax: 0.05, SpendingLimit: 10, ExpertTimeLimit: 10,
+		Authorities: map[string][]string{"owner": {"decide"}},
+		Sources:     []map[string]any{{"name": "x"}},
+		Checks:      []map[string]any{{"name": "format"}},
+		CodeMode:    model.CodeModeConfig{Enabled: true, GrantedModules: []string{"stats", "nope"}},
+	}
+	if err := domains.ValidateDefinition(badDef); err == nil || !strings.Contains(err.Error(), "code_mode.granted_modules") {
+		t.Fatalf("expected ValidateDefinition to refuse unknown granted module, got %v", err)
 	}
 }

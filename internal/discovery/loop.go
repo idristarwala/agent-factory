@@ -691,19 +691,7 @@ func discoveryMechanisms(d model.Domain) []string {
 }
 
 func discoveryGrantedModules(d model.Domain) []string {
-	if d.CodeMode.GrantedModules != nil {
-		return d.CodeMode.GrantedModules
-	}
-	if d.PatternVocab.Tools != nil {
-		out := []string{}
-		for _, name := range d.PatternVocab.Tools {
-			if codemode.IsKnownModule(name) {
-				out = append(out, strings.TrimSpace(name))
-			}
-		}
-		return out
-	}
-	return nil
+	return codemode.ResolveGrantedModules(d.CodeMode.GrantedModules, d.PatternVocab.Tools)
 }
 
 func discoveryStarlarkModulesPrompt(d model.Domain) string {

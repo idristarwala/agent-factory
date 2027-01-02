@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/idristarwala/agent-factory/internal/codemode"
 	"github.com/idristarwala/agent-factory/internal/investigate"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/obs"
@@ -221,7 +222,11 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 		outside := f.agentOutsideTools(ctx, d, run.ID, agent.Tools, len(d.Specialists) == 0)
 		session := &investigate.Session{
 			Data: data, Budget: runBudget,
-			Limits: investigate.Limits{}, Granted: granted, Canaries: req.Canaries, Spend: spend, Guidance: d.Skill,
+			Limits: investigate.Limits{
+				GrantedModules: codemode.ResolveGrantedModules(d.CodeMode.GrantedModules, d.PatternVocab.Tools),
+				Embedder:       f.codeModeEmbedder(),
+			},
+			Granted: granted, Canaries: req.Canaries, Spend: spend, Guidance: d.Skill,
 		}
 		if outside != nil {
 			session.Outside = outside

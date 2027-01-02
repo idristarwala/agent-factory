@@ -80,6 +80,10 @@ func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, an
 			def.PatternVocab.Tools = append(def.PatternVocab.Tools, investigateTools...)
 			def.CodeMode.Enabled = true
 		}
+		if moduleTools := grantable(draft.Tools, codeModeModuleGrants); len(moduleTools) > 0 {
+			def.PatternVocab.Tools = append(def.PatternVocab.Tools, moduleTools...)
+			def.CodeMode.Enabled = true
+		}
 		// Every tool call is another turn that rereads the case.
 		policy.MaxTotalTokens, policy.MaxTurnsPerSpecialist = 200000, 6
 	}

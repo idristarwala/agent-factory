@@ -176,6 +176,28 @@ func IsKnownModule(name string) bool {
 	}
 }
 
+// ResolveGrantedModules chooses the built-in CodeMode modules for a domain.
+// An explicit CodeMode.GrantedModules list (including empty []string{}) always
+// wins so callers can withhold every module. Otherwise PatternVocab.Tools acts
+// as a module grant only when it names at least one built-in module; domains
+// whose PatternVocab.Tools lists only forecasting or investigation tools keep
+// the default (nil = all built-in modules).
+func ResolveGrantedModules(codeModeGranted, vocabTools []string) []string {
+	if codeModeGranted != nil {
+		return codeModeGranted
+	}
+	var out []string
+	for _, name := range vocabTools {
+		if IsKnownModule(name) {
+			out = append(out, strings.TrimSpace(name))
+		}
+	}
+	if len(out) > 0 {
+		return out
+	}
+	return nil
+}
+
 func looksLikeJSONBatch(script string) bool {
 	s := strings.TrimSpace(script)
 	return strings.HasPrefix(s, "{") || strings.HasPrefix(s, "[")
