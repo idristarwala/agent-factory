@@ -14,18 +14,19 @@ import (
 
 // fakeHost is a small in-memory host for steward tests that do not need a Factory.
 type fakeHost struct {
-	mu       sync.Mutex
-	provider providers.Provider
-	store    map[string]map[string]map[string]any
-	domains  map[string]model.Domain
-	designs  map[string]Design
-	people   map[string]model.Person
-	refuse   error
-	now      time.Time
-	ruleLog  []string
-	adoptErr error
-	callUSD  float64
-	renewErr error
+	mu          sync.Mutex
+	provider    providers.Provider
+	store       map[string]map[string]map[string]any
+	domains     map[string]model.Domain
+	designs     map[string]Design
+	people      map[string]model.Person
+	refuse      error
+	now         time.Time
+	ruleLog     []string
+	adoptErr    error
+	callUSD     float64
+	renewErr    error
+	investigate model.InvestigationRun
 }
 
 func newFakeHost(provider providers.Provider) *fakeHost {
@@ -230,8 +231,13 @@ func (h *fakeHost) DomainCases(domainID string) (Design, error) { return h.LoadD
 func (h *fakeHost) LockDesign()                                 {}
 func (h *fakeHost) UnlockDesign()                               {}
 func (h *fakeHost) ActiveRules(model.Domain) []model.Lesson     { return nil }
-func (h *fakeHost) GrantsFor(BuildSwarmInput) []string          { return []string{"forecast_series"} }
-func (h *fakeHost) StewardTools([]string) []map[string]any      { return nil }
+func (h *fakeHost) GrantsFor(in BuildSwarmInput) []string {
+	if in.Investigation() {
+		return []string{"query_sql", "run_script", "compare_records", "score_anomalies", "detect_changepoints", "discover_causal_graph", "estimate_causal_effect", "localize_multidim_rca"}
+	}
+	return []string{"forecast_series"}
+}
+func (h *fakeHost) StewardTools([]string) []map[string]any { return nil }
 func (h *fakeHost) StewardDomain(in BuildSwarmInput, draft Draft, answers []string, fields []model.AnswerField) (*domains.Domain, error) {
 	if draft.Skill == "" {
 		return nil, fmt.Errorf("the design has no skill")
@@ -300,6 +306,12 @@ func (h *fakeHost) AgentsCreatedDuringRuns(string, []model.SpecialistTemplate) [
 	return nil
 }
 func (h *fakeHost) RequireRuleAuthority(string, model.Domain) error { return nil }
+func (h *fakeHost) StartDatasetInvestigation(context.Context, string, string, map[string][]map[string]any) (model.InvestigationRun, error) {
+	if h.investigate.ID != "" {
+		return h.investigate, nil
+	}
+	return model.InvestigationRun{ID: "inv_test", Status: model.InvestigationCompleted}, nil
+}
 func (h *fakeHost) CallCost(usage providers.Usage, _ string) float64 {
 	if h.callUSD > 0 {
 		return h.callUSD

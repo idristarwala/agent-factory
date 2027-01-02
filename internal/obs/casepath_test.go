@@ -14,7 +14,7 @@ import (
 // context of the step that called it, so its spans stay in the case's trace.
 var casePath = []string{
 	"internal/actions", "internal/checks", "internal/codemode", "internal/decide", "internal/discovery", "internal/engine",
-	"internal/governance", "internal/images", "internal/lessons", "internal/mcp", "internal/observe", "internal/runtime",
+	"internal/governance", "internal/images", "internal/investigate", "internal/lessons", "internal/mcp", "internal/observe", "internal/runtime",
 	"internal/source", "internal/steward", "internal/streams", "internal/worker", "pkg/target",
 }
 
@@ -33,12 +33,13 @@ var freshContexts = map[string]struct {
 	"internal/images/images.go":          {1, "fetches a picture from a public site, which gets no trace headers"},
 	"internal/mcp/client.go":             {2, "closes a session, and listens for as long as the client lives"},
 	"internal/mcp/oauth.go":              {1, "reads a token outside any call"},
-	"internal/runtime/context.go":        {1, "rebuilds the trace of a case from its record"},
 	"internal/runtime/specialists.go":    {1, "fallback when a caller gives no context"},
 	"internal/source/source.go":          {1, "fallback when a caller gives no context"},
+	"internal/source/typed_load.go":      {2, "sets up an in-memory database"},
+	"internal/discovery/agent.go":        {1, "the helper without a context, used by tests"},
 	"internal/source/sql.go":             {1, "the helper without a context, used by tests"},
-	"pkg/target/context.go":              {2, "the public methods that take no context"},
-	"pkg/target/mcp.go":                  {1, "connects at start-up, before any case"},
+	"pkg/target/http.go":                 {7, "the public methods that take no context, and the fallback for a nil one"},
+	"pkg/target/mcp.go":                  {7, "the public methods that take no context, and the connection at start-up"},
 }
 
 func TestTheCasePathPassesItsContextOn(t *testing.T) {

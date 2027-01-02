@@ -1,10 +1,10 @@
 package discovery
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/codemode"
+	"github.com/idristarwala/agent-factory/internal/source"
 )
 
 const maxPreflightRepairs = 2
@@ -40,22 +40,11 @@ func repairSQL(query string) string {
 }
 
 func sqlLooksReadOnly(query string) error {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		return fmt.Errorf("sql query is required")
-	}
-	if !strings.HasPrefix(q, "select") && !strings.HasPrefix(q, "with") {
-		return fmt.Errorf("only read-only SELECT queries are allowed")
-	}
-	for _, banned := range []string{" insert ", " update ", " delete ", " drop ", " alter ", " attach ", " pragma "} {
-		if strings.Contains(" "+q+" ", banned) {
-			return fmt.Errorf("mutating sql is refused")
-		}
-	}
-	return nil
+	return source.ReadOnlySQL(query)
 }
 
-// PreflightStarlark parses, optionally repairs, and dry-runs a script on a tiny sample.
+// PreflightStarlark parses a script and optionally repairs it. It does not
+// execute the script. A script that parses can still fail at runtime.
 func PreflightStarlark(script string, sample []map[string]any) PreflightResult {
 	out := PreflightResult{Kind: "starlark", ExecutionStatus: modelStatusError()}
 	candidate := script

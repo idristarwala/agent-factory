@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/egress"
@@ -20,9 +19,7 @@ type MCP struct {
 	LookupTool string
 	UndoTool   string
 	client     *mcp.Client
-	mu         sync.Mutex
-	applied    map[string]SendResult
-	state      map[string]any
+	cache      *tenantCache
 }
 
 // MCPConfig constructs an MCP action target.
@@ -79,7 +76,7 @@ func NewMCP(cfg MCPConfig) (*MCP, error) {
 	}
 	return &MCP{
 		N: cfg.Name, Tool: cfg.Tool, StateTool: cfg.StateTool, LookupTool: cfg.LookupTool, UndoTool: cfg.UndoTool,
-		client: client, applied: map[string]SendResult{}, state: map[string]any{},
+		client: client, cache: newTenantCache(),
 	}, nil
 }
 
@@ -98,22 +95,33 @@ func (m *MCP) Capabilities() Capabilities {
 
 func (m *MCP) SupportsUndo() bool { return m.UndoTool != "" }
 
-func (m *MCP) verify(ctx context.Context, key string, expected map[string]any) Readback {
-	state, err := m.readState(ctx)
+func (m *MCP) Verify(key string, expected map[string]any) Readback {
+	return m.VerifyContext(context.Background(), key, expected)
+}
+
+func (m *MCP) VerifyContext(ctx context.Context, key string, expected map[string]any) Readback {
+	if m.StateTool == "" {
+		return Readback{State: "still_waiting", Note: readbackUnconfigured}
+	}
+	state, err := m.ReadStateContext(ctx)
 	if err != nil {
 		return Readback{State: "still_waiting", Note: "target state cannot be read", Err: err.Error()}
 	}
 	if contentMatchesMCP(state, expected) {
 		return Readback{State: "matched", Observed: state, Note: "readback matches the delivered change"}
 	}
-	found := m.lookup(ctx, key)
+	found := m.LookupContext(ctx, key)
 	if found != nil && found.Applied == nil {
 		return Readback{State: "still_waiting", Observed: state, Note: firstNonEmpty(found.Proof, "not visible yet")}
 	}
 	return Readback{State: "not_matched", Observed: state, Note: "readback differs from the delivered change"}
 }
 
-func (m *MCP) undo(ctx context.Context, key string, content, prior map[string]any) SendResult {
+func (m *MCP) Undo(key string, content, prior map[string]any) SendResult {
+	return m.UndoContext(context.Background(), key, content, prior)
+}
+
+func (m *MCP) UndoContext(ctx context.Context, key string, content, prior map[string]any) SendResult {
 	if m.UndoTool == "" {
 		return SendResult{Applied: Bool(false), Proof: "target does not support undo"}
 	}
@@ -123,16 +131,7 @@ func (m *MCP) undo(ctx context.Context, key string, content, prior map[string]an
 	}
 	result := resultFromMCP(raw)
 	if result.Applied != nil && *result.Applied {
-		m.mu.Lock()
-		delete(m.applied, key)
-		if prior != nil {
-			m.state = cloneMap(prior)
-		} else {
-			for k := range content {
-				delete(m.state, k)
-			}
-		}
-		m.mu.Unlock()
+		m.cache.forgetApplied(tenantFrom(ctx), key)
 	}
 	return result
 }
@@ -141,52 +140,49 @@ func contentMatchesMCP(observed, expected map[string]any) bool {
 	return valuesMatch(observed, expected)
 }
 
-func (m *MCP) readState(ctx context.Context) (map[string]any, error) {
+func (m *MCP) ReadState() (map[string]any, error) {
+	return m.ReadStateContext(context.Background())
+}
+
+func (m *MCP) ReadStateContext(ctx context.Context) (map[string]any, error) {
 	if m.StateTool == "" {
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		return cloneMap(m.state), nil
+		return nil, fmt.Errorf("target state tool is not configured")
 	}
 	raw, err := m.call(ctx, m.StateTool, map[string]any{})
 	if err != nil {
 		return nil, err
 	}
-	state := asObject(raw)
-	m.mu.Lock()
-	m.state = cloneMap(state)
-	m.mu.Unlock()
-	return state, nil
+	return asObject(raw), nil
 }
 
-// SendContext applies the change through the MCP tool.
+func (m *MCP) Send(key string, content, reliedOn map[string]any) SendResult {
+	return m.SendContext(context.Background(), key, content, reliedOn)
+}
+
 func (m *MCP) SendContext(ctx context.Context, key string, content, reliedOn map[string]any) SendResult {
-	m.mu.Lock()
-	if prev, ok := m.applied[key]; ok {
-		m.mu.Unlock()
+	tenant := tenantFrom(ctx)
+	if prev, ok := m.cache.lookupApplied(tenant, key); ok {
 		return prev
 	}
-	m.mu.Unlock()
 	raw, err := m.call(ctx, m.Tool, map[string]any{"key": key, "content": content, "relied_on": reliedOn})
 	if err != nil {
 		return SendResult{Proof: "reply lost: " + err.Error(), LostReply: true}
 	}
 	result := resultFromMCP(raw)
 	if result.Applied != nil && *result.Applied {
-		m.mu.Lock()
-		m.applied[key] = result
-		for k, v := range content {
-			m.state[k] = v
-		}
-		m.mu.Unlock()
+		m.cache.rememberApplied(tenant, key, result)
 	}
 	return result
 }
 
-func (m *MCP) lookup(ctx context.Context, key string) *SendResult {
+func (m *MCP) Lookup(key string) *SendResult {
+	return m.LookupContext(context.Background(), key)
+}
+
+func (m *MCP) LookupContext(ctx context.Context, key string) *SendResult {
+	tenant := tenantFrom(ctx)
 	if m.LookupTool == "" {
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		if prev, ok := m.applied[key]; ok {
+		if prev, ok := m.cache.lookupApplied(tenant, key); ok {
 			copied := prev
 			return &copied
 		}
@@ -200,14 +196,15 @@ func (m *MCP) lookup(ctx context.Context, key string) *SendResult {
 	return &result
 }
 
-func (m *MCP) remembers(ctx context.Context, key string) bool {
-	m.mu.Lock()
-	_, ok := m.applied[key]
-	m.mu.Unlock()
-	if ok {
+func (m *MCP) Remembers(key string) bool {
+	return m.RemembersContext(context.Background(), key)
+}
+
+func (m *MCP) RemembersContext(ctx context.Context, key string) bool {
+	if _, ok := m.cache.lookupApplied(tenantFrom(ctx), key); ok {
 		return true
 	}
-	found := m.lookup(ctx, key)
+	found := m.LookupContext(ctx, key)
 	return found != nil && found.Applied != nil && *found.Applied
 }
 

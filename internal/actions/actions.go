@@ -43,7 +43,7 @@ func (s *Service) Preview(caseID, targetName string, content, reliedOn map[strin
 	if err := s.Host.RefusePinOverwrite(c, d, dec.ConfirmedAnswer, nil, false); err != nil {
 		return model.Action{}, model.Preview{}, err
 	}
-	tgt := s.target(caseID, targetName)
+	tgt := s.Host.TargetFor(targetName)
 	if tgt == nil && s.Host.PracticeDomain(d) {
 		tgt = missingPracticeTarget{name: targetName}
 	}
@@ -51,7 +51,7 @@ func (s *Service) Preview(caseID, targetName string, content, reliedOn map[strin
 		return model.Action{}, model.Preview{}, s.Host.Refuse("Preview", "unknown target "+targetName)
 	}
 	warning := ""
-	if _, err := tgt.ReadState(); err != nil {
+	if _, err := target.ReadState(s.Host.CallContext(c.ID), tgt); err != nil {
 		if d.RequireTargetStateForPreview {
 			return model.Action{}, model.Preview{}, s.Host.Refuse("Preview", "the target's current state cannot be read and the domain requires it")
 		}
@@ -252,7 +252,7 @@ func (s *Service) Execute(actionID string, content map[string]any) (model.Receip
 	if err := s.Host.RefusePinOverwrite(c, d, dec.ConfirmedAnswer, nil, true); err != nil {
 		return model.Receipt{}, err
 	}
-	if c.Tainted && d.TaintPolicy.RequireApproval && dec.ID == "" {
+	if c.Tainted && d.TaintPolicy.RequireApproval && dec.ActorKind != "person" {
 		return model.Receipt{}, s.Host.Refuse("Execute", "tainted run requires a recorded human approval")
 	}
 	if d.Arbiter.ColdVerifier && dec.ActorKind == "standing_permission" {
@@ -294,7 +294,7 @@ func (s *Service) Execute(actionID string, content map[string]any) (model.Receip
 	if auth.Status == "pending_second_approval" {
 		return model.Receipt{}, s.Host.Refuse("Execute", "second approval is required")
 	}
-	tgt := s.target(action.CaseID, action.Target)
+	tgt := s.Host.TargetFor(action.Target)
 	if tgt == nil && !s.Host.PracticeDomain(d) {
 		return model.Receipt{}, s.Host.Refuse("Execute", "no action target is configured for "+action.Target+"; the approval was not used")
 	}
@@ -302,7 +302,7 @@ func (s *Service) Execute(actionID string, content map[string]any) (model.Receip
 		tgt = missingPracticeTarget{name: action.Target}
 	}
 	current := map[string]any{}
-	if state, err := tgt.ReadState(); err == nil {
+	if state, err := target.ReadState(s.Host.CallContext(c.ID), tgt); err == nil {
 		current = state
 	}
 	action.PriorState = cloneMap(current)
@@ -546,12 +546,13 @@ func (s *Service) settleAction(actorID, actionID string, personOutcome *model.Re
 	if action.State != model.ActionUnknown {
 		return model.Receipt{}, s.Host.Refuse("Settle", "only an unknown receipt is settled")
 	}
-	tgt := s.target(action.CaseID, action.Target)
+	tgt := s.Host.TargetFor(action.Target)
 	if tgt == nil {
 		return model.Receipt{}, s.Host.Refuse("Settle", "unknown target")
 	}
-	if tgt.Capabilities().RemembersKey && tgt.Remembers(action.Key) {
-		result := sendTarget(s.targetContext(action.CaseID), tgt, action.Key, action.Content, action.ReliedOn)
+	ctx := s.Host.CallContext(action.CaseID)
+	if tgt.Capabilities().RemembersKey && target.Remembers(ctx, tgt, action.Key) {
+		result := sendTarget(ctx, tgt, action.Key, action.Content, action.ReliedOn)
 		if result.Applied != nil && *result.Applied {
 			return s.confirmSettled(action, result.Proof)
 		}
@@ -561,7 +562,7 @@ func (s *Service) settleAction(actorID, actionID string, personOutcome *model.Re
 		return s.latestReceipt(action.ID)
 	}
 	if tgt.Capabilities().CanLookup {
-		found := tgt.Lookup(action.Key)
+		found := target.Lookup(ctx, tgt, action.Key)
 		if found != nil && found.Applied != nil && *found.Applied {
 			return s.confirmSettled(action, found.Proof)
 		}

@@ -131,13 +131,8 @@ func sliceSeries(hit Pattern, records []map[string]any, measure string, timeFiel
 	return values, true
 }
 
-// sliceStillReports asks only that the slice still has readings in the holdout.
+// sliceStillReports is the past-event holdout check. Two readings are not
+// enough: the holdout must show the slice returned to the rest.
 func sliceStillReports(hit Pattern, holdout []map[string]any) bool {
-	n := 0
-	for _, rec := range holdout {
-		if _, ok := measureValue(rec, hit.Measure); ok && SliceMatches(hit.Slice, rec) {
-			n++
-		}
-	}
-	return n >= 2
+	return eventOverHoldoutConfirms(hit, holdout)
 }

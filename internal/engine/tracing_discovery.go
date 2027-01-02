@@ -14,20 +14,18 @@ type swarmRounds struct {
 	ran, skipped, failed int
 }
 
-func (r *swarmRounds) start(ctx context.Context, round, partitions int, holdout bool) context.Context {
+func (r *swarmRounds) start(ctx context.Context, round, partitions int) context.Context {
 	r.end()
 	r.ran, r.skipped, r.failed = 0, 0, 0
 	return r.series.Next(ctx, "discovery.round", obs.WithAttrs(
 		"agent_factory.round", round,
 		"agent_factory.partitions.total", partitions,
-		// Only the fact that held-back records were used is traced, never the records.
-		"agent_factory.holdout_used", holdout,
 	))
 }
 
-func (r *swarmRounds) note(round model.InvestigationRound, confirmed int) {
+func (r *swarmRounds) note(round model.InvestigationRound, found int) {
 	span := r.series.Span()
-	span.Set("agent_factory.findings.confirmed", confirmed)
+	span.Set("agent_factory.findings.count", found)
 	span.Set("agent_factory.objective_ok", round.ObjectiveOK)
 	span.Set("agent_factory.critic_woke", round.CriticWoke)
 	if round.CriticReason != "" {
@@ -50,6 +48,17 @@ func (r *swarmRounds) end() {
 	span.Set("agent_factory.partitions.skipped", r.skipped)
 	span.Set("agent_factory.partitions.failed", r.failed)
 	r.series.End()
+}
+
+// confirmOnHoldout traces the one reading of the held-back records, after the
+// last round. The span says that they were used and never shows them.
+func (f *Factory) confirmOnHoldout(ctx context.Context, d model.Domain, run model.InvestigationRun, snapHash string, candidates []detectedPattern, discovery, holdout []map[string]any, snap model.DatasetSnapshot, req InvestigationRequest) []map[string]any {
+	ctx, span := obs.Start(ctx, "discovery.confirm", obs.WithAttrs(
+		"agent_factory.holdout_used", len(holdout) > 0, "agent_factory.findings.count", len(candidates)))
+	defer span.End()
+	verdicts := f.confirmSwarmPatternVerdicts(ctx, d, run, snapHash, candidates, discovery, holdout, snap, req)
+	span.Set("agent_factory.findings.confirmed", len(confirmedSwarmPatterns(verdicts)))
+	return verdicts
 }
 
 func traceInvestigation(span *obs.Span, run model.InvestigationRun) {

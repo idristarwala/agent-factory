@@ -5,19 +5,28 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/obs"
+	"github.com/idristarwala/agent-factory/internal/store"
 )
 
 // baseContext is the context of work that belongs to no case: the trace of the
 // request or job that holds this factory, and its tenant.
 func (f *Factory) baseContext() context.Context {
 	ctx := obs.Detach(f.traceCtx)
+	return f.withStoreTenant(ctx)
+}
+
+// withStoreTenant puts the store's tenant in ctx, for tenant-scoped callees and
+// for the trace. The spans of a throwaway factory stay with the tenant that
+// asked for it.
+func (f *Factory) withStoreTenant(ctx context.Context) context.Context {
 	if f.Store == nil {
 		return ctx
 	}
+	scoped := store.WithTenant(ctx, f.Store.CurrentTenant())
 	if f.throwaway {
-		return ctx
+		return obs.WithTenant(scoped, obs.Tenant(ctx))
 	}
-	return obs.WithTenant(ctx, f.Store.CurrentTenant())
+	return scoped
 }
 
 // gradedContext is baseContext for answers that are scored against a known
@@ -36,6 +45,10 @@ func (f *Factory) live(caseID string) context.Context { return obs.Detach(f.call
 // callContext is the context for a call made for a case. It carries the running
 // step of the case, or the case's stored trace when nothing is running.
 func (f *Factory) callContext(caseID string) context.Context {
+	return f.withStoreTenant(f.stepContext(caseID))
+}
+
+func (f *Factory) stepContext(caseID string) context.Context {
 	if ctx := obs.CaseContext(caseID); ctx != nil {
 		return obs.WithCaseID(ctx, caseID)
 	}
@@ -43,7 +56,7 @@ func (f *Factory) callContext(caseID string) context.Context {
 	if caseID == "" {
 		return base
 	}
-	ctx, err := f.CaseTraceContext(caseID)
+	ctx, err := f.CaseTraceContext(base, caseID)
 	if err != nil {
 		return obs.WithCaseID(base, caseID)
 	}

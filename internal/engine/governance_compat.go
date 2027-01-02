@@ -29,11 +29,11 @@ func (h factoryGovernanceHost) Clock() clock.Clock {
 }
 func (h factoryGovernanceHost) RuleMu() *sync.Mutex { return h.f.ruleMu }
 func (h factoryGovernanceHost) People() map[string]model.Person {
-	return h.f.People
+	return h.f.peopleSnapshot()
 }
 func (h factoryGovernanceHost) RememberPerson(person model.Person) {
 	h.f.mu.Lock()
-	h.f.People[person.ID] = person
+	h.f.People[h.f.mapKey(person.ID)] = person
 	h.f.mu.Unlock()
 }
 func (h factoryGovernanceHost) Provider() providers.Provider {

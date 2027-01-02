@@ -4,12 +4,15 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"runtime/debug"
 	"strconv"
 	"sync"
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/engine"
+	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/obs"
+	"github.com/idristarwala/agent-factory/internal/store"
 )
 
 type Pool struct {
@@ -20,6 +23,7 @@ type Pool struct {
 	stop        chan struct{}
 	stopOnce    sync.Once
 	wg          sync.WaitGroup
+	advance     func(f *engine.Factory, caseID, workID, token string) (model.Case, error)
 }
 
 func New(f *engine.Factory, concurrency int) *Pool {
@@ -41,7 +45,12 @@ func New(f *engine.Factory, concurrency int) *Pool {
 			heartbeat = d
 		}
 	}
-	return &Pool{Factory: f, Concurrency: concurrency, Lease: lease, Heartbeat: heartbeat, stop: make(chan struct{})}
+	return &Pool{
+		Factory: f, Concurrency: concurrency, Lease: lease, Heartbeat: heartbeat, stop: make(chan struct{}),
+		advance: func(fac *engine.Factory, caseID, workID, token string) (model.Case, error) {
+			return fac.AdvanceCaseFenced(caseID, workID, token)
+		},
+	}
 }
 
 func (p *Pool) Start(ctx context.Context) {
@@ -81,57 +90,97 @@ func (p *Pool) loop(ctx context.Context, n int) {
 			time.Sleep(20 * time.Millisecond)
 			continue
 		}
-		jobCtx, cancelJob := context.WithCancel(ctx)
-		jobCtx = obs.WithWork(jobCtx, item.ID, item.CaseID)
-		if c, getErr := p.Factory.CaseTraceContext(item.CaseID); getErr == nil {
+		p.runClaimed(ctx, item, leaseSeconds)
+	}
+}
+
+func (p *Pool) runClaimed(ctx context.Context, item *model.WorkItem, leaseSeconds float64) {
+	var err error
+	jobFactory := p.Factory
+	if p.Factory != nil {
+		jobFactory = p.Factory.WithTenant(store.WithTenant(ctx, item.TenantID))
+	}
+	jobCtx, cancelJob := context.WithCancel(ctx)
+	defer cancelJob()
+	jobCtx = obs.WithWork(jobCtx, item.ID, item.CaseID)
+	if jobFactory != nil {
+		if c, getErr := jobFactory.CaseTraceContext(jobCtx, item.CaseID); getErr == nil {
 			jobCtx = c
 			jobCtx = obs.WithWork(jobCtx, item.ID, item.CaseID)
 		}
-		jobCtx, span := p.startWork(jobCtx, item)
-		p.Factory.NoteClaim(item.CaseID, item.ID)
-		p.Factory.BindWorkContext(item.CaseID, jobCtx)
-		stopHB := make(chan struct{})
-		var hb sync.WaitGroup
-		hb.Add(1)
-		go func(workID, token string) {
-			defer hb.Done()
-			ticker := time.NewTicker(p.Heartbeat)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-stopHB:
+		var span *obs.Span
+		jobCtx, span = startWork(jobCtx, jobFactory, item)
+		defer func() {
+			span.FailErr(err)
+			span.End()
+		}()
+		jobFactory.NoteClaim(item.CaseID, item.ID)
+		jobFactory.BindWorkContext(item.CaseID, jobCtx)
+		defer jobFactory.UnbindWorkContext(item.CaseID)
+	}
+
+	stopHB := make(chan struct{})
+	var hb sync.WaitGroup
+	hb.Add(1)
+	go func(workID, token string) {
+		defer hb.Done()
+		ticker := time.NewTicker(p.Heartbeat)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopHB:
+				return
+			case <-jobCtx.Done():
+				return
+			case <-ticker.C:
+				ok, err := jobFactory.RenewLease(workID, token, leaseSeconds)
+				if err != nil {
+					slog.Error("renew lease failed", "work_id", workID, "err", err)
+				}
+				if err != nil || !ok {
+					cancelJob()
 					return
-				case <-jobCtx.Done():
-					return
-				case <-ticker.C:
-					ok, err := p.Factory.RenewLease(workID, token, leaseSeconds)
-					if err != nil {
-						slog.Error("renew lease failed", "work_id", workID, "err", err)
-					}
-					if err != nil || !ok {
-						cancelJob()
-						return
-					}
 				}
 			}
-		}(item.ID, item.FencingToken)
-		_, err = p.Factory.AdvanceCaseFenced(item.CaseID, item.ID, item.FencingToken)
-		close(stopHB)
-		hb.Wait()
-		span.FailErr(err)
-		span.End()
-		p.Factory.UnbindWorkContext(item.CaseID)
-		cancelJob()
-		if err != nil {
-			slog.Error("advance case failed", "case_id", item.CaseID, "work_id", item.ID, "err", err)
-			_ = p.Factory.FailWork(item.ID, item.FencingToken)
-			continue
 		}
-		if _, err := p.Factory.CompleteWork(item.ID, item.FencingToken, map[string]any{"case_id": item.CaseID}); err != nil {
-			slog.Error("complete work failed", "work_id", item.ID, "err", err)
+	}(item.ID, item.FencingToken)
+
+	func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				slog.Error("worker panic", "case_id", item.CaseID, "work_id", item.ID, "panic", rec, "stack", string(debug.Stack()))
+				err = errPanic
+			}
+		}()
+		_, err = p.advance(jobFactory, item.CaseID, item.ID, item.FencingToken)
+	}()
+	close(stopHB)
+	hb.Wait()
+	// Only the job context means the worker cancelled the call. A provider
+	// client timeout is DeadlineExceeded too, and that is a normal failure.
+	if jobCtx.Err() != nil && err != nil {
+		if ctx.Err() != nil && jobFactory != nil {
+			if requeueErr := jobFactory.RequeueWork(item.ID, item.FencingToken); requeueErr != nil {
+				slog.Error("requeue cancelled work failed", "work_id", item.ID, "err", requeueErr)
+			}
 		}
+		return
+	}
+	if err != nil {
+		slog.Error("advance case failed", "case_id", item.CaseID, "work_id", item.ID, "err", err)
+		_ = jobFactory.FailWork(item.ID, item.FencingToken)
+		return
+	}
+	if _, err := jobFactory.CompleteWork(item.ID, item.FencingToken, map[string]any{"case_id": item.CaseID}); err != nil {
+		slog.Error("complete work failed", "work_id", item.ID, "err", err)
 	}
 }
+
+var errPanic = errString("worker panic")
+
+type errString string
+
+func (e errString) Error() string { return string(e) }
 
 func itoa(n int) string {
 	if n == 0 {

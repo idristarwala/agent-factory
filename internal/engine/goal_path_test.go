@@ -42,6 +42,17 @@ func TestInvestigationPicksTheMeasureTheQuestionNames(t *testing.T) {
 	if run.Patterns[0]["validation_status"] != "holdout_consistent" {
 		t.Fatalf("holdout must check the chosen measure: %v", run.Patterns[0])
 	}
+	timed := incidentRecords()
+	for i, row := range timed {
+		row["ts"] = fmt.Sprintf("2026-03-%02dT%02d:00:00Z", 1+i/24, i%24)
+	}
+	withTime, err := f.StartInvestigation(engine.InvestigationRequest{DomainID: d.ID, Question: "why are incidents rising?", Records: timed, Wait: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withTime.NoPattern || len(withTime.Patterns) == 0 || withTime.Patterns[0]["validation_status"] != "holdout_consistent" {
+		t.Fatalf("a timed copy of the same records must still confirm: %#v", withTime.Patterns)
+	}
 	vague, err := f.StartInvestigation(engine.InvestigationRequest{DomainID: d.ID, Question: "what is going on?", Records: incidentRecords(), Wait: true})
 	if vague.NoPattern || !strings.Contains(vague.Error+fmt.Sprint(err), "cost, incidents, staff") {
 		t.Fatalf("an unclear question must say which columns it could mean: no_pattern=%v error=%q err=%v", vague.NoPattern, vague.Error, err)

@@ -225,6 +225,7 @@ func (r *Runner) LoopTools(d model.Domain, rt *CapabilityRuntime) ([]RegisteredT
 	if forecastToolsEnabled(d) {
 		tools = append(tools, r.host.DomainForecastTools(d)...)
 	}
+	tools = append(tools, r.host.InvestigationBuiltinTools(d)...)
 	tools = append(tools, r.host.WebSearchTools(d)...)
 	return tools, nil
 }
@@ -745,6 +746,16 @@ func (r *Runner) executeToolCall(ctx context.Context, c model.Case, d model.Doma
 		}
 		trace.DurationMS = time.Since(started).Milliseconds()
 		trace.Result = map[string]any{"deferred": true, "kind": kind, "reason": args["reason"], "prompt": args["prompt"]}
+		return trace
+	}
+	if result, handled, err := r.host.HandleInvestigationTool(ctx, c, d, call.Function.Name, args); handled {
+		trace.DurationMS = time.Since(started).Milliseconds()
+		if err != nil {
+			trace.IsError = true
+			trace.Result = err.Error()
+			return trace
+		}
+		trace.Result = result
 		return trace
 	}
 	if result, handled, err := r.host.HandlePatternTool(call.Function.Name, args); handled {

@@ -27,10 +27,31 @@ type Verifier interface {
 	Verify(key string, expected map[string]any) Readback
 }
 
+// ContextVerifier confirms a delivered change with request context, including tenant.
+type ContextVerifier interface {
+	VerifyContext(ctx context.Context, key string, expected map[string]any) Readback
+}
+
 // Undoer is implemented by targets that can reverse a delivered change.
 type Undoer interface {
 	SupportsUndo() bool
 	Undo(key string, content, prior map[string]any) SendResult
+}
+
+// ContextUndoer reverses a delivered change with request context, including tenant.
+type ContextUndoer interface {
+	UndoContext(ctx context.Context, key string, content, prior map[string]any) SendResult
+}
+
+// ContextReader reads target state with request context, including tenant.
+type ContextReader interface {
+	ReadStateContext(ctx context.Context) (map[string]any, error)
+}
+
+// ContextLookup looks up a send with request context, including tenant.
+type ContextLookup interface {
+	LookupContext(ctx context.Context, key string) *SendResult
+	RemembersContext(ctx context.Context, key string) bool
 }
 
 type SendResult struct {
@@ -53,19 +74,28 @@ type ContextSender interface {
 	SendContext(ctx context.Context, key string, content, reliedOn map[string]any) SendResult
 }
 
-// ContextBinder is implemented by targets whose reads, lookups and reversals
-// can also carry request context.
-type ContextBinder interface {
-	WithContext(ctx context.Context) Target
+// ReadState reads the target's state, under ctx when the target takes one.
+func ReadState(ctx context.Context, tgt Target) (map[string]any, error) {
+	if reader, ok := tgt.(ContextReader); ok {
+		return reader.ReadStateContext(ctx)
+	}
+	return tgt.ReadState()
 }
 
-// Bind returns tgt with ctx as the context of all its calls. A target that is
-// not a ContextBinder is returned as it is.
-func Bind(ctx context.Context, tgt Target) Target {
-	if binder, ok := tgt.(ContextBinder); ok {
-		return binder.WithContext(ctx)
+// Lookup finds an earlier send, under ctx when the target takes one.
+func Lookup(ctx context.Context, tgt Target, key string) *SendResult {
+	if lookup, ok := tgt.(ContextLookup); ok {
+		return lookup.LookupContext(ctx, key)
 	}
-	return tgt
+	return tgt.Lookup(key)
+}
+
+// Remembers reports whether the target knows key, under ctx when it takes one.
+func Remembers(ctx context.Context, tgt Target, key string) bool {
+	if lookup, ok := tgt.(ContextLookup); ok {
+		return lookup.RemembersContext(ctx, key)
+	}
+	return tgt.Remembers(key)
 }
 
 func Bool(v bool) *bool { return &v }

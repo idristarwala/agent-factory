@@ -63,7 +63,7 @@ func (f *Factory) connectDomainMCP(d model.Domain) error {
 
 func (f *Factory) ensureMCP(d model.Domain) (*mcpSession, error) {
 	f.mcpMu.Lock()
-	if sess := f.mcpSess[d.ID]; sess != nil {
+	if sess := f.mcpSess[f.mapKey(d.ID)]; sess != nil {
 		f.mcpMu.Unlock()
 		return sess, nil
 	}
@@ -144,14 +144,14 @@ func (f *Factory) ensureMCP(d model.Domain) (*mcpSession, error) {
 		}
 	}
 	f.mcpMu.Lock()
-	if existing := f.mcpSess[d.ID]; existing != nil {
+	if existing := f.mcpSess[f.mapKey(d.ID)]; existing != nil {
 		f.mcpMu.Unlock()
 		for _, client := range sess.clients {
 			_ = client.Close()
 		}
 		return existing, nil
 	}
-	f.mcpSess[d.ID] = sess
+	f.mcpSess[f.mapKey(d.ID)] = sess
 	f.mcpMu.Unlock()
 	f.event("mcp_connect", map[string]any{"domain_id": d.ID, "servers": len(sess.clients), "tools": len(sess.tools)})
 	return sess, nil

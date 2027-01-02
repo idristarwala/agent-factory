@@ -6,6 +6,14 @@ Most work in Agent Factory is one case at a time. These tools look at a whole da
 
 Pattern discovery is experimental. With live models it finds about three in four known patterns, and some findings are wrong, so treat a result as a lead to check. Measured results are in [Benchmarks](../benchmarks/README.md#pattern-discovery).
 
+The steward can also build an investigation swarm from a goal and named dataset tables, with no labeled cases:
+
+```bash
+./agent-factory build --goal "Find unusual store sales" --mode investigation --datasets tables.json
+```
+
+Those agents may run read-only SQL, sandboxed Starlark, and pattern tools. SQL writes, DDL, and `ATTACH` are refused. Each tool call counts against the budget.
+
 Load a domain that suits the data, then ask a question:
 
 ```bash
@@ -16,20 +24,23 @@ Load a domain that suits the data, then ask a question:
 ./agent-factory investigation --id <id> --results
 ```
 
+`--records` also accepts JSONL or CSV, or a comma-separated list of table files. `POST /api/investigations` accepts `records` or named `tables`.
+
 Name the numeric column to explain with `--measure`. Without it, the column that the question names is used. If the question does not settle it, the run fails and lists the columns to choose from.
 
-An investigation returns ranked patterns, an explicit "no pattern" result, or an execution error. Each pattern names the affected slice, such as a store or a version, and the likely mechanism.
+An investigation returns ranked patterns, an explicit "no pattern" result, or an execution error. Each pattern names the affected slice, such as a store or a version, and the likely mechanism. An open-ended investigation (`open_ended: true`) stores unverified findings, and a run that never gives a final answer ends as `incomplete`.
 
 ### How a pattern is confirmed
 
-1. The records are split. Agents search one part, and the other is held back.
+1. The records are split. When they have timestamps, later windows are held out. Otherwise whole entities are held out. Agents search one part, and the other is held back.
 2. Every idea an agent tests is counted, so trying many ideas raises the bar.
 3. Statistics are computed from the records by ordinary code, never taken from a model's answer.
 4. A pattern must hold on the held-back records, be large enough to matter, and pass a false-discovery correction.
+5. A finding is also checked against holiday, promo, and seasonal confounders, data-quality artifacts, and whether the query actually tests the stated claim. A novel mechanism is not dropped just because it is missing from the pack list.
 
 Confirmed patterns appear under **Advanced**, in **Patterns found**, for review. Approving one drafts a rule but does not activate it. Agent Factory checks confirmed patterns again over time and raises an alert when one stops holding.
 
-Pass `"swarm": true` to `POST /api/investigations` to have several specialists share findings over multiple rounds within a fixed budget.
+Pass `"swarm": true` to `POST /api/investigations` to have several specialists share findings over multiple rounds within a fixed budget. Later rounds search again. Holdout records stay sealed until those rounds finish, then confirmation corrects for every hypothesis in the ledger.
 
 Findings from other tools can be submitted with `POST /api/findings`. They go through the same confirmation.
 

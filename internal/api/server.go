@@ -379,7 +379,12 @@ func (s *Server) protect(next http.Handler) http.Handler {
 				ctx = store.WithTenant(ctx, requestTenant(named))
 				unbind := store.BindRequestTenant(ctx)
 				defer unbind()
-				next.ServeHTTP(w, r.WithContext(ctx))
+				req := r.WithContext(ctx)
+				secured, ok := s.enforceRouteSecurity(w, req)
+				if !ok {
+					return
+				}
+				next.ServeHTTP(w, secured)
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -433,8 +438,8 @@ func (s *Server) authenticateFull(r *http.Request) (model.Person, string, model.
 		return person, "", named, err
 	}
 	if c, err := r.Cookie(auth.CookieName); err == nil && c.Value != "" {
-		person, sessionID, err := s.fac(r).AuthenticateSession(c.Value)
-		return person, sessionID, model.APIToken{}, err
+		person, sessionID, named, err := s.Factory.AuthenticateSessionFull(c.Value)
+		return person, sessionID, named, err
 	}
 	return model.Person{}, "", model.APIToken{}, errs.Refuse("unauthenticated")
 }
@@ -516,12 +521,16 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	person, _, err := s.fac(r).AuthenticateBearer(in.Token)
+	person, named, err := s.Factory.AuthenticateBearer(in.Token)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthenticated"})
 		return
 	}
-	cookie, err := s.fac(r).CreateSession(person.ID)
+	if named.ID == "" {
+		named = engine.FullAuthorityToken(person.ID, requestTenant(named))
+	}
+	ctx := store.WithTenant(r.Context(), requestTenant(named))
+	cookie, err := s.Factory.WithTenant(ctx).CreateSessionFromToken(person.ID, named)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -865,6 +874,30 @@ func (s *Server) domainByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.domainWave120(w, r, path) {
+		return
+	}
+	if strings.HasSuffix(path, "/discovery-memory") {
+		id := strings.Trim(strings.TrimSuffix(path, "/discovery-memory"), "/")
+		switch r.Method {
+		case http.MethodGet:
+			rows, err := s.fac(r).ListDiscoveryMemory(id, r.URL.Query().Get("kind"), r.URL.Query().Get("scope"))
+			writeResult(w, rows, err)
+		case http.MethodPost:
+			if err := s.requireOwnerOrPolicy(r, "discovery memory writes require owner or policy authority"); err != nil {
+				writeErr(w, err)
+				return
+			}
+			var in model.DiscoveryMemoryEntry
+			if err := readJSON(r, &in); err != nil {
+				writeErr(w, err)
+				return
+			}
+			in.DomainID = id
+			row, err := s.fac(r).WriteDiscoveryMemory(in)
+			writeResult(w, row, err)
+		default:
+			writeMethod(w, "GET or POST /api/domains/{id}/discovery-memory")
+		}
 		return
 	}
 	if strings.HasSuffix(path, "/tool-tiers") {

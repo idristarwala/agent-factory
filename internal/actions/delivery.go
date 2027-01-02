@@ -1,6 +1,7 @@
 package actions
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/idristarwala/agent-factory/internal/errs"
@@ -55,7 +56,7 @@ func (s *Service) VerifyDelivery(actionID string) (model.Action, error) {
 		}
 		return action, nil
 	}
-	tgt := s.target(action.CaseID, action.Target)
+	tgt := s.Host.TargetFor(action.Target)
 	if tgt == nil {
 		return model.Action{}, s.Host.Refuse("Verify", "unknown target "+action.Target)
 	}
@@ -78,11 +79,14 @@ func (s *Service) VerifyDelivery(actionID string) (model.Action, error) {
 	return action, nil
 }
 
-func readTarget(tgt target.Target, key string, expected map[string]any) target.Readback {
+func readTarget(ctx context.Context, tgt target.Target, key string, expected map[string]any) target.Readback {
+	if v, ok := tgt.(target.ContextVerifier); ok {
+		return v.VerifyContext(ctx, key, expected)
+	}
 	if v, ok := tgt.(target.Verifier); ok {
 		return v.Verify(key, expected)
 	}
-	state, err := tgt.ReadState()
+	state, err := target.ReadState(ctx, tgt)
 	if err != nil {
 		return target.Readback{State: model.VerifyStillWaiting, Note: "target state cannot be read", Err: err.Error()}
 	}
@@ -90,7 +94,7 @@ func readTarget(tgt target.Target, key string, expected map[string]any) target.R
 		return target.Readback{State: model.VerifyMatched, Observed: state, Note: "readback matches the delivered change"}
 	}
 	if tgt.Capabilities().CanLookup {
-		found := tgt.Lookup(key)
+		found := target.Lookup(ctx, tgt, key)
 		if found == nil || found.Applied == nil {
 			return target.Readback{State: model.VerifyStillWaiting, Observed: state, Note: "delivered key is not visible yet"}
 		}
@@ -144,7 +148,7 @@ func (s *Service) ReverseDelivery(actionID, actorID, reason string) (model.Actio
 	if action.Shadow {
 		return model.Action{}, s.Host.Refuse("Undo", "practice mode did not send a change, so there is nothing to reverse")
 	}
-	tgt := s.target(action.CaseID, action.Target)
+	tgt := s.Host.TargetFor(action.Target)
 	if tgt == nil {
 		return model.Action{}, s.Host.Refuse("Undo", "unknown target "+action.Target)
 	}

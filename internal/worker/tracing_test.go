@@ -40,11 +40,11 @@ func TestATakeoverKeepsTheTraceAndLinksToTheLostAttempt(t *testing.T) {
 	if err != nil || item == nil {
 		t.Fatalf("claim %v, %v", item, err)
 	}
-	ctx, err := first.CaseTraceContext(c.ID)
+	ctx, err := first.CaseTraceContext(context.Background(), c.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, lost := (&Pool{Factory: first}).startWork(ctx, item)
+	_, lost := startWork(ctx, first, item)
 	lost.End()
 
 	frozen.Advance(time.Minute)

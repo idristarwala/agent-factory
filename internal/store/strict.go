@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -261,14 +262,19 @@ func (s *Store) EnqueueWork(tx *sql.Tx, item model.WorkItem) error {
 func (s *Store) ClaimWork(workerID, token, now, leaseUntil string) (*model.WorkItem, error) {
 	var claimed *model.WorkItem
 	err := s.Tx(func(tx *sql.Tx) error {
-		query := `SELECT id, case_id, kind, status, fencing_token, worker_id, lease_until, attempts, next_attempt_at, created_at
+		query := `SELECT id, case_id, kind, status, fencing_token, worker_id, lease_until, attempts, next_attempt_at, created_at, COALESCE(tenant_id, '')
 			FROM work_queue
 			WHERE (status = 'ready' OR (status = 'leased' AND lease_until IS NOT NULL AND lease_until < ?))
 			AND (next_attempt_at IS NULL OR next_attempt_at <= ?)`
 		args := []any{now, now}
-		if clause, extra := s.tenantClause(""); clause != "" {
-			query += clause
-			args = append(args, extra...)
+		// A tenant-bound view, or a process with AGENT_FACTORY_TENANT_ID, claims
+		// only that tenant. An unbound process with no tenant env claims every
+		// tenant so the worker pool can dispatch WithTenant.
+		if s.tenantBound || s.currentTenantID() != "" {
+			if clause, extra := s.tenantClause(""); clause != "" {
+				query += clause
+				args = append(args, extra...)
+			}
 		}
 		query += `
 			ORDER BY created_at, id`
@@ -295,10 +301,14 @@ func (s *Store) ClaimWork(workerID, token, now, leaseUntil string) (*model.WorkI
 		item.LeaseUntil = leaseUntil
 		item.Attempts++
 		if _, err := tx.Exec(s.q(`UPDATE work_queue SET status = ?, worker_id = ?, fencing_token = ?, lease_until = ?, attempts = ? WHERE id = ? AND COALESCE(tenant_id, '') = ?`),
-			item.Status, item.WorkerID, item.FencingToken, item.LeaseUntil, item.Attempts, item.ID, s.currentTenantID()); err != nil {
+			item.Status, item.WorkerID, item.FencingToken, item.LeaseUntil, item.Attempts, item.ID, item.TenantID); err != nil {
 			return err
 		}
-		if err := s.PutTx(tx, "work", item.ID, item); err != nil {
+		writer := s
+		if !s.tenantBound {
+			writer = s.For(WithTenant(context.Background(), item.TenantID))
+		}
+		if err := writer.PutTx(tx, "work", item.ID, item); err != nil {
 			return err
 		}
 		claimed = &item
@@ -361,6 +371,40 @@ func (s *Store) CompleteWork(workID, token string, result map[string]any) (bool,
 		return nil
 	})
 	return ok, err
+}
+
+// RequeueWork returns a held job to ready immediately and undoes the claim
+// attempt. It is used when a worker shuts down before the job finishes.
+func (s *Store) RequeueWork(workID, token string) error {
+	return s.Tx(func(tx *sql.Tx) error {
+		held, err := s.lockHeldWork(tx, workID, token, false)
+		if err != nil || !held {
+			return err
+		}
+		n, err := s.execFencedWork(tx, `UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL, lease_until = NULL, next_attempt_at = NULL, attempts = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END WHERE id = ? AND COALESCE(tenant_id, '') = ? AND fencing_token = ?`, workID, s.currentTenantID(), token)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return nil
+		}
+		raw, err := s.GetTx(tx, "work", workID)
+		if err != nil {
+			return err
+		}
+		if raw != nil {
+			raw["status"] = "ready"
+			raw["fencing_token"] = ""
+			raw["worker_id"] = ""
+			raw["lease_until"] = ""
+			raw["next_attempt_at"] = ""
+			if attempts, ok := raw["attempts"].(float64); ok && attempts > 0 {
+				raw["attempts"] = attempts - 1
+			}
+			return s.PutTx(tx, "work", workID, raw)
+		}
+		return nil
+	})
 }
 
 func (s *Store) FailWork(workID, token, nextAttempt string) error {
@@ -685,7 +729,7 @@ func (s *Store) execFencedWork(tx *sql.Tx, query string, args ...any) (int64, er
 func scanWork(row *sql.Row) (model.WorkItem, error) {
 	var item model.WorkItem
 	var fence, worker, lease, next sql.NullString
-	err := row.Scan(&item.ID, &item.CaseID, &item.Kind, &item.Status, &fence, &worker, &lease, &item.Attempts, &next, &item.CreatedAt)
+	err := row.Scan(&item.ID, &item.CaseID, &item.Kind, &item.Status, &fence, &worker, &lease, &item.Attempts, &next, &item.CreatedAt, &item.TenantID)
 	item.FencingToken = fence.String
 	item.WorkerID = worker.String
 	item.LeaseUntil = lease.String

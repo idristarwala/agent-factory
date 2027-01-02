@@ -18,6 +18,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/obs"
+	"github.com/idristarwala/agent-factory/internal/store"
 )
 
 func (f *Factory) UpsertTrigger(actorID string, tr model.InboundTrigger) (model.InboundTrigger, error) {
@@ -142,6 +143,15 @@ func (f *Factory) IngestWebhook(domainID, triggerID, signature, timestamp, idemp
 }
 
 func (f *Factory) IngestWebhookContext(ctx context.Context, domainID, triggerID, signature, timestamp, idempotencyKey string, body []byte) (model.TriggerRun, error) {
+	if tenant, ok, findErr := f.Store.FindTriggerTenant(domainID, triggerID); findErr != nil {
+		return model.TriggerRun{}, findErr
+	} else if ok {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		ctx = store.WithTenant(ctx, tenant)
+		f = f.WithTenant(ctx)
+	}
 	tr, err := f.Store.GetTrigger(triggerID)
 	if err != nil {
 		return model.TriggerRun{}, err
@@ -221,7 +231,7 @@ func (f *Factory) runTrigger(ctx context.Context, tr model.InboundTrigger, idemp
 		input["webhook"] = payload
 	}
 	auto := true
-	admit := f.WithTenant(ctx).AdmitCase
+	admit := f.WithTenant(f.withStoreTenant(ctx)).AdmitCase
 	if tr.Kind != "webhook" {
 		admit = func(in AdmitOptions) (model.Case, error) { return f.admitLinked(ctx, "scheduled_trigger", in) }
 	}

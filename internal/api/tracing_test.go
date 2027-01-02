@@ -19,6 +19,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/api"
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/domains"
+	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/obs/obstest"
@@ -118,7 +119,7 @@ func (o *outside) warehouse(t *testing.T) *target.HTTP {
 		_, _ = io.WriteString(w, `{"applied":true,"proof":"ticket-1"}`)
 	}))
 	t.Cleanup(srv.Close)
-	tgt, err := target.NewHTTP(target.HTTPConfig{Name: "warehouse", URL: srv.URL + "/send", StateURL: srv.URL + "/state", ReadbackURL: srv.URL + "/state"})
+	tgt, err := target.NewHTTP(target.HTTPConfig{Name: "warehouse", URL: srv.URL + "/send", StateURL: srv.URL + "/state", ReadbackURL: srv.URL + "/state", Egress: &egress.Policy{AllowHosts: []string{"127.0.0.1"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

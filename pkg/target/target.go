@@ -17,14 +17,18 @@ type (
 	Fake = intern.Fake
 	// Verifier confirms a delivered change by reading target state.
 	Verifier = intern.Verifier
+	// ContextVerifier confirms a delivered change with request context.
+	ContextVerifier = intern.ContextVerifier
 	// Undoer reverses a delivered change when the target supports undo.
 	Undoer = intern.Undoer
-	// ContextSender is implemented by targets that take the case's context,
-	// which carries its trace, on Send.
+	// ContextUndoer reverses a delivered change with request context.
+	ContextUndoer = intern.ContextUndoer
+	// ContextReader reads target state with request context.
+	ContextReader = intern.ContextReader
+	// ContextLookup looks up a send with request context.
+	ContextLookup = intern.ContextLookup
+	// ContextSender sends a change with request context.
 	ContextSender = intern.ContextSender
-	// ContextBinder is implemented by targets that take the case's context on
-	// every call.
-	ContextBinder = intern.ContextBinder
 )
 
 // Bool returns a pointer to v for SendResult.Applied.

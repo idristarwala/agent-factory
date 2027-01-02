@@ -87,7 +87,7 @@ func TestASavedPastEventKeepsItsLabel(t *testing.T) {
 	if len(found) != 1 || !found[0].EventOver {
 		t.Fatalf("%#v", found)
 	}
-	got := f.confirmSwarmPatterns(context.Background(), d, model.InvestigationRun{ID: "inv-1", DomainID: d.ID}, "snap", found, discovery, later, model.DatasetSnapshot{})
+	got := f.confirmSwarmPatterns(context.Background(), d, model.InvestigationRun{ID: "inv-1", DomainID: d.ID}, "snap", found, discovery, later, model.DatasetSnapshot{}, InvestigationRequest{Measures: []string{"ticket_count"}})
 	if len(got) != 1 {
 		t.Fatalf("the burst must be confirmed: %#v", got)
 	}

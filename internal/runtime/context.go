@@ -7,6 +7,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/obs"
+	"github.com/idristarwala/agent-factory/internal/store"
 )
 
 type claimNote struct {
@@ -45,9 +46,10 @@ func CallContext(caseID string) context.Context {
 }
 
 // CaseTraceContext rebuilds a context from a stored case, so work that starts
-// without a parent still joins the case's one trace.
-func (r *Runner) CaseTraceContext(caseID string) (context.Context, error) {
-	ctx := obs.WithCaseID(obs.WithTenant(context.Background(), r.host.Store().CurrentTenant()), caseID)
+// without a parent still joins the case's one trace. parent is the job context
+// so lease loss and shutdown cancel in-flight work.
+func (r *Runner) CaseTraceContext(parent context.Context, caseID string) (context.Context, error) {
+	ctx := obs.WithCaseID(store.WithTenant(parent, r.host.Store().CurrentTenant()), caseID)
 	c, err := r.host.GetCase(caseID)
 	if err != nil {
 		return ctx, err

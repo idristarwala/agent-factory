@@ -188,6 +188,29 @@ func AdaptRequest(req Request, capability string, contextWindow int) Request {
 	return req
 }
 
+// DropRefusedSampling removes temperature or seed after a model refuses the field.
+func DropRefusedSampling(req Request, detail string) Request {
+	switch strings.ToLower(strings.TrimSpace(detail)) {
+	case "temperature":
+		req.Temperature = nil
+		req.TemperatureSet = false
+	case "seed":
+		req.Seed = 0
+	}
+	return req
+}
+
+// SamplingSupported reports whether this model is known to accept the sampling fields.
+func SamplingSupported(model string, temperature, seed bool) bool {
+	if temperature && (!samplingTemperatureOK("openai", model) || !samplingTemperatureOK("anthropic", model) || IsReasoningModel(model)) {
+		return false
+	}
+	if seed && !samplingSeedOK("openai", model) {
+		return false
+	}
+	return true
+}
+
 // ApplyKnownFacts mutates a request using already-learned constraints.
 func ApplyKnownFacts(provider, model string, req Request) Request {
 	facts := DefaultModelFacts()

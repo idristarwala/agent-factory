@@ -26,6 +26,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/quickstart"
 	"github.com/idristarwala/agent-factory/internal/reports"
+	"github.com/idristarwala/agent-factory/internal/source"
 	"github.com/idristarwala/agent-factory/internal/store"
 	"github.com/idristarwala/agent-factory/internal/webui"
 	"github.com/idristarwala/agent-factory/internal/worker"
@@ -848,7 +849,7 @@ func runInvestigate(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	domainID := fs.String("domain", "", "domain id")
 	question := fs.String("question", "", "dataset discovery question")
-	recordsPath := fs.String("records", "", "JSON array of records")
+	recordsPath := fs.String("records", "", "JSON, JSONL, or CSV records, or comma-separated table files")
 	measure := fs.String("measure", "", "target measure field")
 	groupBy := fs.String("group-by", "", "comma-separated group fields")
 	wait := fs.Bool("wait", true, "wait for the investigation to finish")
@@ -861,15 +862,13 @@ func runInvestigate(args []string, stdout, stderr io.Writer) int {
 	}
 	var records []map[string]any
 	if *recordsPath != "" {
-		raw, err := os.ReadFile(*recordsPath)
+		paths := strings.Split(*recordsPath, ",")
+		loaded, err := source.LoadTableFiles(paths)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
-		if err := json.Unmarshal(raw, &records); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
+		records = loaded
 	}
 	f, code := openFactory(stderr)
 	if f == nil {
@@ -1409,8 +1408,16 @@ func runProveIt(args []string, stdout, stderr io.Writer) int {
 		domainID := fs.String("domain", "pattern-discovery", "domain id")
 		recordsPath := fs.String("records", "", "JSON records for discovery")
 		holdoutPath := fs.String("holdout", "", "JSON records for holdout")
+		seed := fs.Int64("seed", 0, "sampling seed for a reproducible discovery run")
+		temperature := fs.Float64("temperature", -1, "sampling temperature; omitted when negative")
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
+		}
+		if *seed != 0 {
+			_ = os.Setenv("AGENT_FACTORY_DISCOVERY_SEED", fmt.Sprintf("%d", *seed))
+		}
+		if *temperature >= 0 {
+			_ = os.Setenv("AGENT_FACTORY_DISCOVERY_TEMPERATURE", fmt.Sprintf("%g", *temperature))
 		}
 		discovery, err := readJSONMaps(*recordsPath)
 		if err != nil {

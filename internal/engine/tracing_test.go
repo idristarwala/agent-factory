@@ -47,6 +47,9 @@ func TestARoundWithoutPartitionsHasASpan(t *testing.T) {
 	if len(recorder.Named("discovery.partition")) != 0 {
 		t.Error("a partition ran")
 	}
+	if confirm := recorder.Named("discovery.confirm"); len(confirm) != 1 || obstest.Attr(confirm[0], "agent_factory.holdout_used") == nil {
+		t.Errorf("confirm spans %v", confirm)
+	}
 	whole := recorder.Named("investigation.run")
 	if len(whole) != 1 || whole[0].SpanContext.TraceID() != round.SpanContext.TraceID() {
 		t.Errorf("investigation spans %v", whole)
