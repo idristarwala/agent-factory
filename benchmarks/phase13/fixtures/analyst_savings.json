@@ -1,0 +1,124 @@
+{
+  "costs": {
+    "id": "hand",
+    "version": "1.0.0",
+    "currency": "USD",
+    "assumed": {
+      "lost_margin_per_unit": 2,
+      "stockout_penalty_per_event": 1,
+      "unit_cost": 4,
+      "annual_carrying_rate": 0.25,
+      "holding_days": 73,
+      "analyst_hourly_usd": 40,
+      "manual_minutes_per_alert": 12,
+      "review_minutes_per_finding": 4,
+      "false_discovery_minutes": 15
+    }
+  },
+  "cases": [
+    {
+      "method": "no_action",
+      "alert_count": 10,
+      "findings": [
+        {
+          "id": "0",
+          "confirmed": true,
+          "correct": true
+        },
+        {
+          "id": "1",
+          "confirmed": true,
+          "correct": true
+        },
+        {
+          "id": "2",
+          "confirmed": true,
+          "correct": true
+        }
+      ],
+      "analyst_hours_saved": 0,
+      "analyst_savings_usd": 0
+    },
+    {
+      "method": "finds_nothing",
+      "alert_count": 10,
+      "findings": [],
+      "analyst_hours_saved": 0,
+      "analyst_savings_usd": 0
+    },
+    {
+      "method": "oracle",
+      "alert_count": 10,
+      "findings": [
+        {
+          "id": "0",
+          "confirmed": true,
+          "correct": true
+        },
+        {
+          "id": "1",
+          "confirmed": true,
+          "correct": true
+        },
+        {
+          "id": "2",
+          "confirmed": true,
+          "correct": true
+        }
+      ],
+      "analyst_hours_saved": 0.4,
+      "analyst_savings_usd": 16
+    },
+    {
+      "method": "one_wrong",
+      "alert_count": 10,
+      "findings": [
+        {
+          "id": "0",
+          "confirmed": true,
+          "correct": true
+        },
+        {
+          "id": "1",
+          "confirmed": true,
+          "correct": true
+        },
+        {
+          "id": "2",
+          "confirmed": true,
+          "correct": true
+        },
+        {
+          "id": "w",
+          "confirmed": true,
+          "correct": false
+        }
+      ],
+      "analyst_hours_saved": 0.0833,
+      "analyst_savings_usd": 3.3333
+    },
+    {
+      "method": "more_findings_than_alerts",
+      "alert_count": 1,
+      "findings": [
+        {
+          "id": "0",
+          "confirmed": true,
+          "correct": true
+        },
+        {
+          "id": "1",
+          "confirmed": true,
+          "correct": true
+        },
+        {
+          "id": "2",
+          "confirmed": true,
+          "correct": true
+        }
+      ],
+      "analyst_hours_saved": 0,
+      "analyst_savings_usd": 0
+    }
+  ]
+}
