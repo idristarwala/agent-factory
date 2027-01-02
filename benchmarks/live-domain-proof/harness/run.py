@@ -850,7 +850,12 @@ def main() -> int:
     prior_models = list(prior_report.get("models_seen") or [])
     prior_audit_failed = bool(resume_dir is not None and not (prior_report.get("audit") or {}).get("passed", True))
     if resume_dir is not None and (resume_dir / "transcripts.jsonl").exists():
-        prior_transcripts = load_jsonl(resume_dir / "transcripts.jsonl")
+        prior_transcripts = load_transcripts(resume_dir / "transcripts.jsonl")
+    elif prior_rows:
+        # Its calls cannot be audited, so its scores cannot pass.
+        prior_audit_failed = True
+    write_transcripts(out / "transcripts.jsonl", prior_transcripts)
+    proxy.save_transcripts_to(out / "transcripts.jsonl")
     attempt = {
         "cap_usd": args.spend_cap_usd,
         "spent_before_usd": already_spent,
@@ -871,7 +876,13 @@ def main() -> int:
             held_now = float(snap["held"])
             attempt["spent_after_usd"] = spent_now + held_now
             write_ledger(out / "spend.json", spent_now, held_now, args.spend_cap_usd, attempts, [item["id"] for item in selected])
-            write_results(out, make_report(mode, args.spend_cap_usd, spent_now, stopped_now, reason, current_rows, args.offline, attempts, [item["id"] for item in selected], args.steward_model, args.judge_model, args.arbiter_model))
+            report = make_report(mode, args.spend_cap_usd, spent_now, stopped_now, reason, current_rows, args.offline, attempts, [item["id"] for item in selected], args.steward_model, args.judge_model, args.arbiter_model, sorted(set(prior_models) | set(proxy.models_seen())))
+            # A killed run resumes from this file, so it keeps what the audit needs.
+            report["canary"] = canary
+            report["sealed"] = True
+            if prior_audit_failed:
+                report["audit"] = {"passed": False, "findings": [PRIOR_AUDIT_FAILED]}
+            write_results(out, report)
 
     cap.on_change = lambda _snap: persist(saved_rows, stopped, stop_reason)
     persist(saved_rows, False, "")
@@ -936,10 +947,10 @@ def main() -> int:
             holdout_all.extend(load_jsonl(folder / "holdout.jsonl"))
             train_all.extend(load_jsonl(folder / "train.jsonl"))
         audit = audit_transcripts(transcripts, canary=canary, sealed_dir=sealed_root, holdout=holdout_all, train=train_all)
-        (out / "transcripts.jsonl").write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in transcripts), encoding="utf-8")
+        write_transcripts(out / "transcripts.jsonl", transcripts)
         if prior_audit_failed:
             audit["passed"] = False
-            audit["findings"] = ["a previous attempt failed the transcript audit"] + list(audit.get("findings") or [])
+            audit["findings"] = [PRIOR_AUDIT_FAILED] + list(audit.get("findings") or [])
         if not audit["passed"]:
             stopped = True
             stop_reason = "transcript audit failed"
@@ -967,6 +978,26 @@ def main() -> int:
     if not rows and not stopped:
         return 1
     return 0
+
+
+PRIOR_AUDIT_FAILED = "a previous attempt failed the transcript audit, or its transcripts are missing"
+
+
+def write_transcripts(path: Path, rows: list[dict[str, Any]]) -> None:
+    path.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8")
+
+
+def load_transcripts(path: Path) -> list[dict[str, Any]]:
+    """Read saved model calls. A killed run can leave its last line cut off."""
+    lines = [line for line in path.read_text(encoding="utf-8").split("\n") if line.strip()]
+    rows = []
+    for index, line in enumerate(lines):
+        try:
+            rows.append(json.loads(line))
+        except json.JSONDecodeError:
+            if index != len(lines) - 1:
+                raise
+    return rows
 
 
 def make_report(

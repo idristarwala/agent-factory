@@ -15,6 +15,13 @@ def _fmt(value: Any) -> str:
     return str(value)
 
 
+def _audit_state(report: dict[str, Any]) -> str:
+    audit = report.get("audit")
+    if not audit:
+        return "not run yet"
+    return "passed" if audit.get("passed") else "failed"
+
+
 def render_markdown(report: dict[str, Any]) -> str:
     lines = [
         "# Live-domain proof scorecard",
@@ -44,7 +51,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- Arbiter: `{report.get('arbiter_model')}`",
         f"- Models the proxy saw: `{', '.join(report.get('models_seen') or []) or 'none'}`",
         f"- Sealed: `{report.get('sealed')}`",
-        f"- Transcript audit: `{'passed' if (report.get('audit') or {}).get('passed') else 'failed'}`",
+        f"- Transcript audit: `{_audit_state(report)}`",
         f"- Temperature: `{(report.get('sampling') or {}).get('temperature')}`",
         f"- Seed: `{(report.get('sampling') or {}).get('seed')}`",
         "",

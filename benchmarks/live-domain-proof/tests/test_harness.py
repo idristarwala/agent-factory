@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.request
 from pathlib import Path
@@ -22,7 +24,7 @@ from harness.fake_provider import FakeProvider, reply_for, worker_answer  # noqa
 from harness.metrics import load_jsonl, score_predictions  # noqa: E402
 from harness.seal import audit_transcripts, id_reveals_answer, strip_case  # noqa: E402
 from harness.models import refuse_model, refuse_shared_roles, token_cost_usd  # noqa: E402
-from harness.run import build_cost_usd, build_incomplete, eval_domain_limit, live_env, offline_failed, refuse_resume_cap, saved_build  # noqa: E402
+from harness.run import build_cost_usd, build_incomplete, eval_domain_limit, live_env, load_transcripts, offline_failed, refuse_resume_cap, saved_build  # noqa: E402
 from harness.scorecard import render_markdown, write_results  # noqa: E402
 from harness.spend_proxy import UPSTREAM_SECONDS, CapReached, SpendCap, limit_price  # noqa: E402
 
@@ -547,7 +549,7 @@ class OfflineHarnessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             env = os.environ.copy()
             env["AGENT_FACTORY_BIN"] = str(binary)
-            env["LIVE_DOMAIN_PROOF_FAKE_COST"] = "0.02"
+            env["LIVE_DOMAIN_PROOF_FAKE_COST"] = "0.005"  # below the cheapest reservation, as a real price is
             ledger = str(Path(tmp) / "fake-ledger.json")
             env["LIVE_DOMAIN_PROOF_FAKE_LEDGER"] = ledger
             proc = subprocess.run(
@@ -774,6 +776,56 @@ class OfflineHarnessTests(unittest.TestCase):
             self.assertIn("Attempt 1: cap `4.2`", scorecard)
             self.assertIn("Attempt 2: cap `10.0`", scorecard)
 
+    def test_a_killed_run_keeps_its_model_calls_for_the_audit(self) -> None:
+        binary = REPO / "agent-factory"
+        if not binary.exists():
+            subprocess.run(["go", "build", "-o", str(binary), "./cmd/agent-factory"], cwd=str(REPO), check=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            env = os.environ.copy()
+            env["AGENT_FACTORY_BIN"] = str(binary)
+            command = [sys.executable, str(ROOT / "harness" / "run.py"), "--offline", "--rounds", "1", "--spend-cap-usd", "20"]
+            saved = Path(tmp) / "transcripts.jsonl"
+            first = subprocess.Popen(
+                command + ["--domain", "support-routing", "--out", tmp],
+                cwd=str(REPO),
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            try:
+                deadline = time.monotonic() + 120
+                # The build is done and its cases are being scored.
+                while time.monotonic() < deadline and not (saved.exists() and '"phase": "single"' in saved.read_text(encoding="utf-8")):
+                    time.sleep(0.01)
+            finally:
+                os.killpg(first.pid, signal.SIGKILL)
+                first.wait()
+            before = load_transcripts(saved)
+            self.assertTrue(before)
+            stopped = json.loads((Path(tmp) / "results.json").read_text(encoding="utf-8"))
+            self.assertIn("Transcript audit: `not run yet`", (Path(tmp) / "SCORECARD.md").read_text(encoding="utf-8"))
+            resumed = subprocess.run(command + ["--resume", tmp], cwd=str(REPO), env=env, text=True, capture_output=True, timeout=300)
+            self.assertEqual(resumed.returncode, 0, resumed.stderr + resumed.stdout)
+            after = json.loads((Path(tmp) / "results.json").read_text(encoding="utf-8"))
+            self.assertEqual(after["canary"], stopped["canary"])
+            self.assertTrue(after["audit"]["passed"], after["audit"])
+            self.assertEqual(load_transcripts(saved)[: len(before)], before)
+
+            saved.unlink()
+            lost = subprocess.run(command + ["--resume", tmp], cwd=str(REPO), env=env, text=True, capture_output=True, timeout=300)
+            self.assertNotEqual(lost.returncode, 0)
+            self.assertFalse(json.loads((Path(tmp) / "results.json").read_text(encoding="utf-8"))["audit"]["passed"])
+
+    def test_a_cut_off_last_call_does_not_block_a_resume(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "transcripts.jsonl"
+            path.write_text('{"a": 1}\n{"b": ', encoding="utf-8")
+            self.assertEqual(load_transcripts(path), [{"a": 1}])
+            path.write_text('{"a": \n{"b": 2}\n', encoding="utf-8")
+            with self.assertRaises(json.JSONDecodeError):
+                load_transcripts(path)
+
     def test_resume_runs_domains_the_first_attempt_never_reached(self) -> None:
         binary = REPO / "agent-factory"
         if not binary.exists():
@@ -851,7 +903,7 @@ class OfflineHarnessTests(unittest.TestCase):
                     "--rounds",
                     "1",
                     "--spend-cap-usd",
-                    "3.30",
+                    "2.70",
                     "--out",
                     tmp,
                 ],

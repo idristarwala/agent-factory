@@ -7,6 +7,7 @@ import threading
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
 from .models import OPENROUTER_BASE, PRICES, conservative_token_cost_usd, token_cost_usd
@@ -191,11 +192,13 @@ class ProxyHandler(BaseHTTPRequestHandler):
             "messages": payload.get("messages"),
             "response": reply,
         }
-        if lock is not None:
-            with lock:
-                log.append(row)
-        else:
+        path = getattr(self.server, "transcript_path", None)
+        with lock or threading.Lock():
             log.append(row)
+            if path is not None:
+                # Saved now, so a killed run can still be audited.
+                with path.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(row, ensure_ascii=False) + "\n")
 
     def do_POST(self) -> None:  # noqa: N802
         length = int(self.headers.get("Content-Length") or 0)
@@ -274,6 +277,7 @@ class SpendProxy:
         self.server.transcripts = []
         self.server.transcript_lock = threading.Lock()
         self.server.phase = ""
+        self.server.transcript_path = None
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 
     def models_seen(self) -> list[str]:
@@ -281,6 +285,9 @@ class SpendProxy:
 
     def set_phase(self, phase: str) -> None:
         self.server.phase = phase
+
+    def save_transcripts_to(self, path: Path) -> None:
+        self.server.transcript_path = path
 
     def transcripts(self) -> list[dict[str, Any]]:
         return list(getattr(self.server, "transcripts", []))
