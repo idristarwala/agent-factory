@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"os"
 	"runtime/debug"
@@ -153,8 +152,9 @@ func (p *Pool) runClaimed(ctx context.Context, item *model.WorkItem, leaseSecond
 	}()
 	close(stopHB)
 	hb.Wait()
-	cancelled := jobCtx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
-	if cancelled {
+	// Only the job context means the worker cancelled the call. A provider
+	// client timeout is DeadlineExceeded too, and that is a normal failure.
+	if jobCtx.Err() != nil && err != nil {
 		if ctx.Err() != nil && jobFactory != nil {
 			if requeueErr := jobFactory.RequeueWork(item.ID, item.FencingToken); requeueErr != nil {
 				slog.Error("requeue cancelled work failed", "work_id", item.ID, "err", requeueErr)

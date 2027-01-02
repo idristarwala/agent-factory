@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -182,6 +184,56 @@ func TestPoolLeaseLossDoesNotWriteStaleCase(t *testing.T) {
 	}
 }
 
+func TestPoolProviderTimeoutCountsAsFailedAttempt(t *testing.T) {
+	t.Setenv("AGENT_FACTORY_LEASE_SECONDS", "5")
+	t.Setenv("AGENT_FACTORY_HEARTBEAT", "200ms")
+	for _, dsn := range workerBackends(t) {
+		slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(300 * time.Millisecond)
+			w.WriteHeader(http.StatusOK)
+		}))
+		provider := &timeoutClientProvider{url: slow.URL, timeout: 40 * time.Millisecond}
+		f := openWorkerFactoryProvider(t, dsn, provider)
+		domain, _, err := f.LoadDomain(filepath.Join("..", "..", "examples", "product-grouping"), nil)
+		if err != nil {
+			slow.Close()
+			t.Fatal(err)
+		}
+		admitted, err := f.Admit(domain.ID, "sku-timeout-"+fmt.Sprintf("%d", time.Now().UnixNano()), nil, "")
+		if err != nil {
+			slow.Close()
+			t.Fatal(err)
+		}
+		before := caseRecord(t, f, admitted.ID)
+		pool := New(f, 1)
+		ctx, cancel := context.WithCancel(context.Background())
+		pool.Start(ctx)
+		deadline := time.Now().Add(8 * time.Second)
+		var after model.Case
+		for time.Now().Before(deadline) {
+			after = caseRecord(t, f, admitted.ID)
+			if after.Attempts > before.Attempts && (after.Condition == model.CaseWaitingForOutside || after.Condition == model.CaseWaitingForPerson) {
+				break
+			}
+			time.Sleep(30 * time.Millisecond)
+		}
+		cancel()
+		pool.Stop()
+		slow.Close()
+		after = caseRecord(t, f, admitted.ID)
+		if after.Attempts <= before.Attempts {
+			t.Fatalf("%s provider timeout did not count a case attempt", dsn)
+		}
+		if after.Condition != model.CaseWaitingForOutside && after.Condition != model.CaseWaitingForPerson {
+			t.Fatalf("%s provider timeout left case %s", dsn, after.Condition)
+		}
+		status := workStatusForCase(t, f.Store, admitted.ID)
+		if status == "leased" {
+			t.Fatalf("%s provider timeout left work leased", dsn)
+		}
+	}
+}
+
 func TestPoolRecoversPanicAndKeepsWorking(t *testing.T) {
 	t.Setenv("AGENT_FACTORY_HEARTBEAT", "40ms")
 	f := openWorkerFactory(t, filepath.Join(t.TempDir(), "panic.db"))
@@ -255,6 +307,27 @@ type blockUntilCancel struct {
 }
 
 func (p *blockUntilCancel) Name() string { return "block" }
+
+type timeoutClientProvider struct {
+	url     string
+	timeout time.Duration
+}
+
+func (p *timeoutClientProvider) Name() string { return "timeout-client" }
+
+func (p *timeoutClientProvider) Complete(ctx context.Context, req providers.Request) (providers.Response, error) {
+	client := &http.Client{Timeout: p.timeout}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, p.url, nil)
+	if err != nil {
+		return providers.Response{}, err
+	}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return providers.Response{}, err
+	}
+	_ = resp.Body.Close()
+	return providers.Response{}, fmt.Errorf("slow server answered before the client timeout")
+}
 
 func (p *blockUntilCancel) Complete(ctx context.Context, req providers.Request) (providers.Response, error) {
 	select {
