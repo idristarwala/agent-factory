@@ -247,7 +247,7 @@ func (s *Service) DecideProposalSet(setID, actorID, verdict, comment string, exp
 			return held, s.Host.Refuse("set", "the set was held because a member could not be settled: "+err.Error())
 		}
 		if verdict == "accept" {
-			if err := s.refusePinOverwrite(item.c, item.d, item.dec.ConfirmedAnswer, item.prop.Fields, false); err != nil {
+			if err := s.refusePinOverwrite(item.c, item.d, item.dec.ConfirmedAnswer, nil, false); err != nil {
 				held, holdErr := s.holdProposalSet(*set, actorID, err.Error())
 				if holdErr != nil {
 					return model.ProposalSet{}, err
@@ -322,7 +322,10 @@ func (s *Service) DecideProposalSet(setID, actorID, verdict, comment string, exp
 	}
 	if verdict == "accept" {
 		for _, item := range prepared {
-			_ = s.Host.SpawnDownstream(item.c, item.d, item.prop, item.dec, "approved")
+			s.applyDoneGateAfterDecision(item.c.ID)
+			if gated, err := s.Host.GetCase(item.c.ID); err == nil && gated.Condition == model.CaseCompleted {
+				_ = s.Host.SpawnDownstream(gated, item.d, item.prop, item.dec, "approved")
+			}
 		}
 	}
 	return *updated, nil

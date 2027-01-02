@@ -25,6 +25,9 @@ func holdoutFindingConfirms(cand Pattern, holdout []map[string]any) bool {
 	if cand.EventOver {
 		return eventOverHoldoutConfirms(cand, holdout)
 	}
+	if cand.LevelShift && cand.readings == nil && changeKind(cand.Mechanism) == "swing" {
+		return swingAgrees(cand, holdout)
+	}
 	if cand.LevelShift {
 		return levelShiftHoldoutConfirms(cand, holdout)
 	}

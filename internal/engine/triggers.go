@@ -17,6 +17,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
 
@@ -138,7 +139,7 @@ func (f *Factory) FireDueSchedules() ([]model.TriggerRun, error) {
 }
 
 func (f *Factory) IngestWebhook(domainID, triggerID, signature, timestamp, idempotencyKey string, body []byte) (model.TriggerRun, error) {
-	return f.IngestWebhookContext(context.Background(), domainID, triggerID, signature, timestamp, idempotencyKey, body)
+	return f.IngestWebhookContext(f.baseContext(), domainID, triggerID, signature, timestamp, idempotencyKey, body)
 }
 
 func (f *Factory) IngestWebhookContext(ctx context.Context, domainID, triggerID, signature, timestamp, idempotencyKey string, body []byte) (model.TriggerRun, error) {
@@ -148,7 +149,8 @@ func (f *Factory) IngestWebhookContext(ctx context.Context, domainID, triggerID,
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		f = f.WithTenant(store.WithTenant(ctx, tenant))
+		ctx = store.WithTenant(ctx, tenant)
+		f = f.WithTenant(ctx)
 	}
 	tr, err := f.Store.GetTrigger(triggerID)
 	if err != nil {
@@ -187,10 +189,22 @@ func (f *Factory) IngestWebhookContext(ctx context.Context, domainID, triggerID,
 }
 
 func (f *Factory) fireTrigger(tr model.InboundTrigger, idempotencyKey string, payload map[string]any, raw string) (model.TriggerRun, error) {
-	return f.fireTriggerContext(context.Background(), tr, idempotencyKey, payload, raw)
+	return f.fireTriggerContext(f.baseContext(), tr, idempotencyKey, payload, raw)
 }
 
-func (f *Factory) fireTriggerContext(ctx context.Context, tr model.InboundTrigger, idempotencyKey string, payload map[string]any, raw string) (model.TriggerRun, error) {
+// fireTriggerContext starts a case for a trigger. A webhook case joins the trace
+// of its request. A scheduled case gets its own trace, linked to the run.
+func (f *Factory) fireTriggerContext(ctx context.Context, tr model.InboundTrigger, idempotencyKey string, payload map[string]any, raw string) (run model.TriggerRun, err error) {
+	ctx, span := obs.Start(obs.WithDomain(ctx, tr.DomainID), "trigger.fire", obs.WithAttrs("agent_factory.trigger.id", tr.ID, "agent_factory.trigger.kind", tr.Kind))
+	defer func() {
+		span.Set("agent_factory.trigger.status", run.Status)
+		span.Set("case_id", run.CaseID)
+		endStep(span, err)
+	}()
+	return f.runTrigger(ctx, tr, idempotencyKey, payload, raw)
+}
+
+func (f *Factory) runTrigger(ctx context.Context, tr model.InboundTrigger, idempotencyKey string, payload map[string]any, raw string) (model.TriggerRun, error) {
 	if idempotencyKey == "" {
 		idempotencyKey = scheduleWindowKey(tr.ID, f.Clock.Now(), tr.IntervalSeconds, tr.Cron)
 	}
@@ -217,7 +231,11 @@ func (f *Factory) fireTriggerContext(ctx context.Context, tr model.InboundTrigge
 		input["webhook"] = payload
 	}
 	auto := true
-	c, err := f.AdmitCase(AdmitOptions{
+	admit := f.WithTenant(f.withStoreTenant(ctx)).AdmitCase
+	if tr.Kind != "webhook" {
+		admit = func(in AdmitOptions) (model.Case, error) { return f.admitLinked(ctx, "scheduled_trigger", in) }
+	}
+	c, err := admit(AdmitOptions{
 		DomainID: tr.DomainID, ItemID: itemID, AutoAdvance: &auto, Input: input,
 		Metadata:   StampTrace(ctx, map[string]any{"trigger_id": tr.ID, "idempotency_key": idempotencyKey}),
 		Unattended: true,
@@ -279,7 +297,7 @@ func (f *Factory) runSchedulerTick(lastMine *time.Time) {
 	if _, err := f.CloseAllOutcomeLoops(); err != nil {
 		slog.Error("outcome autonomy loop failed", "err", err)
 	}
-	if err := f.AdvanceRollouts(context.Background()); err != nil {
+	if err := f.AdvanceRollouts(f.baseContext()); err != nil {
 		slog.Error("rollouts failed", "err", err)
 	}
 	if _, err := f.MonitorConfirmedPatterns(); err != nil {
@@ -302,9 +320,15 @@ func (f *Factory) StartScheduler(stop <-chan struct{}) *sync.WaitGroup {
 		defer heartbeat.Stop()
 		defer func() { _ = f.Store.ReleaseLease(schedulerLeaseName, holder, fence) }()
 		// Learning makes slow model calls, so it runs beside the lease heartbeat.
-		learnCtx, stopLearning := context.WithCancel(context.Background())
-		defer stopLearning()
+		learnCtx, stopLearning := context.WithCancel(f.baseContext())
 		var learning atomic.Bool
+		// Only this goroutine adds to jobs, so Add never races with Wait, and
+		// callers of the returned group still wait for learning to stop.
+		var jobs sync.WaitGroup
+		defer func() {
+			stopLearning()
+			jobs.Wait()
+		}()
 		lastMine := time.Time{}
 		tryLead := func(runJobs bool) {
 			_, held, err := f.Store.AcquireLease(schedulerLeaseName, holder, fence, schedulerLeaseTTL, f.Clock.Now())
@@ -317,9 +341,9 @@ func (f *Factory) StartScheduler(stop <-chan struct{}) *sync.WaitGroup {
 			}
 			if runJobs {
 				if learning.CompareAndSwap(false, true) {
-					wg.Add(1)
+					jobs.Add(1)
 					go func() {
-						defer wg.Done()
+						defer jobs.Done()
 						defer learning.Store(false)
 						f.learnInBackground(learnCtx)
 					}()

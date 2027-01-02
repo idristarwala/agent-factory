@@ -1,10 +1,7 @@
 package engine
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 
@@ -39,7 +36,7 @@ func (f *Factory) ensurePatternMonitor(view PatternReviewView, lessonID string) 
 		ID: ids.New("pmon"), PatternID: first(view.ID, view.FindingID), FindingID: view.FindingID,
 		DomainID: view.DomainID, LessonID: lessonID, State: model.PatternHealthy,
 		BaselineP: view.AdjustedP, BaselineEffect: view.Confidence, BaselineSupport: len(view.Supporting),
-		UpdatedAt: f.Clock.NowISO(),
+		UpdatedAt: f.Clock.NowISO(), StartedAt: f.Clock.NowISO(),
 	}
 	if rec.BaselineSupport == 0 {
 		rec.BaselineSupport = 1
@@ -78,17 +75,17 @@ func (f *Factory) revalidatePattern(rec model.PatternMonitorRecord) (model.Patte
 		return rec, err
 	}
 	policy := f.monitorPolicy(d)
-	support, effect, direction, residual, p := f.livePatternStats(rec)
+	live := f.livePatternStats(d, rec)
 	sample := model.PatternMonitorSample{
-		At: f.Clock.NowISO(), Support: support, EffectSize: effect, Direction: direction,
-		Residual: residual, PValue: p, BaselineP: rec.BaselineP, BaselineEffect: rec.BaselineEffect,
+		At: f.Clock.NowISO(), Support: live.support, EffectSize: live.effect, Direction: live.direction,
+		Residual: rec.BaselineEffect - live.effect, PValue: live.p, BaselineP: rec.BaselineP, BaselineEffect: rec.BaselineEffect,
 	}
 	prev := rec.State
 	switch {
-	case support < policy.MinSamples:
+	case live.direction == "unknown" || live.support < policy.MinSamples:
 		sample.State = model.PatternInsufficientData
 		rec.State = model.PatternInsufficientData
-	case p > policy.Alpha || (rec.BaselineEffect > 0 && effect < rec.BaselineEffect*0.5) || (direction == "reversed"):
+	case live.p > policy.Alpha && !live.tooFewToTell || (rec.BaselineEffect > 0 && live.effect < rec.BaselineEffect*0.5) || live.direction == "reversed":
 		weakCount := 1
 		for i := len(rec.History) - 1; i >= 0; i-- {
 			if rec.History[i].State == model.PatternWeakening || rec.History[i].State == model.PatternExpired {
@@ -140,54 +137,6 @@ func (f *Factory) revalidatePattern(rec model.PatternMonitorRecord) (model.Patte
 	return rec, nil
 }
 
-func (f *Factory) livePatternStats(rec model.PatternMonitorRecord) (support int, effect float64, direction string, residual float64, p float64) {
-	rows, _ := f.listKind("case")
-	better, worse := 0, 0
-	for _, raw := range rows {
-		c, err := decode[model.Case](raw)
-		if err != nil || c.DomainID != rec.DomainID {
-			continue
-		}
-		support++
-		truth, ok := f.groundTruth(c, AssessOptions{HeldOut: true, IncludeProposed: true})
-		if !ok {
-			continue
-		}
-		if c.Metadata != nil {
-			if fmt.Sprint(c.Metadata["pattern_support"]) == "worse" {
-				worse++
-				continue
-			}
-			if fmt.Sprint(c.Metadata["pattern_support"]) == "better" {
-				better++
-				continue
-			}
-		}
-		if truth != nil {
-			better++
-		}
-	}
-	if support == 0 {
-		return 0, 0, "unknown", 0, 1
-	}
-	n := better + worse
-	if n == 0 {
-		n = support
-		better = support
-	}
-	p = learning.BinomialTail(better, n)
-	effect = float64(better) / float64(n)
-	direction = "holds"
-	if rec.BaselineEffect > 0 && effect+0.15 < rec.BaselineEffect {
-		direction = "weakened"
-	}
-	if worse > better {
-		direction = "reversed"
-	}
-	residual = rec.BaselineEffect - effect
-	return support, effect, direction, residual, p
-}
-
 func (f *Factory) recordPatternAlert(rec model.PatternMonitorRecord, kind, prev string, sample model.PatternMonitorSample) error {
 	alert := model.PatternAlert{
 		ID: ids.New("pal"), PatternID: rec.PatternID, FindingID: rec.FindingID, DomainID: rec.DomainID,
@@ -216,26 +165,10 @@ func (f *Factory) recordPatternAlert(rec model.PatternMonitorRecord, kind, prev 
 			webhook = strings.TrimSpace(d.ReviewOps.NotifyWebhook)
 		}
 		if webhook != "" {
-			go f.postPatternWebhook(webhook, alert)
+			f.sendPatternWebhook(webhook, alert)
 		}
 	}
 	return nil
-}
-
-func (f *Factory) postPatternWebhook(url string, alert model.PatternAlert) {
-	body, _ := json.Marshal(alert)
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		f.event("pattern_alert_webhook_failed", map[string]any{"id": alert.ID, "error": err.Error()})
-		return
-	}
-	_ = resp.Body.Close()
 }
 
 func (f *Factory) expirePatternLessons() error {

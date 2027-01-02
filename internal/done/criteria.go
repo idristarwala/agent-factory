@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -18,6 +19,9 @@ import (
 )
 
 const maxChecks = 8
+
+// maxArtifactBytes caps the size of a file an artifact check accepts.
+const maxArtifactBytes = 16 << 20
 
 var knownKinds = map[string]bool{
 	model.DoneCheckMetric:   true,
@@ -284,42 +288,53 @@ func checkArtifact(root, rel, schema string) (string, error) {
 	if strings.TrimSpace(rel) == "" {
 		return "missing path", fmt.Errorf("artifact path is required")
 	}
+	if strings.TrimSpace(root) == "" {
+		return "no artifact root", fmt.Errorf("artifact checks need an artifact directory")
+	}
 	clean := filepath.Clean(rel)
-	if filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") {
+	if !filepath.IsLocal(clean) {
 		return "refused path", fmt.Errorf("artifact path must stay inside the run root")
 	}
-	full := clean
-	if root != "" {
-		full = filepath.Join(root, clean)
-		absRoot, err := filepath.Abs(root)
-		if err != nil {
-			return "invalid root", err
-		}
-		absFull, err := filepath.Abs(full)
-		if err != nil {
-			return "invalid path", err
-		}
-		relToRoot, err := filepath.Rel(absRoot, absFull)
-		if err != nil || strings.HasPrefix(relToRoot, "..") {
-			return "refused path", fmt.Errorf("artifact path must stay inside the run root")
-		}
-	}
-	info, err := os.Stat(full)
+	// os.Root refuses any path or symlink that leaves the directory, including
+	// one swapped in between a check and the read.
+	dir, err := os.OpenRoot(root)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "missing", fmt.Errorf("artifact %s does not exist", rel)
 		}
-		return "unreadable", err
+		return "unreadable", fmt.Errorf("artifact directory cannot be opened")
+	}
+	defer dir.Close()
+	info, err := dir.Stat(clean)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "missing", fmt.Errorf("artifact %s does not exist", rel)
+		}
+		return "unreadable", fmt.Errorf("artifact %s cannot be read inside the run root", rel)
 	}
 	if info.IsDir() {
 		return "directory", fmt.Errorf("artifact %s is a directory", rel)
 	}
+	if !info.Mode().IsRegular() {
+		return "not a file", fmt.Errorf("artifact %s is not a regular file", rel)
+	}
+	if info.Size() > maxArtifactBytes {
+		return "too large", fmt.Errorf("artifact %s is larger than %d bytes", rel, maxArtifactBytes)
+	}
 	if schema == "" {
 		return "exists", nil
 	}
-	raw, err := os.ReadFile(full)
+	file, err := dir.Open(clean)
 	if err != nil {
-		return "unreadable", err
+		return "unreadable", fmt.Errorf("artifact %s cannot be read inside the run root", rel)
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, maxArtifactBytes+1))
+	if err != nil {
+		return "unreadable", fmt.Errorf("artifact %s cannot be read", rel)
+	}
+	if len(raw) > maxArtifactBytes {
+		return "too large", fmt.Errorf("artifact %s is larger than %d bytes", rel, maxArtifactBytes)
 	}
 	switch schema {
 	case "json":

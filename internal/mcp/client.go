@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -24,6 +25,11 @@ import (
 const DefaultCallTimeout = 15 * time.Second
 
 const maxHTTPBody = 1 << 20
+
+// maxStdioLine bounds one JSON-RPC message from a stdio server.
+const maxStdioLine = 4 << 20
+
+var errStdioLineTooLong = fmt.Errorf("mcp stdio message is larger than %d bytes", maxStdioLine)
 
 const stderrRingSize = 8 << 10
 
@@ -54,31 +60,33 @@ type Client struct {
 	Env                []string
 	InheritEnv         bool
 	CommandPolicy      confine.CommandPolicy
-	LeaseID            string
-	LeaseToken         string
-	LeaseProvider      string
-	DropEnv            []string
-	Broker             *secrets.TokenBroker
-	cmd                *exec.Cmd
-	stdin              io.WriteCloser
-	stdout             *bufio.Reader
-	stderr             *ringBuffer
-	writeMu            sync.Mutex
-	mu                 sync.Mutex
-	next               int
-	closed             bool
-	sessionID          string
-	pending            map[int64]chan rpcResult
-	crashed            bool
-	stdioGen           uint64
-	restarts           int
-	toolsDirty         bool
-	resourcesDirty     bool
-	oauth              *oauthState
-	listenCancel       context.CancelFunc
-	serverCaps         map[string]any
-	capsKnown          bool
-	unsupported        map[string]bool
+	// OnCommandDecision receives the policy decision each time a stdio server is about to start.
+	OnCommandDecision func(confine.CommandDecision)
+	LeaseID           string
+	LeaseToken        string
+	LeaseProvider     string
+	DropEnv           []string
+	Broker            *secrets.TokenBroker
+	cmd               *exec.Cmd
+	stdin             io.WriteCloser
+	stdout            *bufio.Reader
+	stderr            *ringBuffer
+	writeMu           sync.Mutex
+	mu                sync.Mutex
+	next              int
+	closed            bool
+	sessionID         string
+	pending           map[int64]chan rpcResult
+	crashed           bool
+	stdioGen          uint64
+	restarts          int
+	toolsDirty        bool
+	resourcesDirty    bool
+	oauth             *oauthState
+	listenCancel      context.CancelFunc
+	serverCaps        map[string]any
+	capsKnown         bool
+	unsupported       map[string]bool
 }
 
 type Tool struct {
@@ -211,9 +219,12 @@ func (c *Client) startStdio() error {
 }
 
 func (c *Client) Close() error {
-	if c != nil && c.Broker != nil && c.LeaseID != "" {
-		c.Broker.Revoke(c.LeaseID)
-		c.LeaseID = ""
+	c.mu.Lock()
+	broker, leaseID := c.Broker, c.LeaseID
+	c.LeaseID = ""
+	c.mu.Unlock()
+	if broker != nil && leaseID != "" {
+		broker.Revoke(leaseID)
 	}
 	c.deleteHTTPSession()
 	c.mu.Lock()
@@ -316,7 +327,16 @@ func (c *Client) ListTools(ctx context.Context) ([]Tool, error) {
 	if err := json.Unmarshal(b, &parsed); err != nil {
 		return nil, err
 	}
-	return parsed.Tools, nil
+	// A server calls a tool by name, so only the first of a repeated name counts.
+	seen := make(map[string]bool, len(parsed.Tools))
+	tools := make([]Tool, 0, len(parsed.Tools))
+	for _, tool := range parsed.Tools {
+		if !seen[tool.Name] {
+			seen[tool.Name] = true
+			tools = append(tools, tool)
+		}
+	}
+	return tools, nil
 }
 
 func (c *Client) CallTool(ctx context.Context, name string, args map[string]any) (any, error) {
@@ -519,16 +539,6 @@ func (c *Client) markUnsupported(method string) {
 		c.unsupported = map[string]bool{}
 	}
 	c.unsupported[method] = true
-	if strings.HasPrefix(method, "resources/") {
-		c.unsupported["resources/list"] = true
-		c.unsupported["resources/read"] = true
-		c.unsupported["resources/subscribe"] = true
-		c.unsupported["resources/unsubscribe"] = true
-	}
-	if strings.HasPrefix(method, "prompts/") {
-		c.unsupported["prompts/list"] = true
-		c.unsupported["prompts/get"] = true
-	}
 	c.mu.Unlock()
 }
 
@@ -555,14 +565,28 @@ func (c *Client) enforceCommandPolicy() error {
 		return nil
 	}
 	policy := c.CommandPolicy
+	var decision confine.CommandDecision
+	var err error
 	if policy.Default == "" && len(policy.Rules) == 0 {
-		policy.Default = confine.CmdAllow
+		decision = confine.CommandDecision{
+			Action: confine.CmdAllow, Commands: c.Command[:1], Reason: "no command policy is set",
+		}
+	} else {
+		decision, err = policy.EvaluateArgs(c.Command)
 	}
-	_, err := policy.Evaluate(strings.Join(c.Command, " "))
+	if err == nil && decision.Action != confine.CmdAllow {
+		// Nobody can be asked while a server starts, so "ask" does not start it.
+		err = fmt.Errorf("mcp server needs approval to start, and there is no one to ask: %s", decision.Reason)
+		decision.Action = confine.CmdDeny
+		decision.Reason = err.Error()
+	}
+	if c.OnCommandDecision != nil {
+		c.OnCommandDecision(decision)
+	}
 	return err
 }
 
-func (c *Client) callOnce(ctx context.Context, method string, params map[string]any) (any, error) {
+func (c *Client) callOnce(ctx context.Context, method string, params map[string]any) (out any, err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -578,10 +602,9 @@ func (c *Client) callOnce(ctx context.Context, method string, params map[string]
 	c.next++
 	id := c.next
 	c.mu.Unlock()
-	req := map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}
-	ctx, span := obs.Start(ctx, "mcp."+method)
-	span.Set("mcp.method", method)
-	defer span.End()
+	ctx, span := c.startCall(ctx, method, params)
+	defer func() { endCall(span, out, err) }()
+	req := map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": withTraceMeta(ctx, method, params)}
 	if c.Transport == "http" || c.Transport == "streamable-http" {
 		value, err := c.callHTTP(ctx, req)
 		if err != nil && c.OAuth != nil && strings.Contains(err.Error(), "mcp http status 401") {
@@ -764,6 +787,34 @@ func (c *Client) callStdio(ctx context.Context, req map[string]any) (any, error)
 	}
 }
 
+// readStdioLine reads one message of at most maxStdioLine bytes.
+func readStdioLine(r *bufio.Reader) ([]byte, error) {
+	var line []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if len(line)+len(chunk) > maxStdioLine {
+			if err == nil {
+				// The newline is already consumed, so there is no rest to skip.
+				_ = r.UnreadByte()
+			}
+			return nil, errStdioLineTooLong
+		}
+		line = append(line, chunk...)
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return line, err
+		}
+	}
+}
+
+func discardLine(r *bufio.Reader) error {
+	for {
+		_, err := r.ReadSlice('\n')
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return err
+		}
+	}
+}
+
 func (c *Client) readStdout(gen uint64) {
 	for {
 		c.mu.Lock()
@@ -775,7 +826,19 @@ func (c *Client) readStdout(gen uint64) {
 		if stdout == nil || closed || current != gen {
 			return
 		}
-		line, err := stdout.ReadBytes('\n')
+		line, err := readStdioLine(stdout)
+		if errors.Is(err, errStdioLineTooLong) {
+			// The reply that was too long cannot be matched to a request.
+			c.mu.Lock()
+			if c.stdioGen == gen {
+				c.failPendingLocked(err)
+			}
+			c.mu.Unlock()
+			if err = discardLine(stdout); err == nil {
+				continue
+			}
+			line = nil
+		}
 		if err != nil && len(bytes.TrimSpace(line)) == 0 {
 			c.mu.Lock()
 			if !c.closed && c.stdioGen == gen {
@@ -921,7 +984,7 @@ func (c *Client) callHTTP(ctx context.Context, req map[string]any) (any, error) 
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json, text/event-stream")
-	obs.InjectRequest(httpReq)
+	obs.InjectRequestBaggage(httpReq)
 	c.mu.Lock()
 	sessionID := c.sessionID
 	c.mu.Unlock()

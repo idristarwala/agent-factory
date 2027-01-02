@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/idristarwala/agent-factory/internal/model"
 )
@@ -19,22 +20,88 @@ const (
 	wideGap = 0.2
 )
 
+// HideCases hides practice cases under the default split rule.
+func HideCases(practice []Case, hidden []int, from int) []int {
+	return hideCases(practice, hidden, from, SplitRule{})
+}
+
 // hideCases picks about a third of the practice cases from position from on, and
 // adds them to the positions already hidden. Every design is tried on them, but
 // the steward is never shown one, so a design that only repeats the examples does
 // not look good. Cases before from keep their side: the steward may have learned
-// from one it was shown. An answer keeps at least one example on the steward's
-// side, unless most answers are unique. A twin joins the case it repeats.
-func HideCases(practice []Case, hidden []int, from int) []int {
+// from one it was shown. Whole entities are hidden when cases are split by
+// entity. Otherwise, when cases have times, the newest ones are hidden, and a
+// hidden case that is no longer among them may be shown.
+func hideCases(practice []Case, hidden []int, from int, rule SplitRule) []int {
 	out := append([]int{}, hidden...)
 	if len(practice) < minCasesToHide {
 		return out
 	}
+	if rule.EntityField != "" {
+		return hideEntities(practice, out, from, rule)
+	}
+	if timeOf := rule.times(practice); timeOf != nil {
+		return hideNewest(practice, out, from, timeOf)
+	}
+	return hideEveryThird(practice, out, from, func(int) bool { return true })
+}
+
+func hideEntities(practice []Case, hidden []int, from int, rule SplitRule) []int {
+	groups, shown, held := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for i, item := range practice {
+		key := rule.groupOf(item)
+		groups[key] = true
+		if slices.Contains(hidden, i) {
+			held[key] = true
+		} else if i < from {
+			shown[key] = true
+		}
+	}
+	want := 0
+	if len(groups) > 1 {
+		want = max(1, len(groups)/hideEvery)
+	}
+	holdGroups(groups, shown, held, want)
+	for i := from; i < len(practice); i++ {
+		if key := rule.groupOf(practice[i]); held[key] && !shown[key] && !slices.Contains(hidden, i) {
+			hidden = append(hidden, i)
+		}
+	}
+	return hidden
+}
+
+func hideNewest(practice []Case, hidden []int, from int, timeOf func(Case) (time.Time, bool)) []int {
+	var shown, open []time.Time
+	for i, item := range practice {
+		at, ok := timeOf(item)
+		switch {
+		case !ok:
+		case i < from && !slices.Contains(hidden, i):
+			shown = append(shown, at)
+		default:
+			open = append(open, at)
+		}
+	}
+	cut := cutAt(shown, open, (len(shown)+len(open))/hideEvery)
+	untimed := func(i int) bool { _, ok := timeOf(practice[i]); return !ok }
+	hidden = slices.DeleteFunc(hidden, func(i int) bool { return !untimed(i) })
+	for i, item := range practice {
+		if at, ok := timeOf(item); ok && at.After(cut) {
+			hidden = append(hidden, i)
+		}
+	}
+	return hideEveryThird(practice, hidden, from, untimed)
+}
+
+// hideEveryThird is for cases without times or entities. An answer keeps at least
+// one example on the steward's side, unless most answers are unique. A twin joins
+// the case it repeats. may limits which positions it looks at.
+func hideEveryThird(practice []Case, out []int, from int, may func(int) bool) []int {
 	hiddenInputs, twins, answers, examples := map[string]bool{}, map[string]int{}, map[string]bool{}, map[string]int{}
 	for i, item := range practice {
 		answer := fmt.Sprint(item.Expected)
 		answers[answer] = true
-		if slices.Contains(hidden, i) {
+		if slices.Contains(out, i) {
 			hiddenInputs[inputKey(item)] = true
 			continue
 		}
@@ -43,6 +110,9 @@ func HideCases(practice []Case, hidden []int, from int) []int {
 	}
 	open := len(answers)*2 > len(practice)
 	for i := from; i < len(practice); i++ {
+		if !may(i) {
+			continue
+		}
 		key, answer := inputKey(practice[i]), fmt.Sprint(practice[i].Expected)
 		if !hiddenInputs[key] && (i%hideEvery != hideEvery-1 || twins[key] > 1 || !open && examples[answer] < 2) {
 			continue

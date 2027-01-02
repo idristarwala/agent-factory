@@ -3,6 +3,8 @@ package steward
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -160,4 +162,56 @@ func TestLostLeaseCancelsTheBuild(t *testing.T) {
 		t.Fatal("losing the lease did not cancel the build")
 	}
 	<-done
+}
+
+func TestAResumedBuildKeepsItsSplit(t *testing.T) {
+	host := newFakeHost(&scriptedSteward{designs: []string{fakeDesign}})
+	b := New(host)
+	var cases []Case
+	for i := range 36 {
+		cases = append(cases, Case{
+			ID: fmt.Sprint("c", i), Input: map[string]any{"weight": i}, Expected: []string{"small", "large"}[i%2],
+			Metadata: map[string]any{"store": fmt.Sprint("s", i%6), "sold_on": fmt.Sprintf("2026-02-%02d", i%28+1)},
+		})
+	}
+	in := BuildSwarmInput{Goal: "Sort parcels", Cases: cases, ActorID: "local", SpendingLimit: 5, TimeField: "sold_on", SplitBy: "store"}
+	first, err := b.prepareBuild(in)
+	if err != nil || len(first.aside) == 0 {
+		t.Fatalf("%d set aside, err %v", len(first.aside), err)
+	}
+	if err := host.Save("swarm_build", first.build.ID, first.build); err != nil {
+		t.Fatal(err)
+	}
+	first.saveCheckpoint()
+	again := func() *run {
+		t.Helper()
+		run, err := b.prepareResume(first.build.ID, "local", ResumeOptions{SpendingLimit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	check := func(name string, got *run) {
+		t.Helper()
+		ids := func(list []Case) (out []string) {
+			for _, c := range list {
+				out = append(out, c.ID)
+			}
+			return out
+		}
+		for side, pair := range map[string][2][]Case{"practice": {first.practice, got.practice}, "held out": {first.heldOut, got.heldOut}, "aside": {first.aside, got.aside}} {
+			if !slices.Equal(ids(pair[0]), ids(pair[1])) {
+				t.Errorf("%s: %s was %v, now %v", name, side, ids(pair[0]), ids(pair[1]))
+			}
+		}
+		if !slices.Equal(first.unseen, got.unseen) {
+			t.Errorf("%s: unseen was %v, now %v", name, first.unseen, got.unseen)
+		}
+	}
+	check("saved split", again())
+	// A checkpoint without a split works it out by the same rule.
+	if err := host.Save("swarm_build_resume", first.build.ID, buildCheckpoint{Input: first.in}); err != nil {
+		t.Fatal(err)
+	}
+	check("no saved split", again())
 }

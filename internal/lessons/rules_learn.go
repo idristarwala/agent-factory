@@ -13,6 +13,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/redact"
 	"github.com/idristarwala/agent-factory/internal/steward"
@@ -89,7 +90,7 @@ func (s *Service) LearnRulesNow(ctx context.Context, domainID string, discover b
 	if err != nil {
 		return report, err
 	}
-	total := len(design.Practice) + len(design.HeldOut)
+	total := len(design.Practice) + len(design.HeldOut) + len(design.Retired)
 	recheck := total >= design.RulesCheckedAt+newCasesBeforeRecheck
 	complete := recheck
 	if discover || recheck {
@@ -128,8 +129,8 @@ func (s *Service) LearnRulesNow(ctx context.Context, domainID string, discover b
 	return report, s.ShapeTeam(ctx, domainID, &report)
 }
 
-// domainCases returns the settled cases of a domain. Each keeps the side it
-// was first put on: practice cases may suggest rules, held-back cases test them.
+// DomainCases returns the settled cases of a domain. Practice cases may suggest
+// rules, held-back cases test them. A practice case is never held back later.
 func (s *Service) DomainCases(domainID string) (steward.Design, error) {
 	s.Host.DesignMu().Lock()
 	defer s.Host.DesignMu().Unlock()
@@ -147,9 +148,7 @@ func (s *Service) DomainCases(domainID string) (steward.Design, error) {
 	if err != nil || len(settled) == 0 {
 		return design, err
 	}
-	known := len(design.Practice)
-	design.Practice, design.HeldOut = extendSplit(design.Practice, design.HeldOut, settled)
-	design.Unseen = hideCases(design.Practice, design.Unseen, known)
+	design.AddCases(settled)
 	design.SeenCases, design.UpdatedAt = seen, s.Clock().NowISO()
 	return design, s.Host.Save("swarm_design", domainID, design)
 }
@@ -454,12 +453,7 @@ func (s *Service) TestRules(ctx context.Context, d model.Domain, design steward.
 	if err != nil {
 		return false, err
 	}
-	discovered := 0
-	for _, rule := range rules {
-		if rule.Source == model.RuleDiscovered && rule.About != "" && rule.State != model.LessonClosed {
-			discovered++
-		}
-	}
+	discovered := discoveredRules(rules)
 	for _, rule := range rules {
 		isNew := ruleState(rule) == model.RuleTesting
 		isOn := rule.State == model.LessonActive && rule.About != "" && rule.About != model.RuleAboutTeam
@@ -496,6 +490,18 @@ func (s *Service) TestRules(ctx context.Context, d model.Domain, design steward.
 		}
 	}
 	return true, nil
+}
+
+// discoveredRules counts the rules the factory tried by itself. It is at least
+// one, because the chance of a lucky rule is shared out over them.
+func discoveredRules(rules []model.Lesson) int {
+	n := 0
+	for _, rule := range rules {
+		if rule.Source == model.RuleDiscovered && rule.State != model.LessonClosed {
+			n++
+		}
+	}
+	return max(n, 1)
 }
 
 func casesFor(rule model.Lesson, design steward.Design) []steward.Case {
@@ -693,10 +699,13 @@ func (s *Service) LearnInBackground(ctx context.Context) {
 		return
 	}
 	pending, err := s.PendingFeedback()
-	if err != nil || (len(pending) == 0 && time.Since(s.shared().learnedAt) < learnEvery) {
+	if err != nil {
 		return
 	}
-	s.shared().learnedAt = time.Now()
+	waiting := map[string]bool{}
+	for _, fb := range pending {
+		waiting[s.FeedbackDomain(fb)] = true
+	}
 	designs, err := s.Host.ListKind("swarm_design")
 	if err != nil {
 		slog.Error("rule learning failed", "err", err)
@@ -704,13 +713,27 @@ func (s *Service) LearnInBackground(ctx context.Context) {
 	}
 	for _, raw := range designs {
 		design, err := decode[steward.Design](raw)
-		if err != nil || design.Draft.Skill == "" || ctx.Err() != nil {
+		if err != nil || design.Draft.Skill == "" || ctx.Err() != nil || !s.learningDue(design.DomainID, waiting[design.DomainID]) {
 			continue
 		}
 		if _, err := s.LearnRulesNow(ctx, design.DomainID, false); err != nil {
 			slog.Error("rule learning failed", "domain", design.DomainID, "err", err)
 		}
 	}
+}
+
+// learningDue says whether a domain may learn now, and if so starts its interval
+// again. Each tenant and domain has its own interval.
+func (s *Service) learningDue(domainID string, feedback bool) bool {
+	key := stateKey{tenant: s.tenant(), domain: domainID}
+	st := s.shared()
+	st.learnedMu.Lock()
+	defer st.learnedMu.Unlock()
+	if !feedback && time.Since(st.learnedAt[key]) < learnEvery {
+		return false
+	}
+	st.learnedAt[key] = time.Now()
+	return true
 }
 
 // StartLearning is LearnRules in the background. The rules list shows the result.
@@ -726,7 +749,7 @@ func (s *Service) StartLearning(domainID, actorID string) error {
 		return s.Host.Refuse("Rules", "the steward needs a model; connect a provider first")
 	}
 	go func() {
-		if _, err := s.LearnRulesNow(context.Background(), domainID, true); err != nil {
+		if _, err := s.LearnRulesNow(obs.WithDomain(s.Host.CallContext(""), domainID), domainID, true); err != nil {
 			slog.Error("rule learning failed", "domain", domainID, "err", err)
 		}
 	}()

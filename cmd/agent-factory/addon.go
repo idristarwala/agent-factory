@@ -10,11 +10,12 @@ import (
 
 func runAddon(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || isHelp(args[0]) {
-		fmt.Fprint(stdout, `usage: agent-factory addon <install|list|inspect|pin|remove> [flags]
+		fmt.Fprint(stdout, `usage: agent-factory addon <install|list|inspect|review|pin|remove> [flags]
 
   install --path DIR [--global]
   list
   inspect --name NAME [--version VER]
+  review --name NAME --version VER
   pin --domain ID --name NAME --version VER
   remove --name NAME --version VER [--domain ID]
 `)
@@ -28,6 +29,11 @@ func runAddon(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	defer f.Close()
+	actor, err := f.LocalOwner()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	switch args[0] {
@@ -43,7 +49,7 @@ func runAddon(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "addon install needs --path")
 			return 2
 		}
-		addon, err := f.InstallAddonDir("", *path, *global)
+		addon, err := f.InstallAddonDir(actor, *path, *global)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
@@ -73,6 +79,21 @@ func runAddon(args []string, stdout, stderr io.Writer) int {
 		}
 		_ = enc.Encode(view)
 		return 0
+	case "review":
+		fs := flag.NewFlagSet("addon review", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		name := fs.String("name", "", "add-on name")
+		version := fs.String("version", "", "add-on version")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		addon, err := f.ReviewAddon(actor, *name, *version)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		_ = enc.Encode(addon)
+		return 0
 	case "pin":
 		fs := flag.NewFlagSet("addon pin", flag.ContinueOnError)
 		fs.SetOutput(stderr)
@@ -82,11 +103,7 @@ func runAddon(args []string, stdout, stderr io.Writer) int {
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
 		}
-		if _, err := f.ReviewAddon("", *name, *version); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		pin, err := f.PinAddon("", *domainID, *name, *version)
+		pin, err := f.PinAddon(actor, *domainID, *name, *version)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
@@ -103,14 +120,14 @@ func runAddon(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		if strings.TrimSpace(*domainID) != "" {
-			if err := f.UnpinAddon("", *domainID, *name); err != nil {
+			if err := f.UnpinAddon(actor, *domainID, *name); err != nil {
 				fmt.Fprintln(stderr, err)
 				return 1
 			}
 			_ = enc.Encode(map[string]any{"ok": true, "domain_id": *domainID, "name": *name})
 			return 0
 		}
-		if err := f.RemoveAddon("", *name, *version); err != nil {
+		if err := f.RemoveAddon(actor, *name, *version); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}

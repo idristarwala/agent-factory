@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -43,12 +44,15 @@ func VerifyKeylessBundle(raw []byte, digest string) error {
 	if err != nil {
 		return err
 	}
-	verifyAt := time.Now()
-	if bundle.IntegratedTime > 0 {
-		verifyAt = time.Unix(bundle.IntegratedTime, 0).UTC()
-	}
-	leaf, err := verifyFulcioChain(bundle.CertPEM, bundle.Intermediates, verifyAt)
+	leaf, err := parseFulcioLeaf(bundle.CertPEM)
 	if err != nil {
+		return err
+	}
+	verifyAt, err := signingTime(bundle, digest, leaf)
+	if err != nil {
+		return err
+	}
+	if err := verifyFulcioChain(leaf, bundle.Intermediates, verifyAt); err != nil {
 		return err
 	}
 	if err := enforceKeylessIdentity(leaf); err != nil {
@@ -69,6 +73,25 @@ func VerifyKeylessBundle(raw []byte, digest string) error {
 		return fmt.Errorf("sigstore bundle is missing a Rekor inclusion proof")
 	}
 	return nil
+}
+
+// signingTime returns the time at which to check the certificate chain. The bundle's own
+// integratedTime counts only when a Rekor key signed it for this entry, certificate, and digest.
+// Otherwise the chain must be valid now.
+func signingTime(bundle sigstoreBundle, digest string, leaf *x509.Certificate) (time.Time, error) {
+	now := time.Now()
+	if bundle.IntegratedTime <= 0 || len(bundle.SET) == 0 || len(bundle.Canonical) == 0 {
+		return now, nil
+	}
+	keys, err := rekorPublicKeys()
+	if err != nil {
+		return time.Time{}, err
+	}
+	payload := RekorSETPayload(bundle.Canonical, bundle.IntegratedTime, bundle.LogIndex)
+	if !verifyAnyKey(keys, payload, bundle.SET) || bindHashedRekord(bundle.Canonical, digest, leaf, bundle.Signature) != nil {
+		return now, nil
+	}
+	return time.Unix(bundle.IntegratedTime, 0).UTC(), nil
 }
 
 func rekorRequired() bool {
@@ -251,7 +274,7 @@ func fillCheckpoint(out *sigstoreBundle, proof map[string]any) {
 	}
 }
 
-func verifyFulcioChain(certPEM string, intermediates [][]byte, verifyAt time.Time) (*x509.Certificate, error) {
+func parseFulcioLeaf(certPEM string) (*x509.Certificate, error) {
 	block, _ := pem.Decode([]byte(certPEM))
 	if block == nil {
 		der, err := decodeFlexible(strings.TrimSpace(certPEM))
@@ -264,12 +287,16 @@ func verifyFulcioChain(certPEM string, intermediates [][]byte, verifyAt time.Tim
 	if err != nil {
 		return nil, fmt.Errorf("fulcio certificate: %w", err)
 	}
+	return leaf, nil
+}
+
+func verifyFulcioChain(leaf *x509.Certificate, intermediates [][]byte, verifyAt time.Time) error {
 	roots, err := fulcioRoots()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if roots == nil {
-		return nil, fmt.Errorf("no Fulcio roots configured; set AGENT_FACTORY_FULCIO_ROOTS")
+		return fmt.Errorf("no Fulcio roots configured; set AGENT_FACTORY_FULCIO_ROOTS")
 	}
 	opts := x509.VerifyOptions{
 		Roots:       roots,
@@ -281,16 +308,16 @@ func verifyFulcioChain(certPEM string, intermediates [][]byte, verifyAt time.Tim
 		for _, der := range intermediates {
 			cert, err := x509.ParseCertificate(der)
 			if err != nil {
-				return nil, fmt.Errorf("fulcio intermediate certificate: %w", err)
+				return fmt.Errorf("fulcio intermediate certificate: %w", err)
 			}
 			pool.AddCert(cert)
 		}
 		opts.Intermediates = pool
 	}
 	if _, err := leaf.Verify(opts); err != nil {
-		return nil, fmt.Errorf("fulcio certificate chain: %w", err)
+		return fmt.Errorf("fulcio certificate chain: %w", err)
 	}
-	return leaf, nil
+	return nil
 }
 
 func fulcioRoots() (*x509.CertPool, error) {
@@ -418,16 +445,28 @@ func enforceKeylessIdentity(leaf *x509.Certificate) error {
 	return nil
 }
 
+// leafHasOIDCIssuer requires every Fulcio issuer extension in the certificate to equal want.
 func leafHasOIDCIssuer(leaf *x509.Certificate, want string) bool {
+	found := false
 	for _, ext := range leaf.Extensions {
-		id := ext.Id.String()
-		if id == "1.3.6.1.4.1.57264.1.1" || id == "1.3.6.1.4.1.57264.1.8" {
-			if strings.Contains(string(ext.Value), want) {
-				return true
+		var issuer string
+		switch ext.Id.String() {
+		case "1.3.6.1.4.1.57264.1.1": // the raw issuer string
+			issuer = string(ext.Value)
+		case "1.3.6.1.4.1.57264.1.8": // a DER-encoded UTF8String
+			rest, err := asn1.UnmarshalWithParams(ext.Value, &issuer, "utf8")
+			if err != nil || len(rest) > 0 {
+				return false
 			}
+		default:
+			continue
 		}
+		if issuer != want {
+			return false
+		}
+		found = true
 	}
-	return false
+	return found
 }
 
 func leafHasSAN(leaf *x509.Certificate, want string) bool {

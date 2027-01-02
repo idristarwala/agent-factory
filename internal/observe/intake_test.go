@@ -226,7 +226,7 @@ func TestLearningCurveReplayIgnoresIntakeWait(t *testing.T) {
 	t.Cleanup(func() { engine.SetIntakeDefaultOffForTests(true) })
 	f := openIntakeFactory(t, "curve-intake.db")
 	run, err := f.RunLearningCurveReplay(engine.LearningCurveRequest{
-		Dataset: "retail-inventory", Scenario: "stable", Months: 6, Seed: 13, WorkDir: "curve", OutputRoot: t.TempDir(),
+		Dataset: "online-retail", Scenario: "stable", Months: 6, Seed: 13, WorkDir: "curve", OutputRoot: t.TempDir(),
 	})
 	if err != nil {
 		t.Fatal(err)

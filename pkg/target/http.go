@@ -141,6 +141,7 @@ func (h *HTTP) VerifyContext(ctx context.Context, key string, expected map[strin
 	if err != nil {
 		return Readback{State: "still_waiting", Err: err.Error()}
 	}
+	obs.InjectRequestBaggage(req)
 	h.authorize(req)
 	resp, err := h.client().Do(req)
 	if err != nil {
@@ -219,7 +220,7 @@ func (h *HTTP) ReadStateContext(ctx context.Context) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	obs.InjectRequest(req)
+	obs.InjectRequestBaggage(req)
 	h.authorize(req)
 	resp, err := h.client().Do(req)
 	if err != nil {
@@ -245,9 +246,6 @@ func (h *HTTP) SendContext(ctx context.Context, key string, content, reliedOn ma
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ctx, span := obs.Start(ctx, "target.send")
-	span.Set("target.name", h.N)
-	defer span.End()
 	tenant := tenantFrom(ctx)
 	if prev, ok := h.cache.lookupApplied(tenant, key); ok {
 		return prev
@@ -293,6 +291,7 @@ func (h *HTTP) LookupContext(ctx context.Context, key string) *SendResult {
 	if err != nil {
 		return &SendResult{Proof: "not found"}
 	}
+	obs.InjectRequestBaggage(req)
 	h.authorize(req)
 	resp, err := h.client().Do(req)
 	if err != nil {
@@ -351,7 +350,7 @@ func (h *HTTP) postJSON(ctx context.Context, rawURL, idempotencyKey string, body
 		if idempotencyKey != "" {
 			req.Header.Set("Idempotency-Key", idempotencyKey)
 		}
-		obs.InjectRequest(req)
+		obs.InjectRequestBaggage(req)
 		h.authorize(req)
 		h.sign(req, body)
 		resp, err := h.client().Do(req)

@@ -9,6 +9,7 @@ A domain is a folder of files that describes one kind of work. The worker model 
 - [README](README.md): overview and quickstart
 - [Getting started](docs/getting-started.md): install, connect a model, load a domain, submit a case
 - [Configuration](docs/configuration.md): providers, storage, workers, and environment variables
+- [Tracing](docs/tracing.md): one OpenTelemetry trace for each case, exported over OTLP to Langfuse, Jaeger, Grafana Tempo, or another backend. GenAI semantic conventions v1.41.0. The span list, scores, and content settings are there
 - [CLI reference](docs/cli.md): every command
 - [HTTP API](docs/api.md): every route. OpenAPI 3.1 is at `GET /api/v1/openapi.json`
 - [Security](docs/security.md): authentication, permissions, network rules, secrets, personal-data masking, and discovery prompt fencing

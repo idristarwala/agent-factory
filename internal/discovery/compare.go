@@ -752,6 +752,9 @@ func timeBucket(ts time.Time, bucket string) string {
 	}
 }
 
+// sliceSentence starts every description that mechanismText writes.
+const sliceSentence = "slice "
+
 func mechanismText(cand Candidate, measure string, opt Options) string {
 	parts := make([]string, 0, len(cand.Slice.Dimensions))
 	keys := make([]string, 0, len(cand.Slice.Dimensions))
@@ -768,12 +771,12 @@ func mechanismText(cand Candidate, measure string, opt Options) string {
 		if cand.OutcomeLevel != "" {
 			name += "=" + cand.OutcomeLevel
 		}
-		return fmt.Sprintf("slice %s has %s rate %.3f versus %.3f elsewhere", slice, name, *cand.Rate, *cand.RestRate)
+		return fmt.Sprintf(sliceSentence+"%s has %s rate %.3f versus %.3f elsewhere", slice, name, *cand.Rate, *cand.RestRate)
 	}
 	if cand.MeasureMean != nil && cand.RestMean != nil {
-		return fmt.Sprintf("slice %s has mean %s %.3f versus %.3f elsewhere", slice, measure, *cand.MeasureMean, *cand.RestMean)
+		return fmt.Sprintf(sliceSentence+"%s has mean %s %.3f versus %.3f elsewhere", slice, measure, *cand.MeasureMean, *cand.RestMean)
 	}
-	return "slice " + slice
+	return sliceSentence + slice
 }
 
 func trendLabel(records []Record, timeField, measure string) string {

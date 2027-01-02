@@ -304,7 +304,7 @@ func (h *fakeHost) HandleCompareRecordsTool(name string, args map[string]any) (a
 	return nil, false, nil
 }
 
-func (h *fakeHost) HandleMCPResourceTool(d model.Domain, name string, args map[string]any) (any, bool, error) {
+func (h *fakeHost) HandleMCPResourceTool(ctx context.Context, d model.Domain, name string, args map[string]any) (any, bool, error) {
 	return nil, false, nil
 }
 
@@ -342,6 +342,13 @@ func (h *fakeHost) EnforceNeverAndNotYet(d model.Domain, agentID, toolName strin
 
 func (h *fakeHost) DestructiveToolGate(ctx context.Context, c model.Case, d model.Domain, toolName string, args map[string]any) (map[string]any, error) {
 	return nil, nil
+}
+
+func (h *fakeHost) ArbitrateDeferred(ctx context.Context, c model.Case, d model.Domain, pause model.DeferredToolRequest, args map[string]any) model.ArbiterReceipt {
+	if h.arbitrate != nil {
+		return h.arbitrate(pause, args)
+	}
+	return model.ArbiterReceipt{ID: "arb-none", Reason: "no arbiter"}
 }
 
 func (h *fakeHost) GateCriticForTool(c model.Case, d model.Domain, toolName string, args map[string]any) (map[string]any, error) {
