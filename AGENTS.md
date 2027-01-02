@@ -51,16 +51,16 @@ Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Nobody
 
 ## Invariants
 
-The check named on each line is described in `docs/agents/invariants.md`. Run them with `go run scripts/check_deps.go` and `go test ./tools/invariantlint`.
+`docs/agents/invariants.md` names the check for each line. Run them with `go run scripts/check_deps.go` and `go test ./tools/invariantlint`.
 
-- Evidence states stay distinct: `present`, `absent`, `unknown`, `failed`. Never treat `unknown` or `failed` as `absent`. Check: `evidencestates`.
-- Snapshots and configurations are immutable versions. A proposal names exactly one configuration. Check: `versionwrites`.
-- Five strict boundaries are atomic: single-use authorizations, durable send intentions, config activation, one decision per proposal, budget reservation. Check: `strictwrites`, `FuzzAuthorization`, `FuzzBudget`.
-- PostgreSQL claims work with `FOR UPDATE SKIP LOCKED`. SQLite claims work under a write lock. Check: `claimlocks`.
-- An outside action with no proof is `Unknown`. Recovery never resends blindly. Check: `TestReach`, `FuzzAuthorization`.
-- Feedback, lessons, and model output cannot widen authority. Check: `TestReach`.
-- Explain reads the record. It never asks a model to invent a reason. Check: `TestReach`.
-- The foundation contains no names from one field of work. New domains are folders under `examples/` or a copy of one. Check: `domainnames`.
+- Evidence states stay distinct: `present`, `absent`, `unknown`, `failed`. Never treat `unknown` or `failed` as `absent`.
+- Snapshots and configurations are immutable versions. A proposal names exactly one configuration.
+- Five strict boundaries are atomic: single-use authorizations, durable send intentions, config activation, one decision per proposal, budget reservation.
+- PostgreSQL claims work with `FOR UPDATE SKIP LOCKED`. SQLite claims work under a write lock.
+- An outside action with no proof is `Unknown`. Recovery never resends blindly.
+- Feedback, lessons, and model output cannot widen authority.
+- Explain reads the record. It never asks a model to invent a reason.
+- The foundation contains no names from one field of work. New domains are folders under `examples/` or a copy of one.
 
 ## Contribution rules
 
@@ -130,9 +130,9 @@ Hashed UI bundles are not committed. Git keeps `internal/webui/dist/placeholder.
 | Review queues, decisions, outside actions | `docs/agents/review-and-actions.md` |
 | Specialists, swarms, verifiers | `docs/agents/specialists.md` |
 | Decision memory, virtual memory, wiki | `docs/agents/memory.md` |
+| Anything an invariant covers, or the linter itself | `docs/agents/invariants.md` |
 | Pattern discovery and findings | `docs/agents/discovery.md` |
 | Scoring, Prove It, forecasting, benchmarks | `docs/agents/evaluation.md` |
 | Workers, storage, streams, metrics | `docs/agents/operations.md` |
-| Anything an invariant covers, or the linter itself | `docs/agents/invariants.md` |
 
 Diagrams are in `docs/ARCHITECTURE.md`. Reasons behind design choices are in `DESIGN.md`. Release history is in `CHANGELOG.md`.
