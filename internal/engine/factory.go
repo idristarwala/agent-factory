@@ -570,6 +570,10 @@ func (f *Factory) save(kind string, id string, obj any) error {
 			obj = d
 		}
 	}
+	if run, ok := obj.(model.InvestigationRun); ok && kind == "investigation_run" {
+		_, err := f.putRun(run)
+		return err
+	}
 	if kind == "investigation_run" || kind == "dataset_snapshot" {
 		obj = redact.PersonalValue(obj)
 	}

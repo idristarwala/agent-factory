@@ -20,6 +20,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/obs"
+	"github.com/idristarwala/agent-factory/internal/redact"
 	"github.com/idristarwala/agent-factory/internal/source"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
@@ -252,7 +253,9 @@ func (f *Factory) investigate(ctx context.Context, id string, req InvestigationR
 	}
 	run.Status, run.State = model.InvestigationRunning, model.InvestigationRunning
 	run.UpdatedAt = f.Clock.NowISO()
-	_ = f.save("investigation_run", run.ID, run)
+	if saved, err := f.saveRun(run); err == nil && runCancelled(saved) {
+		return saved, nil
+	}
 	req.InvestigationID = run.ID
 
 	records, snap, err := f.materializeInvestigationDataset(req)
@@ -301,8 +304,7 @@ func (f *Factory) investigate(ctx context.Context, id string, req InvestigationR
 		run.Error = "investigation exceeded time budget"
 		run.FinishedAt = f.Clock.NowISO()
 		run.UpdatedAt = run.FinishedAt
-		_ = f.save("investigation_run", run.ID, run)
-		return run, nil
+		return f.endRun(run)
 	}
 
 	measure := ""
@@ -355,7 +357,7 @@ func (f *Factory) investigate(ctx context.Context, id string, req InvestigationR
 		return run, gateErr
 	}
 	run = gated
-	if err := f.save("investigation_run", run.ID, run); err != nil {
+	if run, err = f.saveRun(run); err != nil || runCancelled(run) {
 		return run, err
 	}
 	f.event("investigation_completed", map[string]any{"id": run.ID, "domain_id": run.DomainID, "patterns": len(patterns), "no_pattern": run.NoPattern, "status": run.Status})
@@ -520,18 +522,20 @@ func (f *Factory) InvestigationResults(id string) (map[string]any, error) {
 }
 
 func (f *Factory) CancelInvestigation(id string) (model.InvestigationRun, error) {
-	run, err := f.getInvestigation(id)
-	if err != nil {
+	if run, err := f.getInvestigation(id); err != nil {
 		return run, err
 	}
-	run.CancelRequested = true
-	if run.Status == model.InvestigationQueued || run.Status == model.InvestigationRunning {
-		run.Status, run.State = model.InvestigationCancelled, model.InvestigationCancelled
-		run.FinishedAt = f.Clock.NowISO()
-	}
-	run.UpdatedAt = f.Clock.NowISO()
 	// Save first, so the run finds the request when its context ends.
-	if err := f.save("investigation_run", run.ID, run); err != nil {
+	run, err := f.changeRun(id, func(run *model.InvestigationRun) bool {
+		run.CancelRequested = true
+		if !investigationEnded(*run) {
+			run.Status, run.State = model.InvestigationCancelled, model.InvestigationCancelled
+			run.FinishedAt = f.Clock.NowISO()
+		}
+		run.UpdatedAt = f.Clock.NowISO()
+		return true
+	})
+	if err != nil {
 		return run, err
 	}
 	f.investMu.Lock()
@@ -610,8 +614,79 @@ func (f *Factory) failInvestigation(run model.InvestigationRun, err error) (mode
 	run.Error = err.Error()
 	run.UpdatedAt = f.Clock.NowISO()
 	run.FinishedAt = run.UpdatedAt
-	_ = f.save("investigation_run", run.ID, run)
+	if saved, saveErr := f.saveRun(run); saveErr == nil {
+		run = saved
+	}
 	return run, err
+}
+
+func runCancelled(run model.InvestigationRun) bool {
+	return run.CancelRequested || run.Status == model.InvestigationCancelled
+}
+
+// changeRun changes the stored run while nobody else can. When change returns
+// false, the run stays as it is. It returns the run that is stored.
+func (f *Factory) changeRun(id string, change func(*model.InvestigationRun) bool) (model.InvestigationRun, error) {
+	if f.SaveHook != nil {
+		if err := f.SaveHook("investigation_run", id); err != nil {
+			return model.InvestigationRun{}, err
+		}
+	}
+	return f.changeStoredRun(id, change)
+}
+
+func (f *Factory) changeStoredRun(id string, change func(*model.InvestigationRun) bool) (out model.InvestigationRun, err error) {
+	err = f.Store.Tx(func(tx *sql.Tx) error {
+		out = model.InvestigationRun{}
+		raw, err := f.Store.GetTxForUpdate(tx, "investigation_run", id)
+		if err != nil {
+			return err
+		}
+		if raw != nil {
+			if out, err = decode[model.InvestigationRun](raw); err != nil {
+				return err
+			}
+		}
+		if !change(&out) {
+			return nil
+		}
+		return f.Store.PutTx(tx, "investigation_run", id, redact.PersonalValue(out))
+	})
+	return out, err
+}
+
+// saveRun saves a run and returns what is stored. A run that was cancelled in the
+// meantime stays cancelled: a worker that checks first and saves afterwards would
+// undo a cancel that arrives in between, and the run would go on.
+func (f *Factory) saveRun(run model.InvestigationRun) (model.InvestigationRun, error) {
+	if f.SaveHook != nil {
+		if err := f.SaveHook("investigation_run", run.ID); err != nil {
+			return run, err
+		}
+	}
+	return f.putRun(run)
+}
+
+func (f *Factory) putRun(run model.InvestigationRun) (model.InvestigationRun, error) {
+	saved, err := f.changeStoredRun(run.ID, func(stored *model.InvestigationRun) bool {
+		if runCancelled(*stored) && !runCancelled(run) {
+			return false
+		}
+		*stored = run
+		return true
+	})
+	if err != nil {
+		return run, err
+	}
+	return saved, nil
+}
+
+// endRun saves a run that has ended.
+func (f *Factory) endRun(run model.InvestigationRun) (model.InvestigationRun, error) {
+	if saved, err := f.saveRun(run); err == nil {
+		run = saved
+	}
+	return run, nil
 }
 
 func (f *Factory) investigationCancelled(id string) (bool, model.InvestigationRun) {
@@ -619,7 +694,7 @@ func (f *Factory) investigationCancelled(id string) (bool, model.InvestigationRu
 	if err != nil {
 		return false, run
 	}
-	return run.CancelRequested || run.Status == model.InvestigationCancelled, run
+	return runCancelled(run), run
 }
 
 func splitHoldout(records []discovery.Record) (discoveryRecs, holdout []discovery.Record, discoveryIDs, holdoutIDs []string) {
