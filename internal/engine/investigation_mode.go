@@ -28,6 +28,7 @@ func (f *Factory) investigationBuiltinTools(d model.Domain) []registeredTool {
 		item.ReadOnly = true
 		out = append(out, item)
 	}
+	out = append(out, f.stewardDetectorTools(d)...)
 	return out
 }
 
@@ -51,6 +52,17 @@ func (f *Factory) namedInvestigationTools(d model.Domain, names []string) []regi
 }
 
 func (f *Factory) handleInvestigationTool(ctx context.Context, c model.Case, d model.Domain, name string, args map[string]any) (any, bool, error) {
+	if strings.HasPrefix(name, stewardDetectorToolPrefix) {
+		records, err := f.caseInvestigationRecords(d, c)
+		if err != nil {
+			return nil, true, err
+		}
+		found, err := f.RunDetectorTool(ctx, d, name, records)
+		if err != nil {
+			return nil, true, err
+		}
+		return map[string]any{"findings": found, "count": len(found)}, true, nil
+	}
 	// Other domains offer some of the same names as pattern tools.
 	if !investigate.IsTool(name) || len(f.investigationBuiltinTools(d)) == 0 {
 		return nil, false, nil

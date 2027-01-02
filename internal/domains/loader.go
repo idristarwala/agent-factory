@@ -1011,14 +1011,54 @@ func validatePatternVocab(d *Domain) error {
 		}
 	}
 	for _, det := range d.PatternVocab.Detectors {
-		switch strings.TrimSpace(det.Rule) {
-		case "", "mean_shift", "zero_run", "threshold_cross", "cluster_count", "residual_bias",
-			"pelt_level", "pelt_slope", "pelt_seasonality", "pelt_variance", "pelt_intermittency":
-		default:
-			return fmt.Errorf("pattern_vocab.detectors rule %s is not a generic detector", det.Rule)
+		if err := validatePatternDetector(det); err != nil {
+			return err
+		}
+	}
+	for _, det := range d.PatternVocab.DetectorVersions {
+		if err := validatePatternDetector(det); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func validatePatternDetector(det model.PatternDetector) error {
+	kind := strings.TrimSpace(det.Kind)
+	switch kind {
+	case "":
+		switch strings.TrimSpace(det.Rule) {
+		case "", "mean_shift", "zero_run", "threshold_cross", "cluster_count", "residual_bias",
+			"pelt_level", "pelt_slope", "pelt_seasonality", "pelt_variance", "pelt_intermittency":
+			return nil
+		default:
+			return fmt.Errorf("pattern_vocab.detectors rule %s is not a generic detector", det.Rule)
+		}
+	case "sql":
+		if strings.TrimSpace(det.Mechanism) == "" {
+			return fmt.Errorf("pattern_vocab.detectors sql module requires mechanism")
+		}
+		if strings.TrimSpace(det.Code) == "" {
+			return fmt.Errorf("pattern_vocab.detectors sql module requires code")
+		}
+		if err := source.ReadOnlySQL(det.Code); err != nil {
+			return fmt.Errorf("pattern_vocab.detectors sql module must be read-only: %w", err)
+		}
+		return nil
+	case "starlark":
+		if strings.TrimSpace(det.Mechanism) == "" {
+			return fmt.Errorf("pattern_vocab.detectors starlark module requires mechanism")
+		}
+		if strings.TrimSpace(det.Code) == "" {
+			return fmt.Errorf("pattern_vocab.detectors starlark module requires code")
+		}
+		if strings.Contains(det.Code, "load(") {
+			return fmt.Errorf("pattern_vocab.detectors starlark module must not call load()")
+		}
+		return nil
+	default:
+		return fmt.Errorf("pattern_vocab.detectors kind %q must be sql, starlark, or empty", det.Kind)
+	}
 }
 
 func asFloat(v any) (float64, bool) {

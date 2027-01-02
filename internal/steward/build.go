@@ -115,6 +115,7 @@ type Draft struct {
 	Questions      []string
 	Change         string
 	Tools          []string
+	Detectors      []model.PatternDetector
 	MaxToolSteps   int
 	Permissions    []string
 }
@@ -1214,6 +1215,7 @@ func parseStewardDraft(parsed map[string]any, maxAgents int, grants []string) (D
 	}
 	draft.MaxToolSteps = boundedToolSteps(parsed["max_tool_steps"])
 	draft.Permissions = stringSlice(parsed["permissions"])
+	draft.Detectors = parseDraftDetectors(parsed["detectors"])
 	if len(draft.Questions) > 3 {
 		draft.Questions = draft.Questions[:3]
 	}
@@ -1337,7 +1339,47 @@ func draftDoc(draft Draft) map[string]any {
 	for _, agent := range draft.Agents {
 		agents = append(agents, map[string]any{"id": agent.ID, "role": agent.Role, "prompt": agent.Prompt, "tools": agent.Tools, "after": append([]string{}, agent.After...)})
 	}
-	return map[string]any{"id": draft.ID, "case_definition": draft.CaseDefinition, "skill": draft.Skill, "tools": draft.Tools, "agents": agents}
+	out := map[string]any{"id": draft.ID, "case_definition": draft.CaseDefinition, "skill": draft.Skill, "tools": draft.Tools, "agents": agents}
+	if len(draft.Detectors) > 0 {
+		out["detectors"] = draft.Detectors
+	}
+	return out
+}
+
+func parseDraftDetectors(raw any) []model.PatternDetector {
+	var maps []map[string]any
+	switch typed := raw.(type) {
+	case []map[string]any:
+		maps = typed
+	default:
+		for _, item := range anySlice(raw) {
+			if m, ok := item.(map[string]any); ok {
+				maps = append(maps, m)
+			}
+		}
+	}
+	if len(maps) == 0 {
+		return nil
+	}
+	out := make([]model.PatternDetector, 0, len(maps))
+	for _, m := range maps {
+		kind := strings.ToLower(strings.TrimSpace(asString(m["kind"])))
+		mech := strings.TrimSpace(asString(m["mechanism"]))
+		code := strings.TrimSpace(asString(m["code"]))
+		if (kind != "sql" && kind != "starlark") || mech == "" || code == "" {
+			continue
+		}
+		out = append(out, model.PatternDetector{
+			ID:        strings.TrimSpace(asString(m["id"])),
+			Kind:      kind,
+			Mechanism: mech,
+			Code:      code,
+			Metric:    strings.TrimSpace(asString(m["metric"])),
+			GroupBy:   stringSlice(m["group_by"]),
+			Author:    "steward",
+		})
+	}
+	return out
 }
 
 // judge says whether the result is good enough to rely on. The agents are kept
