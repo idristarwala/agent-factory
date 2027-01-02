@@ -131,7 +131,7 @@ approval: a person with decide authority must accept a proposal before any catal
 offline_rules: []           # optional; same shape as domain.yaml offline_rules
 ```
 
-The loader reads `offline_rules` and `h_max` from `rules.yaml`, `rules.json`, `policies.yaml`, or `policies.json`, in that order.
+The loader reads `rules.yaml`, `rules.json`, `policies.yaml`, and `policies.json`, in that order. `offline_rules` from every file apply. For `h_max`, `spending_limit`, `expert_time_limit`, and `high_risk_requires_two_people`, the last file wins. Loading fails when one of these files cannot be read or parsed, or when a limit is not a number.
 
 ## Annotated `SKILL.md`
 
@@ -307,7 +307,7 @@ These optional blocks add control. [Optional runtime fields](#optional-runtime-f
 | Block | Purpose |
 | --- | --- |
 | `intake` | Restates the goal and asks up to five questions before work starts. On by default for cases opened through the API in `hybrid` and `human_governed` mode. Skip it per case with `intake: false`, or for the domain with `intake.enabled: false` |
-| `done_criteria` | Checks that must pass before a case is complete: `metric_threshold`, `passing_test`, or `artifact` |
+| `done_criteria` | Checks that must pass before a case is complete: `metric_threshold`, `passing_test`, or `artifact`. An `artifact` path is read from `<root>/default/case/<case id>/`, or `<root>/tenants/<tenant>/case/<case id>/` for a named tenant (`investigation/<id>` for investigations). `AGENT_FACTORY_ARTIFACT_ROOT` sets the root. Files over 16 MB and links that leave the folder fail the check |
 | `trust_ladder` | Sets each tool to `allowed`, `not_yet`, or `never`. A `not_yet` tool is promoted after enough clean calls. A violation or leaked secret demotes a tool |
 | `tool_guardrail` | Scans tool results for prompt injection, then applies `redact` (default), `warn`, or `block`. `judge: true` adds a model check that fails closed |
 | `command_policy` | Allows, asks about, or denies commands that start MCP servers, including commands inside pipes and subshells |
@@ -494,7 +494,7 @@ Registered sources:
 {"case_id": "case_...", "facts": ["listings"]}
 ```
 
-If `facts` is empty, Observe uses the domain `sources` names, or `status` when the domain lists none. A source with `kind: http`, `graphql`, `sql`, or `mcp` is looked up through that connector. `200` or a SQL row is `present`. `404` or no row is `absent`. Timeout, `5xx`, or schema mismatch is `failed`. A name-only or skipped source stays `unknown` unless a registered `source.Source` supplies the fact. HTTP(S) calls use the SSRF-safe client. SQL queries must be parameterized `SELECT`/`WITH` statements and read the DSN from `dsn_env` named `AGENT_FACTORY_SOURCE_DSN_*`. Optional `page_size`, `max_rows`, `max_bytes`, `cursor_keys`, and `order_by` control pagination. A truncated read stays `present` when rows exist and records `truncated`, `complete`, `row_count`, `next_cursor`, and `warning` on the evidence. Header `${}` expansion accepts only `AGENT_FACTORY_SOURCE_SECRET_*` on static config. MCP sources may call only operator-marked `read_only` tools.
+If `facts` is empty, Observe uses the domain `sources` names, or `status` when the domain lists none. A source with `kind: http`, `graphql`, `sql`, or `mcp` is looked up through that connector. `200` or a SQL row is `present`. `404` or no row is `absent`. Timeout, `5xx`, or schema mismatch is `failed`. A name-only or skipped source stays `unknown` unless a registered `source.Source` supplies the fact. HTTP(S) calls use the SSRF-safe client. SQL queries must be parameterized `SELECT`/`WITH` statements and read the DSN from `dsn_env` named `AGENT_FACTORY_SOURCE_DSN_*`. Optional `page_size`, `max_rows`, `max_bytes`, `cursor_keys`, and `order_by` control pagination. A sort key is a column name with an optional `ASC` or `DESC`, and anything else is refused. `cursor_keys` must together identify one row, or rows with equal keys at a page boundary are skipped. A truncated read stays `present` when rows exist and records `truncated`, `complete`, `row_count`, `next_cursor`, and `warning` on the evidence. Header `${}` expansion accepts only `AGENT_FACTORY_SOURCE_SECRET_*` on static config. MCP sources may call only operator-marked `read_only` tools.
 
 Inline evidence, also accepted as `records`:
 
@@ -617,7 +617,7 @@ done_criteria:
     - id: report
       kind: artifact
       path: report.json
-      schema: json
+      schema: json          # read from the case's own artifact folder, see below
 trust_ladder:
   enabled: true
   default_tier: allowed

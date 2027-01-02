@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Security
+
+- SQL sources refuse a `cursor_keys` or `order_by` entry that is not a column name with an optional direction. Descending keys page in the right direction, and pages no longer skip rows with NULL keys or repeat rows after a `max_bytes` cut. PostgreSQL queries without parameters page past the first page. See #965.
+- A sandbox script that returns a value containing itself gets an error instead of stopping the server. Deep or repeatedly nested values are capped too. JSON tool batches obey the timeout and memory cap. A helper function that returns no longer hides the script's result. See #970.
+- Domain folders with and without `extends` pass the same validation as inline definitions, after `rules` and `policies` files are applied. A rules or policies file that cannot be read or parsed fails the load. See #976.
+- `artifact` done-criteria checks read only a folder scoped to the tenant and the case or investigation, set by `AGENT_FACTORY_ARTIFACT_ROOT`. They no longer read the domain folder or the working directory, follow links out of the folder, or accept files over 16 MB. See #977.
+- Commits in `extends.lock.json` must be full SHAs. Concurrent git extends fetches no longer race or leave a partial cache. See #978.
+
+### CodeMode
+
+- Scripts get `math`, `time`, `json`, and bounded `re` modules, and `call` works when a script also receives variables. See #893.
+
+### Sign-in and paths
+
+- OIDC sign-in skips encryption keys in a JWKS and tries each signing key when the token names none. Write paths are resolved against the allowed root before the working directory is checked. See #995.
+
 ### Evaluation
 
 - The Heizen exception adapter downloads the public zip, checks the recorded sha256, and writes a date-split sample. Agent files hide the scoring labels. Planted repeats use shuffled ids and a paraphrase that also appears on original rows. The offline check reports the two planted supplier patterns against a frequency baseline, planted duplicate reports, and severity and resolution-kind majority baselines. CI uses the committed sample and makes no network or paid calls. See #832.
