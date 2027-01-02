@@ -516,7 +516,12 @@ func (r *run) tryDesigns(ctx context.Context, feedback map[string]any) {
 		for _, agent := range draft.Agents {
 			record.Agents = append(record.Agents, agent.ID)
 		}
-		def, err := r.host.StewardDomain(r.in, draft, r.answers, r.fields)
+		def, rejectedDetectors, err := r.host.StewardDomain(ctx, r.in, draft, r.answers, r.fields)
+		if len(rejectedDetectors) > 0 {
+			feedback["rejected_detectors"] = rejectedDetectors
+		} else {
+			delete(feedback, "rejected_detectors")
+		}
 		if err == nil {
 			err = r.host.TryDefinition(ctx, def)
 		}
@@ -1185,12 +1190,26 @@ func (r *run) stewardThinks(ctx context.Context, steward providers.Provider, req
 func stewardSchema() map[string]any {
 	text := map[string]any{"type": "string"}
 	texts := map[string]any{"type": "array", "items": text}
+	detector := map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"required":             []any{"id", "kind", "mechanism", "metric", "group_by", "code"},
+		"properties": map[string]any{
+			"id":        text,
+			"kind":      map[string]any{"type": "string", "enum": []any{"sql", "starlark"}},
+			"mechanism": text,
+			"metric":    text,
+			"group_by":  texts,
+			"code":      text,
+		},
+	}
 	return map[string]any{
 		"type": "object", "additionalProperties": false,
 		"required": []any{"id", "case_definition", "skill", "allowed_answers", "tools", "agents", "assumptions", "questions", "change"},
 		"properties": map[string]any{
 			"id": text, "case_definition": text, "skill": text, "allowed_answers": texts,
 			"assumptions": texts, "questions": texts, "change": text, "tools": texts,
+			"detectors": map[string]any{"type": "array", "items": detector},
 			"agents": map[string]any{"type": "array", "items": map[string]any{
 				"type": "object", "additionalProperties": false, "required": []any{"id", "role", "prompt", "tools", "after"},
 				"properties": map[string]any{"id": text, "role": text, "prompt": text, "tools": texts, "after": texts},
@@ -1346,6 +1365,29 @@ func draftDoc(draft Draft) map[string]any {
 	return out
 }
 
+const maxStewardDetectorIDLen = 55
+
+func sanitizeDetectorID(raw string) string {
+	raw = strings.ToLower(strings.TrimSpace(raw))
+	var b strings.Builder
+	prevSep := false
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		alnum := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+		if alnum {
+			b.WriteByte(c)
+			prevSep = false
+		} else if (c == '_' || c == '-' || c == ' ' || c == '.') && b.Len() > 0 && !prevSep {
+			b.WriteByte('_')
+			prevSep = true
+		}
+		if b.Len() >= maxStewardDetectorIDLen {
+			break
+		}
+	}
+	return strings.Trim(b.String(), "_-")
+}
+
 func parseDraftDetectors(raw any) []model.PatternDetector {
 	var maps []map[string]any
 	switch typed := raw.(type) {
@@ -1361,16 +1403,31 @@ func parseDraftDetectors(raw any) []model.PatternDetector {
 	if len(maps) == 0 {
 		return nil
 	}
+	seenIDs := map[string]int{}
 	out := make([]model.PatternDetector, 0, len(maps))
-	for _, m := range maps {
+	for i, m := range maps {
 		kind := strings.ToLower(strings.TrimSpace(asString(m["kind"])))
 		mech := strings.TrimSpace(asString(m["mechanism"]))
 		code := strings.TrimSpace(asString(m["code"]))
 		if (kind != "sql" && kind != "starlark") || mech == "" || code == "" {
 			continue
 		}
+		baseID := sanitizeDetectorID(first(asString(m["id"]), mech))
+		if baseID == "" {
+			baseID = fmt.Sprintf("detector_%d", i+1)
+		}
+		id := baseID
+		if n := seenIDs[baseID]; n > 0 {
+			suffix := fmt.Sprintf("_%d", n+1)
+			trim := baseID
+			if len(trim)+len(suffix) > maxStewardDetectorIDLen {
+				trim = strings.TrimRight(trim[:maxStewardDetectorIDLen-len(suffix)], "_-")
+			}
+			id = trim + suffix
+		}
+		seenIDs[baseID]++
 		out = append(out, model.PatternDetector{
-			ID:        strings.TrimSpace(asString(m["id"])),
+			ID:        id,
 			Kind:      kind,
 			Mechanism: mech,
 			Code:      code,

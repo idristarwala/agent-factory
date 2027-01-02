@@ -159,6 +159,9 @@ func (s *Session) offeredTools() []Tool {
 			out = append(out, tool)
 		}
 	}
+	if s.Detectors != nil {
+		out = append(out, s.Detectors.Tools()...)
+	}
 	if s.Outside != nil {
 		out = append(out, s.Outside.Tools()...)
 	}

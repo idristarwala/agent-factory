@@ -195,8 +195,8 @@ func (h factoryStewardHost) GrantsFor(in steward.BuildSwarmInput) []string {
 func (h factoryStewardHost) StewardTools(grants []string) []map[string]any {
 	return stewardTools(grants)
 }
-func (h factoryStewardHost) StewardDomain(in steward.BuildSwarmInput, draft steward.Draft, answers []string, fields []model.AnswerField) (*domains.Domain, error) {
-	return h.f.stewardDomain(in, draft, answers, fields)
+func (h factoryStewardHost) StewardDomain(ctx context.Context, in steward.BuildSwarmInput, draft steward.Draft, answers []string, fields []model.AnswerField) (*domains.Domain, []string, error) {
+	return h.f.stewardDomain(ctx, in, draft, answers, fields)
 }
 func (h factoryStewardHost) TryDefinition(ctx context.Context, def *domains.Domain) error {
 	return h.f.tryDefinition(ctx, def)

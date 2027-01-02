@@ -154,7 +154,7 @@ func (r *run) improve(ctx context.Context) error {
 	} else if fresh == 0 {
 		return r.unchanged("there are too few settled cases to compare designs")
 	}
-	current, err := r.host.StewardDomain(r.in, draft, r.answers, r.fields)
+	current, _, err := r.host.StewardDomain(ctx, r.in, draft, r.answers, r.fields)
 	if err != nil {
 		return err
 	}

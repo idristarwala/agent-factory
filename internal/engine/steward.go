@@ -31,15 +31,17 @@ const (
 // answerRetries are the pauses before a past case that got no answer is tried again.
 var answerRetries = []time.Duration{time.Second, 4 * time.Second, 15 * time.Second}
 
-func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, answers []string, fields []model.AnswerField) (*domains.Domain, error) {
+const maxStewardDetectorCandidates = 5
+
+func (f *Factory) stewardDomain(ctx context.Context, in BuildSwarmInput, draft stewardDraftDomain, answers []string, fields []model.AnswerField) (*domains.Domain, []string, error) {
 	if draft.Skill == "" {
-		return nil, fmt.Errorf("the design has no skill")
+		return nil, nil, fmt.Errorf("the design has no skill")
 	}
 	if len(answers) == 0 && len(fields) == 0 {
 		answers = draft.Answers
 	}
 	if len(answers) == 0 && len(fields) == 0 && !in.Investigation() {
-		return nil, fmt.Errorf("the design has no allowed_answers")
+		return nil, nil, fmt.Errorf("the design has no allowed_answers")
 	}
 	names := map[string]bool{}
 	var sources []map[string]any
@@ -92,17 +94,53 @@ func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, an
 			def.MaxToolSteps = draft.MaxToolSteps
 		}
 	}
+	// Preserve existing detectors and immutable version history across builds on the same domain.
+	if existing, err := f.getDomain(def.ID); err == nil {
+		if len(existing.PatternVocab.Detectors) > 0 {
+			def.PatternVocab.Detectors = append([]model.PatternDetector{}, existing.PatternVocab.Detectors...)
+			def.CodeMode.Enabled = true
+		}
+		if len(existing.PatternVocab.DetectorVersions) > 0 {
+			def.PatternVocab.DetectorVersions = append([]model.PatternDetector{}, existing.PatternVocab.DetectorVersions...)
+		}
+	}
+	var rejectedDetectors []string
 	if len(draft.Detectors) > 0 {
-		records := stewardDetectorRecords(in)
+		records := discovery.StripHiddenColumns(stewardDetectorRecords(in), f.storedHiddenColumns(def.ID))
 		if len(records) >= 6 {
-			probeDomain := model.Domain{ID: def.ID, PatternVocab: def.PatternVocab, CodeMode: def.CodeMode}
+			if ctx == nil {
+				ctx = context.Background()
+			}
 			now := f.Clock.NowISO()
-			for _, cand := range draft.Detectors {
-				res, btErr := discovery.BacktestDetectorModule(context.Background(), cand, probeDomain, records, 0, now)
-				if btErr == nil && res.Kept {
-					if promoted, pErr := discovery.PromoteDetectorVersion(&def.PatternVocab, res.Detector, res.Score, now); pErr == nil {
-						def.CodeMode.Enabled = true
-						_ = promoted
+			cands := draft.Detectors
+			if len(cands) > maxStewardDetectorCandidates {
+				rejectedDetectors = append(rejectedDetectors, fmt.Sprintf("only the first %d candidate detectors were evaluated; %d skipped", maxStewardDetectorCandidates, len(cands)-maxStewardDetectorCandidates))
+				cands = cands[:maxStewardDetectorCandidates]
+			}
+			for _, cand := range cands {
+				if err := ctx.Err(); err != nil {
+					return nil, rejectedDetectors, err
+				}
+				probeDomain := model.Domain{ID: def.ID, PatternVocab: def.PatternVocab, CodeMode: def.CodeMode}
+				res, btErr := discovery.BacktestDetectorModule(ctx, cand, probeDomain, records, 0, now)
+				if btErr != nil {
+					rejectedDetectors = append(rejectedDetectors, fmt.Sprintf("%s: %s", first(cand.ID, cand.Mechanism), btErr.Error()))
+					continue
+				}
+				if !res.Kept {
+					rejectedDetectors = append(rejectedDetectors, fmt.Sprintf("%s: %s", first(cand.ID, cand.Mechanism), res.Reason))
+					continue
+				}
+				promoted, pErr := discovery.PromoteDetectorVersion(&def.PatternVocab, res.Detector, res.Score, now)
+				if pErr != nil {
+					rejectedDetectors = append(rejectedDetectors, fmt.Sprintf("%s: %s", first(cand.ID, cand.Mechanism), pErr.Error()))
+					continue
+				}
+				def.CodeMode.Enabled = true
+				toolName := DetectorToolName(promoted.ID)
+				for i := range def.Specialists {
+					if len(def.Specialists[i].Tools) > 0 {
+						def.Specialists[i].Tools = appendUnique(def.Specialists[i].Tools, toolName)
 					}
 				}
 			}
@@ -119,7 +157,7 @@ func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, an
 		policy.MaxWallTimeSeconds = min(policy.MaxWallTimeSeconds*float64(need)/float64(policy.MaxTotalTokens), maxCaseSeconds)
 		policy.MaxTotalTokens = need
 	}
-	return def, domains.ValidateDefinition(def)
+	return def, rejectedDetectors, domains.ValidateDefinition(def)
 }
 
 // caseRoom is how many tokens a team needs for the longest of the cases: enough

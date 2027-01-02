@@ -90,6 +90,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runPastAnswers(args[1:], stdout, stderr)
 	case "rules":
 		return runRules(args[1:], stdout, stderr)
+	case "detectors":
+		return runDetectors(args[1:], stdout, stderr)
 	case "feedback":
 		return runFeedback(args[1:], stdout, stderr)
 	case "improve":
@@ -197,6 +199,7 @@ commands:
   spending --domain ID      show what a domain spent, change its limit or have none
   past-answers --domain ID  show past answers that looked wrong, undo or settle one
   rules --domain ID    show the rules, where each came from, and if it helps
+  detectors --domain ID show, retire, or restore versioned steward detectors
   improve --domain ID  let the steward change a team it built, from settled answers
   load-domain <dir>    load and validate a declarative domain folder
   domain resolve <dir> print the effective merged domain pack [--json]

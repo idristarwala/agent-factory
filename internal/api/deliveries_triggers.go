@@ -95,6 +95,9 @@ func (s *Server) domainWave2(w http.ResponseWriter, r *http.Request, path string
 	case "rules":
 		s.domainRules(w, r, domainID, parts[2:])
 		return true
+	case "detectors":
+		s.domainDetectors(w, r, domainID, parts[2:])
+		return true
 	case "past-answers":
 		if len(parts) > 2 {
 			return false

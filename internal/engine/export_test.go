@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -63,7 +64,7 @@ func (f *Factory) ImprovementWebSearch(domainID string) (kept, grantable bool, e
 	if err != nil {
 		return false, false, err
 	}
-	def, err := f.stewardDomain(in, known.Draft, answers, fields)
+	def, _, err := f.stewardDomain(context.Background(), in, known.Draft, answers, fields)
 	if err != nil {
 		return false, false, err
 	}

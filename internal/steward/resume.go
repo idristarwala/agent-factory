@@ -167,7 +167,7 @@ func (b *Builder) prepareResume(id, actorID string, opt ResumeOptions) (*run, er
 		run.unseen = hideCases(practice, nil, 0, in.splitRule())
 	}
 	if checkpoint.BestDraft != nil {
-		def, err := b.host.StewardDomain(in, *checkpoint.BestDraft, answers, fields)
+		def, _, err := b.host.StewardDomain(context.Background(), in, *checkpoint.BestDraft, answers, fields)
 		if err != nil {
 			return nil, err
 		}

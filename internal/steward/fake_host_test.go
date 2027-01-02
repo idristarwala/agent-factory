@@ -241,9 +241,9 @@ func (h *fakeHost) StewardTools([]string) []map[string]any { return nil }
 func (h *fakeHost) PackTools(context.Context, model.Domain) ([]map[string]any, error) {
 	return nil, nil
 }
-func (h *fakeHost) StewardDomain(in BuildSwarmInput, draft Draft, answers []string, fields []model.AnswerField) (*domains.Domain, error) {
+func (h *fakeHost) StewardDomain(_ context.Context, in BuildSwarmInput, draft Draft, answers []string, fields []model.AnswerField) (*domains.Domain, []string, error) {
 	if draft.Skill == "" {
-		return nil, fmt.Errorf("the design has no skill")
+		return nil, nil, fmt.Errorf("the design has no skill")
 	}
 	if len(answers) == 0 && len(fields) == 0 {
 		answers = draft.Answers
@@ -252,7 +252,7 @@ func (h *fakeHost) StewardDomain(in BuildSwarmInput, draft Draft, answers []stri
 	if id == "" {
 		id = first(draft.ID, SlugID(in.Goal))
 	}
-	return &domains.Domain{ID: id, Goal: in.Goal, Skill: draft.Skill, AllowedAnswers: answers, AnswerFields: fields, Specialists: draft.Agents, SpendingLimit: in.SpendingLimit, UnlimitedSpending: in.UnlimitedSpending}, nil
+	return &domains.Domain{ID: id, Goal: in.Goal, Skill: draft.Skill, AllowedAnswers: answers, AnswerFields: fields, Specialists: draft.Agents, SpendingLimit: in.SpendingLimit, UnlimitedSpending: in.UnlimitedSpending}, nil, nil
 }
 func (h *fakeHost) TryDefinition(context.Context, *domains.Domain) error { return nil }
 func (h *fakeHost) ScoreDefinition(_ context.Context, _ *domains.Domain, _ []model.Lesson, cases []Case, team bool) model.SwarmScore {

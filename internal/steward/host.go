@@ -53,7 +53,7 @@ type Host interface {
 	StewardTools(grants []string) []map[string]any
 	// PackTools describes the read-only MCP tools of a pack that is being staffed.
 	PackTools(ctx context.Context, d model.Domain) ([]map[string]any, error)
-	StewardDomain(in BuildSwarmInput, draft Draft, answers []string, fields []model.AnswerField) (*domains.Domain, error)
+	StewardDomain(ctx context.Context, in BuildSwarmInput, draft Draft, answers []string, fields []model.AnswerField) (*domains.Domain, []string, error)
 	TryDefinition(ctx context.Context, def *domains.Domain) error
 	ScoreDefinition(ctx context.Context, def *domains.Domain, rules []model.Lesson, cases []Case, team bool) model.SwarmScore
 	AdoptDefinition(in BuildSwarmInput, def *domains.Domain, build model.SwarmBuild) (model.Domain, error)

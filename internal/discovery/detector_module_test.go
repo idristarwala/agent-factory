@@ -147,8 +147,146 @@ func TestDetectorModuleAntiLeakageAndFaithfulness(t *testing.T) {
 		Metric:    "sales",
 		Code:      `result = [{"mechanism": "phantom_inventory", "slice": {"store_id": r["store_id"]}, "measure": "sales"} for r in records if r["sales"] > 5]`,
 	}
-	if err := CheckDetectorFaithfulness(unfaithful); err == nil {
+	if err := CheckDetectorFaithfulness(context.Background(), unfaithful, d); err == nil {
 		t.Fatalf("expected phantom_inventory detector ignoring inventory/on_hand to fail faithfulness check")
+	}
+
+	// 5. Anti-leakage: embeds store_id, sku, or supplier_id (including short IDs).
+	rowsWithEntities := []map[string]any{
+		{"ts": "2026-01-01", "store_id": "STORE-000", "sku": "SKU-1", "supplier_id": "SUP-1", "status": "active", "sales": 0.0, "on_hand": 10.0},
+		{"ts": "2026-01-02", "store_id": "STORE-001", "sku": "SKU-2", "supplier_id": "SUP-2", "status": "active", "sales": 20.0, "on_hand": 10.0},
+	}
+	for _, tc := range []struct {
+		name string
+		code string
+	}{
+		{"store_id", `SELECT store_id FROM records WHERE store_id = 'STORE-000'`},
+		{"sku", `SELECT store_id FROM records WHERE sku = 'SKU-1'`},
+		{"supplier_id", `SELECT store_id FROM records WHERE supplier_id = 'SUP-1'`},
+	} {
+		det := model.PatternDetector{Kind: "sql", Mechanism: "zero_run", Metric: "sales", GroupBy: []string{"store_id"}, Code: tc.code}
+		if err := CheckDetectorLeakage(context.Background(), det, d, rowsWithEntities); err == nil {
+			t.Fatalf("expected detector embedding %s literal to fail anti-leakage check", tc.name)
+		}
+	}
+	// Real non-grouping category literal (status='active') is allowed.
+	catDet := model.PatternDetector{
+		Kind: "sql", Mechanism: "zero_run", Metric: "sales", GroupBy: []string{"store_id"},
+		Code: `SELECT store_id, COUNT(*) AS support FROM records WHERE status = 'active' AND sales <= 0.5 GROUP BY store_id`,
+	}
+	if err := CheckDetectorLeakage(context.Background(), catDet, d, rowsWithEntities); err != nil {
+		t.Fatalf("expected non-grouping category literal status='active' to pass anti-leakage, got %v", err)
+	}
+}
+
+func TestDetectorFaithfulnessBehavioralSuite(t *testing.T) {
+	d := model.Domain{ID: "retail", PatternVocab: model.PatternVocab{SliceKeys: []string{"store_id"}, TimeFields: []string{"ts"}}}
+
+	// 1. A regime_shift detector that only counts zero-sales rows MUST be rejected
+	// (even if its variable names contain substrings like "counts").
+	fakeRegime := model.PatternDetector{
+		ID:        "fake_regime",
+		Kind:      "starlark",
+		Mechanism: "regime_shift",
+		Metric:    "sales",
+		GroupBy:   []string{"store_id"},
+		Code: `counts = {}
+for r in records:
+    if r["sales"] == 0:
+        counts[r["store_id"]] = counts.get(r["store_id"], 0) + 1
+result = [{"mechanism": "regime_shift", "slice": {"store_id": k}, "measure": "sales", "support": v} for k, v in counts.items() if v >= 2]`,
+	}
+	if err := CheckDetectorFaithfulness(context.Background(), fakeRegime, d); err == nil {
+		t.Fatalf("expected regime_shift detector that only counts zero-sales rows to be rejected")
+	}
+
+	// 2. A promo_cannibalization detector that only counts zero-sales rows MUST be rejected.
+	fakePromo := model.PatternDetector{
+		ID:        "fake_promo",
+		Kind:      "sql",
+		Mechanism: "promo_cannibalization",
+		Metric:    "sales",
+		GroupBy:   []string{"store_id"},
+		Code:      `SELECT store_id, COUNT(*) AS support FROM records WHERE sales = 0 GROUP BY store_id HAVING COUNT(*) >= 2`,
+	}
+	if err := CheckDetectorFaithfulness(context.Background(), fakePromo, d); err == nil {
+		t.Fatalf("expected promo_cannibalization detector that only counts zero-sales rows to be rejected")
+	}
+
+	// 3. A correct zero_run detector written as WHERE sales<=0.5 (without the word "zero") MUST pass.
+	goodZeroRun := model.PatternDetector{
+		ID:        "good_zero_run",
+		Kind:      "sql",
+		Mechanism: "zero_run",
+		Metric:    "sales",
+		GroupBy:   []string{"store_id"},
+		Code:      `SELECT store_id, COUNT(*) AS support FROM records WHERE sales<=0.5 GROUP BY store_id HAVING COUNT(*) >= 2`,
+	}
+	if err := CheckDetectorFaithfulness(context.Background(), goodZeroRun, d); err != nil {
+		t.Fatalf("expected valid zero_run SQL (WHERE sales<=0.5) to pass behavioral faithfulness, got %v", err)
+	}
+
+	// 4. An unknown mechanism with no behavioral verification suite MUST be rejected.
+	unknownMech := model.PatternDetector{
+		ID:        "unknown_mech",
+		Kind:      "sql",
+		Mechanism: "lunar_phase_vibes",
+		Metric:    "sales",
+		GroupBy:   []string{"store_id"},
+		Code:      `SELECT store_id FROM records WHERE sales <= 0.5 GROUP BY store_id`,
+	}
+	if err := CheckDetectorFaithfulness(context.Background(), unknownMech, d); err == nil {
+		t.Fatalf("expected unknown mechanism without behavioral suite to be rejected")
+	}
+}
+
+func TestDetectorSelectivityRealBaselineAndQuietPeriod(t *testing.T) {
+	d := model.Domain{ID: "retail", PatternVocab: model.PatternVocab{SliceKeys: []string{"store_id"}, TimeFields: []string{"ts"}}}
+	rows := phantomRecordsChronological()
+
+	// 1. All-groups unselective detector returns score 0.
+	allGroups := []Pattern{
+		{Mechanism: "phantom_inventory", Slice: map[string]any{"store_id": "S1"}, Measure: "sales"},
+		{Mechanism: "phantom_inventory", Slice: map[string]any{"store_id": "S2"}, Measure: "sales"},
+		{Mechanism: "phantom_inventory", Slice: map[string]any{"store_id": "S3"}, Measure: "sales"},
+	}
+	if sc := scoreDetectorFindings(allGroups, rows, "sales"); sc != 0 {
+		t.Fatalf("expected all-groups findings to score 0, got %v", sc)
+	}
+
+	// 2. Candidate that adds nothing novel over an already-active detector is rejected.
+	existing := model.PatternDetector{
+		ID: "det_existing", Kind: "starlark", Mechanism: "phantom_inventory", Metric: "sales", GroupBy: []string{"store_id"}, Code: validPhantomStarlark,
+	}
+	dWithExisting := d
+	dWithExisting.PatternVocab.Detectors = []model.PatternDetector{existing}
+	sqlCand := model.PatternDetector{
+		ID: "det_redundant_sql", Kind: "sql", Mechanism: "phantom_inventory", Metric: "sales", GroupBy: []string{"store_id"}, Code: validPhantomSQL,
+	}
+	res, err := BacktestDetectorModule(context.Background(), sqlCand, dWithExisting, rows, 0.0, "2027-01-02T00:00:00Z")
+	if err != nil {
+		t.Fatalf("BacktestDetectorModule redundant: %v", err)
+	}
+	if res.Kept {
+		t.Fatalf("expected redundant candidate adding nothing over existing detector to be rejected, got %+v", res)
+	}
+
+	// 3. Quiet period (no outages, 0 findings on train & holdout) does NOT retire an active detector.
+	var quiet []map[string]any
+	for day := 1; day <= 20; day++ {
+		ts := fmt.Sprintf("2026-02-%02d", day)
+		quiet = append(quiet,
+			map[string]any{"ts": ts, "store_id": "S1", "sales": 15.0, "on_hand": 15.0},
+			map[string]any{"ts": ts, "store_id": "S2", "sales": 14.0, "on_hand": 15.0},
+			map[string]any{"ts": ts, "store_id": "S3", "sales": 16.0, "on_hand": 15.0},
+		)
+	}
+	retired, err := ReevaluateActiveDetectors(context.Background(), &dWithExisting.PatternVocab, dWithExisting, quiet, 0.0, "2027-01-03T00:00:00Z")
+	if err != nil {
+		t.Fatalf("ReevaluateActiveDetectors quiet: %v", err)
+	}
+	if len(retired) != 0 || len(dWithExisting.PatternVocab.Detectors) != 1 {
+		t.Fatalf("expected quiet period not to retire healthy detector, retired=%v active=%d", retired, len(dWithExisting.PatternVocab.Detectors))
 	}
 }
 

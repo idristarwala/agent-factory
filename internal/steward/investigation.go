@@ -25,7 +25,19 @@ func (r *run) createInvestigation(ctx context.Context) error {
 	for _, agent := range draft.Agents {
 		record.Agents = append(record.Agents, agent.ID)
 	}
-	def, err := r.host.StewardDomain(r.in, draft, nil, nil)
+	def, rejectedDetectors, err := r.host.StewardDomain(ctx, r.in, draft, nil, nil)
+	if err == nil && len(rejectedDetectors) > 0 && r.in.MaxRounds > 1 {
+		// Give the steward one retry round with detector rejection reasons.
+		if retryDraft, retryTokens, retryErr := r.askSteward(ctx, r.steward, r.in, nil, nil, nil, map[string]any{
+			"previous_design":    draftDoc(draft),
+			"rejected_detectors": rejectedDetectors,
+		}); retryErr == nil {
+			r.build.TotalTokens += retryTokens
+			if retryDef, _, domErr := r.host.StewardDomain(ctx, r.in, retryDraft, nil, nil); domErr == nil {
+				draft, def = retryDraft, retryDef
+			}
+		}
+	}
 	if err == nil {
 		err = r.host.TryDefinition(ctx, def)
 	}

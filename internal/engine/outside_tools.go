@@ -192,7 +192,7 @@ func (f *Factory) packTools(ctx context.Context, d model.Domain) ([]map[string]a
 	return out, nil
 }
 
-// staffPack gives an investigation pack the agents the steward designed. What the
+// staffPack gives an investigation pack the agents and kept detectors the steward designed. What the
 // pack itself says, such as its goal, SKILL.md, servers, and limits, stays.
 func (f *Factory) staffPack(d model.Domain, def *domains.Domain) (model.Domain, error) {
 	d.Specialists = def.Specialists
@@ -200,6 +200,13 @@ func (f *Factory) staffPack(d model.Domain, def *domains.Domain) (model.Domain, 
 		for _, name := range def.PatternVocab.Tools {
 			d.PatternVocab.Tools = appendUnique(d.PatternVocab.Tools, name)
 		}
+	}
+	if len(def.PatternVocab.Detectors) > 0 {
+		d.PatternVocab.Detectors = append([]model.PatternDetector{}, def.PatternVocab.Detectors...)
+		d.CodeMode.Enabled = true
+	}
+	if len(def.PatternVocab.DetectorVersions) > 0 {
+		d.PatternVocab.DetectorVersions = append([]model.PatternDetector{}, def.PatternVocab.DetectorVersions...)
 	}
 	if d.SpecialistPolicy.MaxTotalTokens == 0 {
 		d.SpecialistPolicy.MaxTotalTokens = def.SpecialistPolicy.MaxTotalTokens

@@ -390,15 +390,15 @@ type CommandRule struct {
 // PatternVocab is the domain-declared slice, mechanism, time, and mapping contract.
 // Packs own these names. The engine and generic harness read them; they do not hard-code field vocabularies.
 type PatternVocab struct {
-	Field        string            `json:"field,omitempty" yaml:"field"`
-	Retail       bool              `json:"retail,omitempty" yaml:"retail"`
-	SliceKeys    []string          `json:"slice_keys,omitempty" yaml:"slice_keys"`
-	Mechanisms   []string          `json:"mechanisms,omitempty" yaml:"mechanisms"`
-	TimeFields   []string          `json:"time_fields,omitempty" yaml:"time_fields"`
-	DataMappings map[string]string `json:"data_mappings,omitempty" yaml:"data_mappings"`
-	Tasks        []string          `json:"tasks,omitempty" yaml:"tasks"`
-	Fixture      string            `json:"fixture,omitempty" yaml:"fixture"`
-	NullFixture  string            `json:"null_fixture,omitempty" yaml:"null_fixture"`
+	Field            string            `json:"field,omitempty" yaml:"field"`
+	Retail           bool              `json:"retail,omitempty" yaml:"retail"`
+	SliceKeys        []string          `json:"slice_keys,omitempty" yaml:"slice_keys"`
+	Mechanisms       []string          `json:"mechanisms,omitempty" yaml:"mechanisms"`
+	TimeFields       []string          `json:"time_fields,omitempty" yaml:"time_fields"`
+	DataMappings     map[string]string `json:"data_mappings,omitempty" yaml:"data_mappings"`
+	Tasks            []string          `json:"tasks,omitempty" yaml:"tasks"`
+	Fixture          string            `json:"fixture,omitempty" yaml:"fixture"`
+	NullFixture      string            `json:"null_fixture,omitempty" yaml:"null_fixture"`
 	Detectors        []PatternDetector `json:"detectors,omitempty" yaml:"detectors"`
 	DetectorVersions []PatternDetector `json:"detector_versions,omitempty" yaml:"detector_versions"`
 	// Tools limits which forecasting tools the domain's agents get. Empty allows all of them.
@@ -407,15 +407,15 @@ type PatternVocab struct {
 
 // DetectorScore records one backtest evaluation of a versioned detector module.
 type DetectorScore struct {
-	Version       int     `json:"version"`
-	TrainScore    float64 `json:"train_score"`
-	HoldoutScore  float64 `json:"holdout_score"`
-	BaselineScore float64 `json:"baseline_score"`
-	Lift          float64 `json:"lift"`
-	HoldoutSplit  string  `json:"holdout_split"`
-	EvaluatedAt   string  `json:"evaluated_at"`
-	Kept          bool    `json:"kept"`
-	Reason        string  `json:"reason,omitempty"`
+	Version       int     `json:"version" yaml:"version"`
+	TrainScore    float64 `json:"train_score" yaml:"train_score"`
+	HoldoutScore  float64 `json:"holdout_score" yaml:"holdout_score"`
+	BaselineScore float64 `json:"baseline_score" yaml:"baseline_score"`
+	Lift          float64 `json:"lift" yaml:"lift"`
+	HoldoutSplit  string  `json:"holdout_split" yaml:"holdout_split"`
+	EvaluatedAt   string  `json:"evaluated_at" yaml:"evaluated_at"`
+	Kept          bool    `json:"kept" yaml:"kept"`
+	Reason        string  `json:"reason,omitempty" yaml:"reason,omitempty"`
 }
 
 // PatternDetector is a domain-independent rule or versioned SQL/Starlark module

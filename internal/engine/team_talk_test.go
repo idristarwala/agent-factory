@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +16,7 @@ func TestATeamsLimitsGrowWithTheCase(t *testing.T) {
 		{ID: "reader", Role: "reader", Prompt: "Read."}, {ID: "checker", Role: "checker", Prompt: "Check.", After: []string{"reader"}}}}
 	limits := func(chars int) model.SpecialistPolicy {
 		in := BuildSwarmInput{Goal: "Read", MaxAgents: 4, Cases: []LabeledCase{{ID: "short", Input: map[string]any{"text": "x"}}, {ID: "long", Input: map[string]any{"text": strings.Repeat("x", chars)}}}}
-		def, err := f.stewardDomain(in, draft, nil, nil)
+		def, _, err := f.stewardDomain(context.Background(), in, draft, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

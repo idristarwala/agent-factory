@@ -1010,9 +1010,16 @@ func validatePatternVocab(d *Domain) error {
 			return fmt.Errorf("pattern_vocab.tools: %q is not a forecasting or investigation tool", name)
 		}
 	}
+	seenDetIDs := map[string]bool{}
 	for _, det := range d.PatternVocab.Detectors {
 		if err := validatePatternDetector(det); err != nil {
 			return err
+		}
+		if id := strings.TrimSpace(det.ID); id != "" {
+			if seenDetIDs[id] {
+				return fmt.Errorf("pattern_vocab.detectors duplicate detector id %q", id)
+			}
+			seenDetIDs[id] = true
 		}
 	}
 	for _, det := range d.PatternVocab.DetectorVersions {
@@ -1023,7 +1030,29 @@ func validatePatternVocab(d *Domain) error {
 	return nil
 }
 
+const maxPatternDetectorIDLen = 55 // leaves room for "detector_" prefix within 64-char provider tool name limit
+
+func isValidPatternDetectorID(id string) bool {
+	if len(id) == 0 || len(id) > maxPatternDetectorIDLen {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if i == 0 && !isAlphaNum {
+			return false
+		}
+		if !isAlphaNum && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
 func validatePatternDetector(det model.PatternDetector) error {
+	if id := strings.TrimSpace(det.ID); id != "" && !isValidPatternDetectorID(id) {
+		return fmt.Errorf("pattern_vocab.detectors id %q must start with a letter or digit, contain only letters, digits, '_' or '-', and be at most %d characters", det.ID, maxPatternDetectorIDLen)
+	}
 	kind := strings.TrimSpace(det.Kind)
 	switch kind {
 	case "":

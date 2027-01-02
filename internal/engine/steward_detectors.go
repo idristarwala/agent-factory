@@ -3,9 +3,11 @@ package engine
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/discovery"
+	"github.com/idristarwala/agent-factory/internal/investigate"
 	"github.com/idristarwala/agent-factory/internal/model"
 )
 
@@ -17,6 +19,17 @@ func DetectorToolName(detectorID string) string {
 	return stewardDetectorToolPrefix + strings.TrimSpace(detectorID)
 }
 
+// ListDetectors returns a domain's active detectors and immutable version history.
+func (f *Factory) ListDetectors(domainID string) ([]model.PatternDetector, []model.PatternDetector, error) {
+	d, err := f.getDomain(domainID)
+	if err != nil {
+		return nil, nil, err
+	}
+	active := append([]model.PatternDetector{}, d.PatternVocab.Detectors...)
+	versions := append([]model.PatternDetector{}, d.PatternVocab.DetectorVersions...)
+	return active, versions, nil
+}
+
 // BacktestAndPromoteDetectors validates and backtests candidate SQL/Starlark
 // detector modules on a leak-free chronological or entity-block holdout,
 // promotes only those showing positive holdout lift as immutable versions,
@@ -26,12 +39,13 @@ func (f *Factory) BacktestAndPromoteDetectors(ctx context.Context, domainID stri
 	if err != nil {
 		return nil, nil, err
 	}
+	visible := discovery.StripHiddenColumns(records, f.storedHiddenColumns(d.ID))
 	now := f.Clock.NowISO()
 	results := make([]discovery.DetectorBacktestResult, 0, len(candidates))
 	changed := false
 
 	for _, cand := range candidates {
-		res, err := discovery.BacktestDetectorModule(ctx, cand, d, records, baselineScore, now)
+		res, err := discovery.BacktestDetectorModule(ctx, cand, d, visible, baselineScore, now)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -67,28 +81,15 @@ func (f *Factory) BacktestAndPromoteDetectors(ctx context.Context, domainID stri
 			justPromoted[res.Detector.ID] = true
 		}
 	}
-	var toReeval []model.PatternDetector
-	for _, active := range d.PatternVocab.Detectors {
-		if (active.Kind == "sql" || active.Kind == "starlark") && !justPromoted[active.ID] {
-			toReeval = append(toReeval, active)
-		}
-	}
-	var retired []string
-	for _, det := range toReeval {
-		res, err := discovery.BacktestDetectorModule(ctx, det, d, records, baselineScore, now)
-		if err != nil {
-			continue
-		}
-		if !res.Kept {
-			if err := discovery.RetireDetector(&d.PatternVocab, det.ID, res.Reason); err == nil {
-				retired = append(retired, det.ID)
-				changed = true
-				f.event("steward_detector_retired", map[string]any{
-					"domain_id":   d.ID,
-					"detector_id": det.ID,
-					"reason":      res.Reason,
-				})
-			}
+	retired, reevalErr := discovery.ReevaluateActiveDetectors(ctx, &d.PatternVocab, d, visible, baselineScore, now, justPromoted)
+	if reevalErr == nil && len(retired) > 0 {
+		changed = true
+		for _, id := range retired {
+			f.event("steward_detector_retired", map[string]any{
+				"domain_id":   d.ID,
+				"detector_id": id,
+				"reason":      "lost holdout lift on re-evaluation",
+			})
 		}
 	}
 
@@ -143,11 +144,11 @@ func (f *Factory) RestoreDetectorVersion(actorID, domainID, detectorID string, v
 		return model.PatternDetector{}, err
 	}
 	f.event("steward_detector_restored", map[string]any{
-		"domain_id":        d.ID,
-		"detector_id":      restored.ID,
-		"version":          restored.Version,
-		"restored_from":    version,
-		"actor_id":         actorID,
+		"domain_id":     d.ID,
+		"detector_id":   restored.ID,
+		"version":       restored.Version,
+		"restored_from": version,
+		"actor_id":      actorID,
 	})
 	return restored, nil
 }
@@ -183,13 +184,95 @@ func (f *Factory) stewardDetectorTools(d model.Domain) []registeredTool {
 	return out
 }
 
-func stewardDetectorRecords(in BuildSwarmInput) []map[string]any {
-	if len(in.Records) > 0 {
-		return in.Records
+// investigationDetectorTools adapts a domain's active steward-written detectors
+// into investigate.LocalTools bound to the visible (hidden-column-stripped) dataset.
+type investigationDetectorTools struct {
+	factory *Factory
+	domain  model.Domain
+	records []map[string]any
+	tools   []investigate.Tool
+}
+
+func (t *investigationDetectorTools) Tools() []investigate.Tool {
+	if t == nil {
+		return nil
 	}
+	return t.tools
+}
+
+func (t *investigationDetectorTools) Call(ctx context.Context, name string, _ map[string]any) (any, error) {
+	found, err := t.factory.RunDetectorTool(ctx, t.domain, name, t.records)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"findings": found, "count": len(found)}, nil
+}
+
+func (f *Factory) investigationDetectorTools(d model.Domain, datasets map[string][]map[string]any, hidden []string) investigate.LocalTools {
+	var tools []investigate.Tool
+	for _, det := range d.PatternVocab.Detectors {
+		if det.ID == "" || (det.Kind != "sql" && det.Kind != "starlark") {
+			continue
+		}
+		tools = append(tools, investigate.Tool{
+			Name:        DetectorToolName(det.ID),
+			Description: fmt.Sprintf("Run steward-written %s detector %s (v%d) for %s inside the read-only sandbox.", det.Kind, det.ID, det.Version, det.Mechanism),
+			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+		})
+	}
+	if len(tools) == 0 {
+		return nil
+	}
+	visible := discovery.StripHiddenColumns(flattenTablesSorted(datasets), hidden)
+	return &investigationDetectorTools{factory: f, domain: d, records: visible, tools: tools}
+}
+
+// reevaluateDetectorsOnDataset re-evaluates active steward detectors when a new
+// dataset arrives for an investigation, retiring any that lost holdout lift
+// (while preserving healthy detectors during quiet periods).
+func (f *Factory) reevaluateDetectorsOnDataset(ctx context.Context, d *model.Domain, datasets map[string][]map[string]any, hidden []string) {
+	if d == nil || len(d.PatternVocab.Detectors) == 0 {
+		return
+	}
+	hasModule := false
+	for _, det := range d.PatternVocab.Detectors {
+		if det.Kind == "sql" || det.Kind == "starlark" {
+			hasModule = true
+			break
+		}
+	}
+	if !hasModule {
+		return
+	}
+	visible := discovery.StripHiddenColumns(flattenTablesSorted(datasets), hidden)
+	if len(visible) < 6 {
+		return
+	}
+	retired, err := discovery.ReevaluateActiveDetectors(ctx, &d.PatternVocab, *d, visible, 0, f.Clock.NowISO())
+	if err != nil || len(retired) == 0 {
+		return
+	}
+	if saveErr := f.save("domain", d.ID, *d); saveErr != nil {
+		return
+	}
+	for _, id := range retired {
+		f.event("steward_detector_retired", map[string]any{
+			"domain_id":   d.ID,
+			"detector_id": id,
+			"reason":      "lost holdout lift on new dataset",
+		})
+	}
+}
+
+func flattenTablesSorted(datasets map[string][]map[string]any) []map[string]any {
+	names := make([]string, 0, len(datasets))
+	for table := range datasets {
+		names = append(names, table)
+	}
+	sort.Strings(names)
 	var out []map[string]any
-	for table, rows := range in.Datasets {
-		for _, row := range rows {
+	for _, table := range names {
+		for _, row := range datasets[table] {
 			cp := make(map[string]any, len(row)+1)
 			for k, v := range row {
 				cp[k] = v
@@ -203,32 +286,9 @@ func stewardDetectorRecords(in BuildSwarmInput) []map[string]any {
 	return out
 }
 
-func (f *Factory) caseInvestigationRecords(d model.Domain, c model.Case) ([]map[string]any, error) {
-	if raw, err := f.Store.Get("investigation_dataset", d.ID); err == nil && raw != nil {
-		if tables, ok := raw["tables"].(map[string]any); ok {
-			var out []map[string]any
-			for table, list := range tables {
-				rows, _ := list.([]any)
-				for _, item := range rows {
-					if m, ok := item.(map[string]any); ok {
-						cp := make(map[string]any, len(m)+1)
-						for k, v := range m {
-							cp[k] = v
-						}
-						if _, has := cp["table"]; !has {
-							cp["table"] = table
-						}
-						out = append(out, cp)
-					}
-				}
-			}
-			if len(out) > 0 {
-				return out, nil
-			}
-		}
+func stewardDetectorRecords(in BuildSwarmInput) []map[string]any {
+	if len(in.Records) > 0 {
+		return in.Records
 	}
-	if len(c.Metadata) > 0 {
-		return []map[string]any{c.Metadata}, nil
-	}
-	return nil, fmt.Errorf("no dataset records available for detector tool")
+	return flattenTablesSorted(in.Datasets)
 }

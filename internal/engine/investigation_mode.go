@@ -52,19 +52,9 @@ func (f *Factory) namedInvestigationTools(d model.Domain, names []string) []regi
 }
 
 func (f *Factory) handleInvestigationTool(ctx context.Context, c model.Case, d model.Domain, name string, args map[string]any) (any, bool, error) {
-	if strings.HasPrefix(name, stewardDetectorToolPrefix) {
-		records, err := f.caseInvestigationRecords(d, c)
-		if err != nil {
-			return nil, true, err
-		}
-		found, err := f.RunDetectorTool(ctx, d, name, records)
-		if err != nil {
-			return nil, true, err
-		}
-		return map[string]any{"findings": found, "count": len(found)}, true, nil
-	}
+	isDetector := strings.HasPrefix(name, stewardDetectorToolPrefix)
 	// Other domains offer some of the same names as pattern tools.
-	if !investigate.IsTool(name) || len(f.investigationBuiltinTools(d)) == 0 {
+	if !isDetector && (!investigate.IsTool(name) || len(f.investigationBuiltinTools(d)) == 0) {
 		return nil, false, nil
 	}
 	session, err := f.investigationSession(d, c.ID)
@@ -74,6 +64,9 @@ func (f *Factory) handleInvestigationTool(ctx context.Context, c model.Case, d m
 	got, err := session.Call(ctx, name, args)
 	if err != nil {
 		return nil, true, err
+	}
+	if isDetector {
+		return got, true, nil
 	}
 	return investigate.PromptResult(got), true, nil
 }
@@ -109,7 +102,13 @@ func (f *Factory) investigationSession(d model.Domain, caseID string) (*investig
 	}
 	f.investMu.Unlock()
 	granted := d.PatternVocab.Tools
-	return &investigate.Session{Data: data, Budget: budget, Limits: investigate.Limits{}, Granted: granted}, nil
+	return &investigate.Session{
+		Data:      data,
+		Budget:    budget,
+		Limits:    investigate.Limits{},
+		Granted:   granted,
+		Detectors: f.investigationDetectorTools(d, tables, hidden),
+	}, nil
 }
 
 func (f *Factory) saveInvestigationDataset(domainID string, datasets map[string][]map[string]any, hidden []string) error {
@@ -188,6 +187,10 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 	if err != nil {
 		return f.failInvestigation(run, err)
 	}
+	// Re-evaluate active steward detectors on the incoming visible dataset so
+	// degraded detectors are retired automatically (quiet periods stay active).
+	f.reevaluateDetectorsOnDataset(ctx, &d, datasets, req.HiddenColumns)
+	detectorTools := f.investigationDetectorTools(d, datasets, req.HiddenColumns)
 	if len(req.Canaries) > 0 {
 		// A sealed run also checks the pack, whose text the agents read.
 		if err := investigate.AuditTranscript([]investigate.Call{{Tool: "SKILL.md", Result: d.Skill}}, req.Canaries); err != nil {
@@ -234,6 +237,7 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 		session := &investigate.Session{
 			Data: data, Budget: runBudget,
 			Limits: investigate.Limits{}, Granted: granted, Canaries: req.Canaries, Spend: spend, Guidance: d.Skill,
+			Detectors: detectorTools,
 		}
 		if outside != nil {
 			session.Outside = outside

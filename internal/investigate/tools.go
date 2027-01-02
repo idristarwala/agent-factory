@@ -84,6 +84,13 @@ func Tools() []Tool {
 	}
 }
 
+// LocalTools supplies domain-local read-only tools (such as kept steward
+// detectors) that run inside the session's budget and hidden-column boundary.
+type LocalTools interface {
+	Tools() []Tool
+	Call(ctx context.Context, name string, args map[string]any) (any, error)
+}
+
 // Session binds one dataset, budget, and limits for tool calls.
 type Session struct {
 	Data     Dataset
@@ -96,6 +103,20 @@ type Session struct {
 	Guidance string
 	// Outside holds the MCP tools this agent may use. It is nil when there are none.
 	Outside OutsideTools
+	// Detectors holds kept domain detector tools that run inside the session budget.
+	Detectors LocalTools
+}
+
+func (s *Session) hasDetectorTool(name string) bool {
+	if s == nil || s.Detectors == nil {
+		return false
+	}
+	for _, tool := range s.Detectors.Tools() {
+		if tool.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // Spend reserves cost before a model call and records the actual cost after.
@@ -116,8 +137,9 @@ func (s *Session) Call(ctx context.Context, name string, args map[string]any) (a
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	outside := s.Outside != nil && !IsTool(name)
-	if !outside {
+	detector := s.hasDetectorTool(name)
+	outside := !detector && s.Outside != nil && !IsTool(name)
+	if !outside && !detector {
 		if err := s.allow(name); err != nil {
 			return nil, err
 		}
@@ -127,6 +149,9 @@ func (s *Session) Call(ctx context.Context, name string, args map[string]any) (a
 	}
 	if args == nil {
 		args = map[string]any{}
+	}
+	if detector {
+		return s.Detectors.Call(ctx, name, args)
 	}
 	if outside {
 		got, err := s.callOutside(ctx, name, args)

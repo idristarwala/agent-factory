@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -12,7 +13,7 @@ func TestStewardCanGrantEveryForecastTool(t *testing.T) {
 	draft := stewardDraftDomain{ID: "demand", Skill: "Forecast.", Answers: []string{"yes", "no"}, Tools: append(forecast.ToolNames(), "wire_money")}
 	granted := func() []string {
 		t.Helper()
-		def, err := f.stewardDomain(BuildSwarmInput{MaxAgents: 1}, draft, nil, nil)
+		def, _, err := f.stewardDomain(context.Background(), BuildSwarmInput{MaxAgents: 1}, draft, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
