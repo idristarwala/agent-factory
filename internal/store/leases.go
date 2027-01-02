@@ -60,7 +60,8 @@ func (s *Store) AcquireLease(name, holder, fencingToken string, ttl time.Duratio
 		if parsed, parseErr := clock.Parse(current.ExpiresAt); parseErr == nil {
 			expired = !parsed.After(now)
 		}
-		if current.Holder == holder || expired {
+		sameHolder := current.Holder == holder && current.FencingToken == fencingToken
+		if sameHolder || expired {
 			_, execErr := tx.Exec(s.q(`UPDATE scheduler_leases SET holder = ?, heartbeat_at = ?, expires_at = ?, fencing_token = ? WHERE name = ?`),
 				holder, nowISO, expISO, fencingToken, name)
 			if execErr != nil {
@@ -77,18 +78,36 @@ func (s *Store) AcquireLease(name, holder, fencingToken string, ttl time.Duratio
 	return out, held, err
 }
 
-// HeartbeatLease extends a lease held by holder.
+// HeartbeatLease extends a lease only when holder and fencing token still match
+// and the lease has not expired.
 func (s *Store) HeartbeatLease(name, holder, fencingToken string, ttl time.Duration, now time.Time) (bool, error) {
-	lease, held, err := s.AcquireLease(name, holder, fencingToken, ttl, now)
+	name = strings.TrimSpace(name)
+	holder = strings.TrimSpace(holder)
+	fencingToken = strings.TrimSpace(fencingToken)
+	if name == "" || holder == "" || fencingToken == "" {
+		return false, fmt.Errorf("lease name, holder, and fencing token are required")
+	}
+	if ttl <= 0 {
+		ttl = 30 * time.Second
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	res, err := s.db.Exec(s.q(`UPDATE scheduler_leases SET heartbeat_at = ?, expires_at = ? WHERE name = ? AND holder = ? AND fencing_token = ? AND expires_at > ?`),
+		clock.Format(now), clock.Format(now.Add(ttl)), name, holder, fencingToken, clock.Format(now))
 	if err != nil {
 		return false, err
 	}
-	return held && lease.Holder == holder, nil
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
-// ReleaseLease drops a lease held by holder.
-func (s *Store) ReleaseLease(name, holder string) error {
-	_, err := s.db.Exec(s.q(`DELETE FROM scheduler_leases WHERE name = ? AND holder = ?`), name, holder)
+// ReleaseLease drops a lease only when holder and fencing token still match.
+func (s *Store) ReleaseLease(name, holder, fencingToken string) error {
+	_, err := s.db.Exec(s.q(`DELETE FROM scheduler_leases WHERE name = ? AND holder = ? AND fencing_token = ?`), name, holder, fencingToken)
 	return err
 }
 
