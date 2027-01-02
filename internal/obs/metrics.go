@@ -67,6 +67,8 @@ func NewRegistry() *Registry {
 	r.counter("agent_factory_provider_errors_total", "Provider call errors", []string{"provider"})
 	r.counter("agent_factory_provider_429_total", "Provider HTTP 429 responses", []string{"provider"})
 	r.counter("agent_factory_http_requests_total", "HTTP requests", []string{"method", "code"})
+	r.counter("agent_factory_trace_spans_dropped_total", "Trace spans that were not exported", []string{"reason"})
+	r.counter("agent_factory_trace_export_failures_total", "Trace batches that failed after retries", nil)
 	r.histogram("agent_factory_claim_to_proposal_seconds", "Latency from work claim to proposal", nil, defaultHistogramBounds)
 	r.gauge("agent_factory_work_queue_depth", "Ready and leased work items", nil)
 	r.gauge("agent_factory_work_lease_age_seconds", "Age of the oldest leased work item", nil)

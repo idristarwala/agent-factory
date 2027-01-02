@@ -20,6 +20,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
 
@@ -46,7 +47,7 @@ type investigationQueue struct {
 }
 
 func newInvestigationQueue(f *Factory) *investigationQueue {
-	stop, end := context.WithCancel(context.Background())
+	stop, end := context.WithCancel(f.baseContext())
 	return &investigationQueue{root: f, stop: stop, end: end}
 }
 
@@ -131,7 +132,7 @@ func (f *Factory) repeatInvestigation(ctx context.Context, stored map[string]any
 // admitInvestigation saves a new run, its request, its idempotency key and its
 // place in the queue together. When the key was used before it returns what is
 // stored under it and saves nothing.
-func (f *Factory) admitInvestigation(run model.InvestigationRun, req InvestigationRequest, hash string, enqueue bool) (map[string]any, error) {
+func (f *Factory) admitInvestigation(run model.InvestigationRun, req InvestigationRequest, hash string, enqueue bool, trace string) (map[string]any, error) {
 	if f.SaveHook != nil {
 		if err := f.SaveHook("investigation_run", run.ID); err != nil {
 			return nil, err
@@ -153,12 +154,13 @@ func (f *Factory) admitInvestigation(run model.InvestigationRun, req Investigati
 		if !enqueue {
 			return nil
 		}
-		return f.enqueueInvestigation(tx, run, req)
+		return f.enqueueInvestigation(tx, run, req, trace)
 	})
 	return stored, err
 }
 
-func (f *Factory) enqueueInvestigation(tx *sql.Tx, run model.InvestigationRun, req InvestigationRequest) error {
+// enqueueInvestigation takes the traceparent of the step that asks for the run.
+func (f *Factory) enqueueInvestigation(tx *sql.Tx, run model.InvestigationRun, req InvestigationRequest, trace string) error {
 	id := investigationWorkID(run.ID)
 	if exists, err := f.Store.WorkExists(tx, id); err != nil || exists {
 		return err
@@ -173,13 +175,15 @@ func (f *Factory) enqueueInvestigation(tx *sql.Tx, run model.InvestigationRun, r
 		return err
 	}
 	return f.Store.EnqueueWork(tx, model.WorkItem{
-		ID: id, CaseID: run.ID, Kind: model.WorkInvestigation, Status: "ready", CreatedAt: f.Clock.NowISO(), TenantID: f.Store.CurrentTenant(),
+		ID: id, CaseID: run.ID, Kind: model.WorkInvestigation, Status: "ready", CreatedAt: f.Clock.NowISO(), TenantID: f.Store.CurrentTenant(), Trace: trace,
 	})
 }
 
 // resumeInvestigation queues a saved run, unless it is queued already.
 func (f *Factory) resumeInvestigation(run model.InvestigationRun, req InvestigationRequest) error {
-	if err := f.Store.Tx(func(tx *sql.Tx) error { return f.enqueueInvestigation(tx, run, req) }); err != nil {
+	if err := f.Store.Tx(func(tx *sql.Tx) error {
+		return f.enqueueInvestigation(tx, run, req, obs.Traceparent(f.baseContext()))
+	}); err != nil {
 		return err
 	}
 	f.kickInvestigations()
@@ -292,7 +296,11 @@ func investigationEnded(run model.InvestigationRun) bool {
 // goes back to the queue.
 func (f *Factory) RunClaimedInvestigation(ctx context.Context, item *model.WorkItem, lease, heartbeat time.Duration) (model.InvestigationRun, error) {
 	q := f.investQueue
-	scoped := f.WithTenant(store.WithTenant(context.Background(), item.TenantID))
+	if obs.Traceparent(ctx) == "" {
+		// A worker continues the trace of whoever asked for the run.
+		ctx = obs.ExtractTraceparent(ctx, item.Trace)
+	}
+	scoped := f.WithTenant(store.WithTenant(obs.Detach(ctx), item.TenantID))
 	if !q.track() {
 		return model.InvestigationRun{}, scoped.RequeueWork(item.ID, item.FencingToken)
 	}

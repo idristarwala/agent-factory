@@ -130,7 +130,7 @@ func TestRecordedGeminiForecastToolCallExecutes(t *testing.T) {
 	f := openTrustFactory(t)
 	d := model.Domain{ID: "weekly", PatternVocab: model.PatternVocab{Tasks: []string{"forecasting"}}}
 	offered := f.domainForecastTools(d)
-	trace := f.executeToolCall(liveContext(), model.Case{ID: "c1", DomainID: d.ID}, d, offered, resp.ToolCalls[0], 1, nil, nil)
+	trace := f.executeToolCall(context.Background(), model.Case{ID: "c1", DomainID: d.ID}, d, offered, resp.ToolCalls[0], 1, nil, nil)
 	if trace.IsError {
 		t.Fatalf("forecast tool failed: %v", trace.Result)
 	}

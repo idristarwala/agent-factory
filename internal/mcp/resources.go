@@ -35,7 +35,7 @@ func (c *Client) SubscribeResource(ctx context.Context, uri string) error {
 	if strings.TrimSpace(uri) == "" {
 		return fmt.Errorf("resource uri is required")
 	}
-	if !c.SupportsResources() {
+	if c.methodUnsupported("resources/subscribe") {
 		return methodNotFoundError("resources/subscribe")
 	}
 	_, err := c.Call(ctx, "resources/subscribe", map[string]any{"uri": uri})
@@ -75,7 +75,7 @@ func (c *Client) ReadResource(ctx context.Context, uri string) ([]ResourceConten
 	if strings.TrimSpace(uri) == "" {
 		return nil, fmt.Errorf("resource uri is required")
 	}
-	if !c.SupportsResources() {
+	if c.methodUnsupported("resources/read") {
 		return nil, methodNotFoundError("resources/read")
 	}
 	raw, err := c.Call(ctx, "resources/read", map[string]any{"uri": uri})
@@ -117,7 +117,7 @@ func (c *Client) GetPrompt(ctx context.Context, name string, args map[string]any
 	if strings.TrimSpace(name) == "" {
 		return nil, fmt.Errorf("prompt name is required")
 	}
-	if !c.SupportsPrompts() {
+	if c.methodUnsupported("prompts/get") {
 		return nil, methodNotFoundError("prompts/get")
 	}
 	if args == nil {

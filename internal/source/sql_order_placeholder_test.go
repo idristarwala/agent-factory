@@ -2,9 +2,12 @@ package source
 
 import "testing"
 
-func TestJoinIdentsKeepsOrderDirection(t *testing.T) {
-	got := joinIdents([]string{"created_at DESC", "id"})
-	if got != "created_at DESC, id" {
+func TestSQLOrderKeepsDirection(t *testing.T) {
+	order, err := sqlOrdering(SQLReadOptions{OrderBy: []string{"created_at DESC", "id"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := order.clause(); got != "created_at DESC, id" {
 		t.Fatalf("order=%q", got)
 	}
 }

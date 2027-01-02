@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/idristarwala/agent-factory/internal/confine"
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/reports"
@@ -116,6 +117,10 @@ func (s *Server) scorecardReportByVersion(w http.ResponseWriter, r *http.Request
 func (s *Server) writeScorecardHTML(w http.ResponseWriter, r *http.Request, version string) {
 	if r.Method != http.MethodGet {
 		writeMethod(w, "GET scorecard report")
+		return
+	}
+	if err := confine.SafeSegment(strings.TrimPrefix(version, "v")); err != nil {
+		writeErr(w, err)
 		return
 	}
 	card, err := engine.LoadProveItScorecard(version)

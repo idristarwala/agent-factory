@@ -365,6 +365,19 @@ func (s *Store) ClaimWorkWhere(workerID, token, now, leaseUntil string, filter W
 		if err != nil {
 			return err
 		}
+		// A worker for every tenant still reads and writes the item as its own tenant.
+		owner := s
+		if !s.tenantBound {
+			owner = s.For(WithTenant(context.Background(), item.TenantID))
+		}
+		raw, err := owner.GetTx(tx, "work", item.ID)
+		if err != nil {
+			return err
+		}
+		item.Trace, _ = raw["trace"].(string)
+		item.AttemptTrace, _ = raw["attempt_trace"].(string)
+		// The record still says leased when a worker lost the work without failing it.
+		item.TakenOver = raw["status"] == "leased"
 		item.Status = "leased"
 		item.WorkerID = workerID
 		item.FencingToken = token
@@ -374,17 +387,33 @@ func (s *Store) ClaimWorkWhere(workerID, token, now, leaseUntil string, filter W
 			item.Status, item.WorkerID, item.FencingToken, item.LeaseUntil, item.Attempts, item.ID, item.TenantID); err != nil {
 			return err
 		}
-		writer := s
-		if !s.tenantBound {
-			writer = s.For(WithTenant(context.Background(), item.TenantID))
-		}
-		if err := writer.PutTx(tx, "work", item.ID, item); err != nil {
+		if err := owner.PutTx(tx, "work", item.ID, item); err != nil {
 			return err
 		}
 		claimed = &item
 		return nil
 	})
 	return claimed, err
+}
+
+// NoteWorkAttempt records the trace of the attempt that holds the lease, so the
+// next attempt can link to it. It does nothing when the lease is gone.
+func (s *Store) NoteWorkAttempt(workID, token, traceparent string) error {
+	return s.Tx(func(tx *sql.Tx) error {
+		held, err := s.lockHeldWork(tx, workID, token, false)
+		if err == sql.ErrNoRows {
+			return nil
+		}
+		if err != nil || !held {
+			return err
+		}
+		raw, err := s.GetTx(tx, "work", workID)
+		if err != nil || raw == nil {
+			return err
+		}
+		raw["attempt_trace"] = traceparent
+		return s.PutTx(tx, "work", workID, raw)
+	})
 }
 
 func (s *Store) CompleteWork(workID, token string, result map[string]any) (bool, error) {
@@ -797,6 +826,12 @@ func nullIfEmpty(v string) any {
 // ActivateConfiguration puts a configuration in force together with the lesson it
 // was made for and the lessons that go off for it: all of them, or nothing.
 func (s *Store) ActivateConfiguration(domain model.Domain, lesson model.Lesson, config model.Configuration, off ...model.Lesson) error {
+	// The caller's domain may hold live credentials, which it still needs.
+	domain.ActionTargets = append([]model.ActionTarget(nil), domain.ActionTargets...)
+	domain.MCP = append([]model.MCPServer(nil), domain.MCP...)
+	if err := s.VaultDomainSecrets(&domain); err != nil {
+		return err
+	}
 	return s.Tx(func(tx *sql.Tx) error {
 		for _, other := range off {
 			if err := s.PutTx(tx, "lesson", other.ID, other); err != nil {

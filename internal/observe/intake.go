@@ -10,6 +10,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/done"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 )
 
 // IntakeConfirmInput confirms or corrects a pending clarify-first intake.
@@ -257,7 +258,7 @@ func (s *Service) ConfirmIntake(id string, in IntakeConfirmInput) (model.IntakeR
 				if rec.HoldAdvance {
 					return nil
 				}
-				return s.enqueueAdvance(tx, c.ID, now)
+				return s.enqueueAdvance(tx, c.ID, now, obs.Traceparent(obs.CaseContext(c.ID)))
 			}
 			if _, err := s.setCondition(c, model.CaseInProgress, "intake confirmed", resume); err != nil {
 				return rec, err

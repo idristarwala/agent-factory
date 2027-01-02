@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"strings"
+
+	"github.com/idristarwala/agent-factory/internal/obs"
 )
 
 const tenantEnv = "AGENT_FACTORY_TENANT_ID"
@@ -20,6 +22,8 @@ func WithTenant(ctx context.Context, tenantID string) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// Spans are labelled and routed by the same tenant.
+	ctx = obs.WithTenant(ctx, tenantID)
 	return context.WithValue(ctx, tenantCtxKey{}, tenantBinding{id: strings.TrimSpace(tenantID), bound: true})
 }
 

@@ -31,6 +31,9 @@ func PELT(values []float64, opt Options) Result {
 	penalty := opt.Penalty
 	if penalty <= 0 {
 		penalty = defaultPenalty(values)
+		if opt.Cost == "var" {
+			penalty = variancePenalty(values)
+		}
 	}
 	if n < minSize*2 {
 		return Result{N: n, Penalty: penalty, Means: []float64{mean(values)}}
@@ -98,12 +101,19 @@ func defaultPenalty(values []float64) float64 {
 	if n < 2 {
 		return 1
 	}
-	v := variance(values)
-	if v < 1e-9 {
-		v = 1e-9
+	// BIC-like penalty in the units of the squared-error cost, so the same
+	// shift is found whatever the series is measured in.
+	return 3 * math.Log(n) * math.Max(variance(values), varianceFloor(values))
+}
+
+// varianceFloor is the variance below which a series counts as constant. It is
+// relative to the size of the values, where rounding error lives.
+func varianceFloor(values []float64) float64 {
+	largest := 0.0
+	for _, v := range values {
+		largest = math.Max(largest, math.Abs(v))
 	}
-	// BIC-like penalty scaled by series variance so quiet series stay unsplit.
-	return math.Max(3*math.Log(n)*v, 2*math.Log(n))
+	return math.Max(1e-18*largest*largest, 1e-300)
 }
 
 // segmentCost returns the cost of values[start:end] in constant time. PELT
@@ -111,6 +121,7 @@ func defaultPenalty(values []float64) float64 {
 // seconds. Values are centered first to keep the running sums accurate.
 func segmentCost(values []float64, kind string) func(start, end int) float64 {
 	center := mean(values)
+	floor := varianceFloor(values)
 	sum := make([]float64, len(values)+1)
 	squares := make([]float64, len(values)+1)
 	for i, v := range values {
@@ -128,7 +139,7 @@ func segmentCost(values []float64, kind string) func(start, end int) float64 {
 		if kind != "var" {
 			return sse
 		}
-		return n * math.Log(math.Max(sse/(n-1), 1e-12))
+		return n * math.Log(math.Max(sse/(n-1), floor))
 	}
 }
 

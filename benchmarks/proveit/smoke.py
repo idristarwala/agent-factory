@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import sys
@@ -21,6 +22,9 @@ from proveit.runner import run_offline_suite  # noqa: E402
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Offline Prove It smoke check")
+    parser.add_argument("--without-trials", action="store_true", help="Leave the false-discovery trials to reproduce.py --offline, which runs the same ones")
+    args = parser.parse_args()
     os.environ.setdefault("AGENT_FACTORY_BIN", str(REPO / "agent-factory"))
     errors = coverage_errors()
     if missing_holdouts():
@@ -51,8 +55,7 @@ def main() -> int:
     except Exception as exc:
         pattern = {"error": str(exc)}
         errors.append(f"pattern eval failed: {exc}")
-    trials = run_offline_trials(null_seeds=list(range(100, 160)), planted_seeds=[7, 13])
-    gate = evaluate_gate(trials)
+    gate = {} if args.without_trials else evaluate_gate(run_offline_trials())
     out = REPO / "eval-results"
     out.mkdir(exist_ok=True)
     report = {"baselines": suite, "pattern_eval": pattern, "fdr_gate": gate, "errors": errors}
@@ -60,11 +63,11 @@ def main() -> int:
     if errors:
         print("proveit smoke failed:", "; ".join(errors), file=sys.stderr)
         return 1
-    if not gate["passed"]:
+    if gate and not gate["passed"]:
         print("FDR gate failed:", gate.get("reason"), file=sys.stderr)
         print(json.dumps(gate, indent=2), file=sys.stderr)
         return 1
-    print(json.dumps({"ok": True, "pooled_fdr": gate["pooled_fdr"], "pooled_recall": gate["pooled_recall"]}))
+    print(json.dumps({"ok": True, "pooled_fdr": gate.get("pooled_fdr"), "pooled_recall": gate.get("pooled_recall")}))
     return 0
 
 

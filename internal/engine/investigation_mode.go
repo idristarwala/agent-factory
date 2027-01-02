@@ -7,6 +7,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/investigate"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
@@ -50,7 +51,8 @@ func (f *Factory) namedInvestigationTools(d model.Domain, names []string) []regi
 }
 
 func (f *Factory) handleInvestigationTool(ctx context.Context, c model.Case, d model.Domain, name string, args map[string]any) (any, bool, error) {
-	if !investigate.IsTool(name) {
+	// Other domains offer some of the same names as pattern tools.
+	if !investigate.IsTool(name) || len(f.investigationBuiltinTools(d)) == 0 {
 		return nil, false, nil
 	}
 	session, err := f.investigationSession(d, c.ID)
@@ -218,7 +220,11 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 		}
 		spend.provider = provider
 		question := strings.TrimSpace(agent.Prompt + "\n" + first(req.Question, run.Question))
-		got, runErr := session.Run(ctx, provider, question, granted)
+		agentCtx, span := obs.Start(ctx, "invoke_agent "+agent.ID, obs.WithAttrs(
+			"gen_ai.operation.name", "invoke_agent", "gen_ai.agent.name", agent.ID))
+		got, runErr := session.Run(agentCtx, provider, question, granted)
+		span.Set("agent_factory.findings.count", len(got.Findings))
+		endStep(span, runErr)
 		transcript = append(transcript, transcriptMaps(got.Transcript)...)
 		tokens += got.Tokens
 		cost += got.CostUSD

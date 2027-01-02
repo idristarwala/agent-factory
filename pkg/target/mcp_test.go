@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/internal/store"
 	"github.com/idristarwala/agent-factory/pkg/target"
 )
@@ -39,8 +40,10 @@ func TestMCPHTTPTargetAppliesApprovedChange(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	policy := egress.LoopbackForTest()
 	tgt, err := target.NewMCP(target.MCPConfig{
-		Name: "mcp-apply", Transport: "http", URL: srv.URL, Tool: "apply_change",
+		Options: target.Options{Egress: &policy},
+		Name:    "mcp-apply", Transport: "http", URL: srv.URL, Tool: "apply_change",
 		StateTool: "read_state", LookupTool: "lookup_change",
 	})
 	if err != nil {
@@ -82,8 +85,10 @@ func TestMCPTargetWithoutStateToolDoesNotMatch(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	policy := egress.LoopbackForTest()
 	tgt, err := target.NewMCP(target.MCPConfig{
-		Name: "mcp-noread", Transport: "http", URL: srv.URL, Tool: "apply_change",
+		Options: target.Options{Egress: &policy},
+		Name:    "mcp-noread", Transport: "http", URL: srv.URL, Tool: "apply_change",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -122,8 +127,10 @@ func TestMCPTargetCacheIsTenantIsolated(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	policy := egress.LoopbackForTest()
 	tgt, err := target.NewMCP(target.MCPConfig{
-		Name: "mcp-tenant", Transport: "http", URL: srv.URL, Tool: "apply_change",
+		Options: target.Options{Egress: &policy},
+		Name:    "mcp-tenant", Transport: "http", URL: srv.URL, Tool: "apply_change",
 	})
 	if err != nil {
 		t.Fatal(err)

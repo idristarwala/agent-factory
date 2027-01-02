@@ -27,7 +27,7 @@ func TestGeneralityAndLearningCurveRoutes(t *testing.T) {
 	if report["formula"] == "" || report["id"] == "" {
 		t.Fatalf("generality %#v", report)
 	}
-	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/api/learning-curves", bytes.NewReader([]byte(`{"dataset":"retail-inventory","scenario":"stable","months":6,"seed":13}`)))
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/api/learning-curves", bytes.NewReader([]byte(`{"dataset":"online-retail","scenario":"stable","months":6,"seed":13}`)))
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err = http.DefaultClient.Do(req)

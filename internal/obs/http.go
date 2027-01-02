@@ -62,23 +62,25 @@ func Middleware(next http.Handler) http.Handler {
 		}
 		ctx := WithRequestID(r.Context(), reqID)
 		ctx = Extract(ctx, r.Header)
-		ctx, span := Start(ctx, r.Method+" "+routeTemplate(r.URL.Path))
-		span.Kind = 2
-		span.Set("http.method", r.Method)
+		ctx, span := Start(ctx, r.Method+" "+routeTemplate(r.URL.Path), WithKind(KindServer))
+		span.Set("http.request.method", r.Method)
 		span.Set("http.route", routeTemplate(r.URL.Path))
 		defer span.End()
 		w.Header().Set("X-Request-Id", reqID)
 		if span.TraceID != "" {
-			w.Header().Set(traceparentHeader, FormatTraceparent(span.TraceID, span.SpanID))
+			w.Header().Set(traceparentHeader, span.Traceparent())
 		}
 		sw := &statusWriter{ResponseWriter: w, code: 200}
 		start := time.Now()
 		next.ServeHTTP(sw, r.WithContext(ctx))
 		if r.Pattern != "" {
-			span.Name = r.Pattern
+			span.SetName(r.Pattern)
 			span.Set("http.route", r.Pattern)
 		}
-		span.Set("http.status_code", strconv.Itoa(sw.code))
+		span.Set("http.response.status_code", sw.code)
+		if sw.code >= 500 {
+			span.Fail(strconv.Itoa(sw.code), http.StatusText(sw.code))
+		}
 		global.Inc("agent_factory_http_requests_total", r.Method, strconv.Itoa(sw.code))
 		Logger(ctx).Debug("http request", "method", r.Method, "path", r.URL.Path, "status", sw.code, "duration_ms", time.Since(start).Milliseconds())
 	})

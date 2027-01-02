@@ -107,9 +107,10 @@ func (p *Pool) loop(ctx context.Context, n int) {
 }
 
 func (p *Pool) runClaimed(ctx context.Context, item *model.WorkItem, leaseSeconds float64) {
+	var err error
 	jobFactory := p.Factory
 	if p.Factory != nil {
-		jobFactory = p.Factory.WithTenant(store.WithTenant(context.Background(), item.TenantID))
+		jobFactory = p.Factory.WithTenant(store.WithTenant(ctx, item.TenantID))
 	}
 	jobCtx, cancelJob := context.WithCancel(ctx)
 	defer cancelJob()
@@ -119,12 +120,16 @@ func (p *Pool) runClaimed(ctx context.Context, item *model.WorkItem, leaseSecond
 			jobCtx = c
 			jobCtx = obs.WithWork(jobCtx, item.ID, item.CaseID)
 		}
+		var span *obs.Span
+		jobCtx, span = startWork(jobCtx, jobFactory, item)
+		defer func() {
+			span.FailErr(err)
+			span.End()
+		}()
 		jobFactory.NoteClaim(item.CaseID, item.ID)
 		jobFactory.BindWorkContext(item.CaseID, jobCtx)
 		defer jobFactory.UnbindWorkContext(item.CaseID)
 	}
-	jobCtx, span := obs.Start(jobCtx, "work.advance")
-	defer span.End()
 
 	stopHB := make(chan struct{})
 	var hb sync.WaitGroup
@@ -152,7 +157,6 @@ func (p *Pool) runClaimed(ctx context.Context, item *model.WorkItem, leaseSecond
 		}
 	}(item.ID, item.FencingToken)
 
-	var err error
 	func() {
 		defer func() {
 			if rec := recover(); rec != nil {

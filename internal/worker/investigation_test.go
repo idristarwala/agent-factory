@@ -9,6 +9,8 @@ import (
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
+	"github.com/idristarwala/agent-factory/internal/obs/obstest"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
@@ -39,10 +41,10 @@ func investigationFactory(t *testing.T, worker providers.Provider) (*engine.Fact
 	return root, d
 }
 
-func investigate(t *testing.T, root *engine.Factory, domainID string) model.InvestigationRun {
+func investigate(t *testing.T, f *engine.Factory, domainID string) model.InvestigationRun {
 	t.Helper()
 	intake := false
-	run, err := root.WithTenant(store.WithTenant(context.Background(), "tenant-a")).StartInvestigation(engine.InvestigationRequest{
+	run, err := f.StartInvestigation(engine.InvestigationRequest{
 		DomainID: domainID, Question: "which site costs more", Intake: &intake, Swarm: true, MaxRounds: 1, MaxWallMS: 60000,
 		Measures: []string{"cost"}, GroupBy: []string{"site"},
 		Records: []map[string]any{{"id": "a", "site": "x", "cost": 1}, {"id": "b", "site": "y", "cost": 2}, {"id": "c", "site": "x", "cost": 1}},
@@ -60,8 +62,8 @@ func TestPoolRunsAnotherTenantsInvestigation(t *testing.T) {
 	pool.Start(ctx)
 	defer pool.Stop()
 	defer cancel()
-	run := investigate(t, root, d.ID)
 	scoped := root.WithTenant(store.WithTenant(context.Background(), "tenant-a"))
+	run := investigate(t, scoped, d.ID)
 	for end := time.Now().Add(15 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		got, err := scoped.GetInvestigation(run.ID)
 		if err != nil {
@@ -73,6 +75,28 @@ func TestPoolRunsAnotherTenantsInvestigation(t *testing.T) {
 		if time.Now().After(end) {
 			t.Fatalf("the investigation is %s", got.Status)
 		}
+	}
+}
+
+// The run belongs to the trace of the request that started it, whoever runs it.
+func TestAQueuedInvestigationKeepsTheTraceOfItsRequest(t *testing.T) {
+	recorder := obstest.Record(t)
+	root, d := investigationFactory(t, providers.NewOffline())
+	root.UseWorkerPool()
+	ctx, request := obs.Start(store.WithTenant(context.Background(), "tenant-a"), "request")
+	investigate(t, root.WithTenant(ctx), d.ID)
+	request.End()
+	pool := New(root, 2)
+	pool.Start(context.Background())
+	defer pool.Stop()
+	for end := time.Now().Add(15 * time.Second); len(recorder.Named("investigation.run")) == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the investigation never ran")
+		}
+	}
+	run, asked := recorder.Named("investigation.run")[0], recorder.Named("request")[0]
+	if run.SpanContext.TraceID() != asked.SpanContext.TraceID() || run.Parent.SpanID() != asked.SpanContext.SpanID() {
+		t.Fatalf("the run is in trace %s under %s, and the request is %s in %s", run.SpanContext.TraceID(), run.Parent.SpanID(), asked.SpanContext.SpanID(), asked.SpanContext.TraceID())
 	}
 }
 
@@ -89,8 +113,8 @@ func TestInvestigationsLeaveAWorkerForCasesAndStopWithThePool(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	pool.Start(ctx)
-	first := investigate(t, root, d.ID)
-	investigate(t, root, d.ID)
+	first := investigate(t, scoped, d.ID)
+	investigate(t, scoped, d.ID)
 	<-stuck.entered
 	if _, err := scoped.Admit(d.ID, "sku-1", nil, ""); err != nil {
 		t.Fatal(err)
