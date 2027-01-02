@@ -108,9 +108,9 @@ func (f *Factory) EvaluateLabeledCases(domainID, actorID, casesPath, mode string
 		run.Scorecard = map[string]any{}
 	}
 	run.Scorecard["evaluator_hash"] = lock.Hash
-	n, _, _ := f.replicationPolicy(d)
 	if rate, ok := run.Scorecard["exact_match_rate"].(float64); ok {
-		run.Scorecard["replication"] = map[string]any{"n": n, "mean": rate, "worst": rate}
+		// The cases ran once, whatever the replication policy asks of other runs.
+		run.Scorecard["replication"] = map[string]any{"n": 1, "mean": rate, "worst": rate, "status": "not_run"}
 	}
 	if err := f.Store.PutEvalRun(run); err != nil {
 		return model.EvalRun{}, err

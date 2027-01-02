@@ -33,6 +33,8 @@ type LearningCurveRequest struct {
 	WorkDir      string `json:"work_dir"`
 	MutateFuture bool   `json:"mutate_future"`
 	StopAfter    int    `json:"stop_after"`
+	// OutputRoot is set by trusted callers only. WorkDir must stay inside it.
+	OutputRoot string `json:"-"`
 }
 
 type curvePoint struct {
@@ -79,7 +81,6 @@ func (f *Factory) RunLearningCurveReplay(req LearningCurveRequest) (model.Learni
 		req.Scenario = first(req.Scenario, run.Scenario)
 		req.Months = run.Months
 		req.Seed = run.Seed
-		req.WorkDir = first(req.WorkDir, run.WorkDir)
 	} else {
 		run = model.LearningCurveRun{
 			ID: ids.New("lcr"), Status: "running", Dataset: req.Dataset, Scenario: req.Scenario,
@@ -87,10 +88,15 @@ func (f *Factory) RunLearningCurveReplay(req LearningCurveRequest) (model.Learni
 			CreatedAt: f.Clock.NowISO(),
 		}
 	}
-	if req.WorkDir == "" {
-		req.WorkDir = filepath.Join(os.TempDir(), "af-learning-curve", run.ID)
+	// A resumed run may go back to its stored directory, which was checked when it started.
+	if run.WorkDir == "" || strings.TrimSpace(req.WorkDir) != "" {
+		dir, err := confinedOutput(req.OutputRoot, "af-learning-curve", req.WorkDir, run.ID)
+		if err != nil {
+			return run, err
+		}
+		run.WorkDir = dir
 	}
-	run.WorkDir = req.WorkDir
+	req.WorkDir = run.WorkDir
 	if err := os.MkdirAll(req.WorkDir, 0o755); err != nil {
 		return run, err
 	}

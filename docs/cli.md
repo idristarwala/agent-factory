@@ -106,5 +106,5 @@ Run `agent-factory --help` for the full list. A command that takes flags prints 
 | `generality [--root DIR]` | Score domain packs from different fields |
 | `learning-curve [--dataset NAME] [--scenario NAME] [--months N]` | Compare a learning copy with a frozen one over time |
 | `business-value --input FILE` | Estimate retail value from predictions |
-| `benchmark-submit --input FILE` | Write local files for a public benchmark |
+| `benchmark-submit --input FILE` | Write local files for a public benchmark, inside `AGENT_FACTORY_ALLOWED_ROOT` or the current directory |
 | `challenge-intake --path DIR` | Validate a submitted domain pack |
