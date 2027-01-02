@@ -2,6 +2,7 @@ package causal
 
 import (
 	"math"
+	"math/rand"
 	"testing"
 )
 
@@ -199,5 +200,28 @@ func TestEstimateEffectRefusesUnusableInput(t *testing.T) {
 	}
 	if _, err := EstimateEffectLag(series, "x", "y", nil, 3); err == nil {
 		t.Fatal("a lag as long as the series was accepted")
+	}
+}
+
+func TestEffectDoesNotDependOnTheTreatmentLevel(t *testing.T) {
+	rng := rand.New(rand.NewSource(5))
+	x, far, y := make([]float64, 80), make([]float64, 80), make([]float64, 80)
+	for i := range x {
+		x[i], y[i] = rng.NormFloat64(), rng.NormFloat64()
+		far[i] = x[i] + 10000
+	}
+	want, err := EstimateEffect(map[string][]float64{"x": x, "y": y}, "x", "y", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := EstimateEffect(map[string][]float64{"x": far, "y": y}, "x", "y", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(got.Estimate-want.Estimate) > 1e-5 || math.Abs(got.PValue-want.PValue) > 1e-5 {
+		t.Fatalf("shifted %#v, want %#v", got, want)
+	}
+	if _, err := EstimateEffect(map[string][]float64{"x": x, "y": y}, "x", "y", []string{"x"}); err == nil {
+		t.Fatal("the treatment was accepted as its own control")
 	}
 }

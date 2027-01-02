@@ -72,7 +72,12 @@ func (c *Client) httpClient() *http.Client {
 	if c != nil {
 		return c.Egress.Client(c.callTimeout())
 	}
-	return http.DefaultClient
+	return guardedClient()
+}
+
+// guardedClient is used when the caller gives no client. It refuses private addresses and has a timeout.
+func guardedClient() *http.Client {
+	return egress.FromEnv().Client(DefaultCallTimeout)
 }
 
 // DiscoverProtectedResource loads RFC 9728 metadata for an MCP resource URL.
@@ -93,7 +98,7 @@ func DiscoverProtectedResource(ctx context.Context, client *http.Client, resourc
 		}
 	}
 	if client == nil {
-		client = http.DefaultClient
+		client = guardedClient()
 	}
 	var last error
 	seen := map[string]bool{}
@@ -146,7 +151,7 @@ func DiscoverAuthServer(ctx context.Context, client *http.Client, issuer string)
 		return AuthServerMetadata{}, fmt.Errorf("authorization server issuer is required")
 	}
 	if client == nil {
-		client = http.DefaultClient
+		client = guardedClient()
 	}
 	for _, path := range []string{"/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"} {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, issuer+path, nil)
@@ -182,10 +187,7 @@ func (c *OAuthConfig) discover(ctx context.Context, client *Client, mcpURL strin
 	if err != nil {
 		return OAuthConfig{}, err
 	}
-	httpClient := http.DefaultClient
-	if client != nil {
-		httpClient = client.httpClient()
-	}
+	httpClient := client.httpClient()
 	resource := firstNonEmpty(cfg.Resource, mcpURL)
 	if cfg.TokenURL == "" || cfg.AuthorizationURL == "" {
 		meta, discErr := DiscoverProtectedResource(ctx, httpClient, resource, cfg.ResourceMetadataURL)
@@ -287,7 +289,7 @@ func (c *Client) StartAuthorization(ctx context.Context, redirectURL string) (Au
 	if c.OAuth == nil {
 		return AuthorizationRequest{}, fmt.Errorf("oauth config is required")
 	}
-	cfg, err := c.OAuth.discover(ctx, c, c.URL)
+	cfg, err := c.OAuthSnapshot().discover(ctx, c, c.URL)
 	if err != nil {
 		return AuthorizationRequest{}, err
 	}
@@ -344,7 +346,7 @@ func (c *Client) CompleteAuthorization(ctx context.Context, req AuthorizationReq
 	if c.OAuth == nil {
 		return fmt.Errorf("oauth config is required")
 	}
-	cfg, err := c.OAuth.discover(ctx, c, c.URL)
+	cfg, err := c.OAuthSnapshot().discover(ctx, c, c.URL)
 	if err != nil {
 		return err
 	}
@@ -390,22 +392,19 @@ func (c *Client) CompleteAuthorization(ctx context.Context, req AuthorizationReq
 	if strings.TrimSpace(parsed.AccessToken) == "" {
 		return fmt.Errorf("oauth token response missing access_token")
 	}
-	if c.oauth == nil {
-		c.oauth = &oauthState{}
-	}
-	c.oauth.mu.Lock()
-	defer c.oauth.mu.Unlock()
 	expiry := time.Now().Add(55 * time.Minute)
 	if parsed.ExpiresIn > 0 {
 		expiry = time.Now().Add(time.Duration(parsed.ExpiresIn) * time.Second)
 	}
-	c.oauth.token = oauthToken{AccessToken: parsed.AccessToken, RefreshToken: parsed.RefreshToken, Expiry: expiry}
+	token := oauthToken{AccessToken: parsed.AccessToken, RefreshToken: parsed.RefreshToken, Expiry: expiry}
+	state := c.tokenState()
+	state.mu.Lock()
+	state.token = token
 	c.OAuth.TokenURL = tokenURL
 	c.OAuth.RefreshToken = parsed.RefreshToken
 	c.OAuth.GrantType = "authorization_code"
-	if c.OnOAuthToken != nil {
-		c.OnOAuthToken(c.oauth.token.AccessToken, c.oauth.token.RefreshToken, c.oauth.token.Expiry)
-	}
+	state.mu.Unlock()
+	c.notifyToken(token)
 	return nil
 }
 

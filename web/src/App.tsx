@@ -1,10 +1,22 @@
+import { useCallback, useState } from "react";
 import { SignIn } from "./SignIn";
-import { plainPages, useAppController } from "./hooks/useAppController";
+import { plainPages, useAppController, type VisitProps } from "./hooks/useAppController";
 import { AdvancedLayout } from "./views/AdvancedLayout";
 import { PlainLayout } from "./views/PlainLayout";
 
+/**
+ * Each visit, from sign-in to sign-out or an expired session, is its own mount.
+ * Ending it drops every state value at once, and late answers to the previous
+ * person's requests have nowhere to land.
+ */
 export function App() {
-  const app = useAppController();
+  const [visit, setVisit] = useState({ number: 0, error: "" });
+  const endVisit = useCallback((error: string) => setVisit((last) => ({ number: last.number + 1, error })), []);
+  return <Visit key={visit.number} first={visit.number === 0} error={visit.error} onEnd={endVisit} />;
+}
+
+function Visit(props: VisitProps) {
+  const app = useAppController(props);
 
   if (!app.ready) {
     return (

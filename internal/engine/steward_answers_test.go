@@ -59,16 +59,34 @@ func buildMislabeled(t *testing.T, m *swarmModel, governance string) (*engine.Fa
 func TestAgentsCorrectPastAnswersTheEvidenceContradicts(t *testing.T) {
 	m := &swarmModel{check: sizeCheck}
 	f, build := buildMislabeled(t, m, "")
-	if len(build.AnswerChecks) != 3 || build.Single.Correct != build.Single.Total {
+	practice, heldOut := sidesOf(t, f, build.DomainID)
+	inUse := map[string]any{}
+	for _, item := range append(practice, heldOut...) {
+		inUse[item.ID] = item.Expected
+	}
+	// Two of the wrong answers are held back. The agents answer all five held-back
+	// cases well, but they may not correct the test that grades them.
+	if len(build.AnswerChecks) != 3 || build.Single.Total != 5 || build.Single.Correct != 3 || build.GoalMet == nil || *build.GoalMet || build.AsGiven != nil {
 		t.Fatalf("%s: %+v", build.Reason, build.AnswerChecks)
 	}
+	suspected := 0
 	for _, check := range build.AnswerChecks {
+		if inUse[check.CaseID] != check.Answer {
+			t.Fatalf("the design uses %v: %+v", inUse[check.CaseID], check)
+		}
+		if check.HeldOut {
+			suspected++
+			if check.Status != model.AnswerSuspected || check.Answer != check.Recorded || check.Suggested == check.Recorded || check.Reason == "" || check.DecidedBy != "" {
+				t.Fatalf("%+v", check)
+			}
+			continue
+		}
 		if check.Status != model.AnswerCorrected || check.Answer == check.Recorded || check.Reason == "" || check.DecidedBy == "" {
 			t.Fatalf("%+v", check)
 		}
 	}
-	if build.AsGiven == nil || build.AsGiven.Total != build.Single.Total || build.AsGiven.Correct >= build.Single.Correct {
-		t.Fatalf("as given %+v, now %+v", build.AsGiven, build.Single)
+	if suspected != 2 || !strings.Contains(build.Reason, "still count as given: 2") {
+		t.Fatalf("%d suspected: %s", suspected, build.Reason)
 	}
 	d, _ := findDomain(f, build.DomainID)
 	if d.GovernanceMode != model.GovernanceAutonomous {
@@ -107,8 +125,9 @@ func TestAPersonSettlesPastAnswersWhenApprovalIsAsked(t *testing.T) {
 	if len(build.AnswerChecks) != 3 || !strings.Contains(build.Reason, "a person has to settle: 3") {
 		t.Fatalf("%s: %+v", build.Reason, build.AnswerChecks)
 	}
-	// Until then the case neither teaches nor scores.
-	if build.Single.Total >= build.HeldOutCases {
+	// Until then a practice case neither teaches nor scores, and a held-back one
+	// counts as given: leaving it out would also change the test.
+	if build.Single.Total != build.HeldOutCases || build.Single.Correct != 3 {
 		t.Fatalf("scored %d of %d", build.Single.Total, build.HeldOutCases)
 	}
 	check := build.AnswerChecks[0]
@@ -139,7 +158,11 @@ func TestPastAnswersStandUnlessTheChecksRuleThemOut(t *testing.T) {
 				t.Fatalf("%+v", build.AnswerChecks)
 			}
 			for _, check := range build.AnswerChecks {
-				if check.Status != tt.status || check.Answer != nil {
+				want := any(nil)
+				if check.HeldOut {
+					want = check.Recorded
+				}
+				if check.Status != tt.status || check.Answer != want {
 					t.Fatalf("%+v", check)
 				}
 			}
@@ -236,28 +259,31 @@ func TestCorrectionsAreTakenBackWhenMostAnswersLookWrong(t *testing.T) {
 }
 
 func TestNoDesignIsAdoptedWithoutAComparison(t *testing.T) {
-	m := &swarmModel{designs: []string{goodDesign}, soloLimit: 50, teamLimit: 50, check: sizeCheck}
+	m := &swarmModel{designs: []string{goodDesign}, soloLimit: 50, teamLimit: 50}
 	f := stewardFactory(t, m)
-	in := engine.BuildSwarmInput{Goal: "Sort parcels", Cases: fewParcels(t), MaxRounds: 1, Governance: model.GovernanceHumanGoverned}
-	clean, err := f.BuildSwarm(context.Background(), in)
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: fewParcels(t), MaxRounds: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, heldOut := sidesOf(t, f, clean.DomainID)
-	in.Cases = relabel(in.Cases, heldOut)
-	build, err := f.BuildSwarm(context.Background(), in)
-	if err != nil || len(build.AnswerChecks) != len(heldOut) || build.AnswerChecks[0].Status != model.AnswerWaiting {
-		t.Fatalf("%s: %+v err %v", build.Reason, build.AnswerChecks, err)
-	}
-	before, _ := findDomain(f, build.DomainID)
+	_, before := sidesOf(t, f, build.DomainID)
 	// The current design now does badly on practice, and the new one does well.
 	m.soloLimit, m.teamLimit = 90, 90
 	m.designs = []string{strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 50 up.", 1)}
-	improved, err := f.ImproveSwarm(context.Background(), build.DomainID, "local")
-	if err != nil || !strings.Contains(improved.Reason, "unchanged: there are too few settled cases") {
-		t.Fatalf("%s err %v", improved.Reason, err)
+	first, err := f.ImproveSwarm(context.Background(), build.DomainID, "local")
+	if err != nil || first.Previous == nil || first.Previous.Total != len(before) {
+		t.Fatalf("%s: %+v err %v", first.Reason, first.Previous, err)
 	}
-	if after, _ := findDomain(f, build.DomainID); after.CurrentConfigurationID != before.CurrentConfigurationID {
+	practice, heldOut := sidesOf(t, f, build.DomainID)
+	if len(heldOut) != 0 || len(practice) != build.PracticeCases+build.HeldOutCases {
+		t.Fatalf("%d cases are still held back, %d practice", len(heldOut), len(practice))
+	}
+	now, _ := findDomain(f, build.DomainID)
+	// The held-back cases chose that design, so they cannot choose another.
+	again, err := f.ImproveSwarm(context.Background(), build.DomainID, "local")
+	if err != nil || !strings.Contains(again.Reason, "unchanged: the earlier held-back cases already decided an improvement") || again.Single != nil || again.TotalTokens != 0 {
+		t.Fatalf("%s err %v", again.Reason, err)
+	}
+	if after, _ := findDomain(f, build.DomainID); after.CurrentConfigurationID != now.CurrentConfigurationID {
 		t.Fatal("a design was adopted without a comparison")
 	}
 }

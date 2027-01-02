@@ -41,7 +41,7 @@ func TestDestructiveMatchingAndCost(t *testing.T) {
 	if toolLooksDestructive(d, "lookup", map[string]any{"id": "1"}) {
 		t.Fatal("lookup should not look destructive")
 	}
-	if got := actionCostUSD(model.Action{}, map[string]any{"cost_usd": 2.5}); got != 2.5 {
+	if got := actionCostUSD(map[string]any{"cost_usd": 2.5}); got != 2.5 {
 		t.Fatalf("cost = %v", got)
 	}
 }

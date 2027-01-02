@@ -8,18 +8,20 @@ import (
 
 // Forecast is a labeled point and quantile forecast.
 type Forecast struct {
-	Engine       string               `json:"engine"`
-	Model        string               `json:"model"`
-	Horizon      int                  `json:"horizon"`
-	Point        []float64            `json:"point"`
-	Quantiles    map[string][]float64 `json:"quantiles"`
-	Period       int                  `json:"period"`
-	Periods      []int                `json:"periods,omitempty"`
-	Fallback     bool                 `json:"fallback"`
-	FallbackNote string               `json:"fallback_note,omitempty"`
-	Selected     string               `json:"selected,omitempty"`
-	Reason       string               `json:"selection_reason,omitempty"`
-	Scores       map[string]float64   `json:"scores,omitempty"`
+	Engine    string               `json:"engine"`
+	Model     string               `json:"model"`
+	Horizon   int                  `json:"horizon"`
+	Point     []float64            `json:"point"`
+	Quantiles map[string][]float64 `json:"quantiles"`
+	// QuantileMethod says what the quantiles were measured on.
+	QuantileMethod string             `json:"quantile_method,omitempty"`
+	Period         int                `json:"period"`
+	Periods        []int              `json:"periods,omitempty"`
+	Fallback       bool               `json:"fallback"`
+	FallbackNote   string             `json:"fallback_note,omitempty"`
+	Selected       string             `json:"selected,omitempty"`
+	Reason         string             `json:"selection_reason,omitempty"`
+	Scores         map[string]float64 `json:"scores,omitempty"`
 }
 
 // DetectPeriod finds the dominant seasonal period by autocorrelation.
@@ -372,28 +374,29 @@ func MSTL(history []float64, horizon int, periods []int) []float64 {
 	if len(periods) == 0 {
 		periods = DetectPeriods(history)
 	}
-	season := make([]float64, len(history))
 	resid := copyFloats(history)
+	// Each period keeps its own profile, so a forecast step adds it once and
+	// at that period's phase.
+	seen := map[int]bool{}
+	var components [][]float64
 	for _, p := range periods {
-		if p < 2 || len(history) < p*2 {
+		if p < 2 || len(history) < p*2 || seen[p] {
 			continue
 		}
 		comp := seasonalMeans(resid, p)
 		for i := range resid {
-			season[i] += comp[i]
 			resid[i] -= comp[i]
 		}
+		seen[p] = true
+		components = append(components, comp[:p])
 	}
 	base := holtLinear(resid, horizon)
 	out := make([]float64, horizon)
 	n := len(history)
 	for h := 0; h < horizon; h++ {
 		s := 0.0
-		for _, p := range periods {
-			if p < 2 || n < p {
-				continue
-			}
-			s += seasonalAt(history, season, p, n+h)
+		for _, c := range components {
+			s += c[(n+h)%len(c)]
 		}
 		out[h] = base[h] + s
 	}
@@ -418,13 +421,6 @@ func seasonalMeans(values []float64, period int) []float64 {
 		out[i] = means[i%period] - mu
 	}
 	return out
-}
-
-func seasonalAt(history, season []float64, period, idx int) float64 {
-	if period < 2 || len(history) == 0 {
-		return 0
-	}
-	return season[(idx-period)%len(season)]
 }
 
 func residualQuantiles(history, point []float64, qs []float64) map[string][]float64 {

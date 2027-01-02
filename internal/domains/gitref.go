@@ -7,11 +7,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-git/go-git/v5"
@@ -203,7 +206,10 @@ func (st *resolveState) resolveGit(fromDir, ref string, depth int) (*mergedPack,
 	}
 	pinned := ""
 	if entry != nil {
-		pinned = entry.Commit
+		if !sha1RE.MatchString(entry.Commit) {
+			return nil, fmt.Errorf("extends.lock.json commit for %s must be a 40-character SHA", ref)
+		}
+		pinned = strings.ToLower(entry.Commit)
 	} else if sha1RE.MatchString(parsed.Rev) {
 		pinned = strings.ToLower(parsed.Rev)
 	}
@@ -300,6 +306,41 @@ func defaultCacheDir() string {
 	return filepath.Join(".agent-factory", "extends-cache")
 }
 
+// egressTransport applies the egress policy in force at each request, so the
+// client can be registered once and still follow the current settings.
+type egressTransport struct{}
+
+func (egressTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	policy := egress.FromEnv()
+	if err := policy.ValidateURL(req.URL); err != nil {
+		return nil, err
+	}
+	gitTransport.Lock()
+	if gitTransport.rt == nil || !reflect.DeepEqual(gitTransport.policy, policy) {
+		gitTransport.policy, gitTransport.rt = policy, policy.Client(2*time.Minute).Transport
+	}
+	rt := gitTransport.rt
+	gitTransport.Unlock()
+	return rt.RoundTrip(req)
+}
+
+var gitTransport struct {
+	sync.Mutex
+	policy egress.Policy
+	rt     http.RoundTripper
+}
+
+// installHTTPS registers the client in go-git's protocol map, which is global
+// and has no lock, so it must be written once.
+var installHTTPS = sync.OnceFunc(func() {
+	gitclient.InstallProtocol("https", githttp.NewClient(&http.Client{
+		Timeout: 2 * time.Minute, Transport: egressTransport{},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return egress.FromEnv().CheckRedirect(req, via)
+		},
+	}))
+})
+
 func (defaultFetcher) Fetch(req GitFetchRequest) (GitFetchResult, error) {
 	if req.PinnedSHA != "" {
 		if cached, ok := readCache(req.CacheDir, req.Ref, req.PinnedSHA); ok {
@@ -315,7 +356,7 @@ func (defaultFetcher) Fetch(req GitFetchRequest) (GitFetchResult, error) {
 	if err := egress.FromEnv().ValidateURL(mustParseURL(req.Ref.URL)); err != nil {
 		return GitFetchResult{}, fmt.Errorf("git extends host is not allowed: %w", err)
 	}
-	gitclient.InstallProtocol("https", githttp.NewClient(egress.FromEnv().Client(2*time.Minute)))
+	installHTTPS()
 	tmp, err := os.MkdirTemp("", "af-extends-*")
 	if err != nil {
 		return GitFetchResult{}, err
@@ -368,27 +409,53 @@ func (defaultFetcher) Fetch(req GitFetchRequest) (GitFetchResult, error) {
 	if err := wt.Checkout(&git.CheckoutOptions{Hash: *hash}); err != nil {
 		return GitFetchResult{}, err
 	}
-	dest := cachePath(req.CacheDir, req.Ref, commit)
-	if err := os.RemoveAll(dest); err != nil {
-		return GitFetchResult{}, err
-	}
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return GitFetchResult{}, err
-	}
-	if err := copyDir(tmp, dest); err != nil {
-		return GitFetchResult{}, err
-	}
-	digestDir := dest
-	if req.Ref.Subpath != "" {
-		digestDir = filepath.Join(dest, filepath.FromSlash(req.Ref.Subpath))
-	}
-	digest, err := hashDir(digestDir)
+	return storeCheckout(tmp, req.CacheDir, req.Ref, commit)
+}
+
+// cacheSwap serializes the step that puts a checkout in the shared cache.
+var cacheSwap sync.Mutex
+
+// storeCheckout copies a checkout next to its cache path and renames it into
+// place, so a reader never sees a partial copy.
+func storeCheckout(src, cacheDir string, ref GitRef, commit string) (GitFetchResult, error) {
+	dest, err := cachePath(cacheDir, ref, commit)
 	if err != nil {
 		return GitFetchResult{}, err
 	}
-	meta, _ := json.Marshal(map[string]string{"commit": commit, "digest": digest, "fetched_at": time.Now().UTC().Format(time.RFC3339)})
-	_ = os.WriteFile(dest+".meta.json", meta, 0o644)
-	return GitFetchResult{Dir: dest, Commit: commit, Digest: digest}, nil
+	parent := filepath.Dir(dest)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return GitFetchResult{}, err
+	}
+	work, err := os.MkdirTemp(parent, ".stage-*")
+	if err != nil {
+		return GitFetchResult{}, err
+	}
+	defer os.RemoveAll(work)
+	stage := filepath.Join(work, "new")
+	if err := copyDir(src, stage); err != nil {
+		return GitFetchResult{}, err
+	}
+	digest, err := hashDir(filepath.Join(stage, filepath.FromSlash(ref.Subpath)))
+	if err != nil {
+		return GitFetchResult{}, err
+	}
+	stored := GitFetchResult{Dir: dest, Commit: commit, Digest: digest}
+	cacheSwap.Lock()
+	defer cacheSwap.Unlock()
+	if cached, ok := readCache(cacheDir, ref, commit); ok && cached.Digest == digest {
+		return stored, nil
+	}
+	if err := os.Rename(dest, filepath.Join(work, "old")); err != nil && !os.IsNotExist(err) {
+		return GitFetchResult{}, err
+	}
+	if err := os.Rename(stage, dest); err != nil {
+		// Another process may have stored the same commit first.
+		if cached, ok := readCache(cacheDir, ref, commit); ok && cached.Digest == digest {
+			return stored, nil
+		}
+		return GitFetchResult{}, err
+	}
+	return stored, nil
 }
 
 func mustParseURL(raw string) *url.URL {
@@ -396,13 +463,21 @@ func mustParseURL(raw string) *url.URL {
 	return parsed
 }
 
-func cachePath(cacheDir string, ref GitRef, commit string) string {
+// cachePath is the folder for one commit. Only a full SHA is accepted, so the
+// result cannot leave cacheDir.
+func cachePath(cacheDir string, ref GitRef, commit string) (string, error) {
+	if !sha1RE.MatchString(commit) {
+		return "", fmt.Errorf("git extends commit %q is not a 40-character SHA", commit)
+	}
 	sum := sha256.Sum256([]byte(ref.URL + "//" + ref.Subpath))
-	return filepath.Join(cacheDir, hex.EncodeToString(sum[:8]), commit)
+	return filepath.Join(cacheDir, hex.EncodeToString(sum[:8]), strings.ToLower(commit)), nil
 }
 
 func readCache(cacheDir string, ref GitRef, commit string) (GitFetchResult, bool) {
-	dest := cachePath(cacheDir, ref, commit)
+	dest, err := cachePath(cacheDir, ref, commit)
+	if err != nil {
+		return GitFetchResult{}, false
+	}
 	info, err := os.Stat(dest)
 	if err != nil || !info.IsDir() {
 		return GitFetchResult{}, false

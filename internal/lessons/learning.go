@@ -3,7 +3,6 @@ package lessons
 import (
 	stdctx "context"
 	"fmt"
-	"math"
 	"sort"
 	"strings"
 
@@ -518,6 +517,18 @@ func (s *Service) ActiveLessons() []model.Lesson {
 	return out
 }
 
+// activeLessonsIn is the active lessons of one domain. A lesson never applies
+// outside its domain, so it cannot conflict there.
+func (s *Service) activeLessonsIn(domainID string) []model.Lesson {
+	var out []model.Lesson
+	for _, lesson := range s.ActiveLessons() {
+		if lesson.DomainID == domainID {
+			out = append(out, lesson)
+		}
+	}
+	return out
+}
+
 func (s *Service) PeerLessons(candidate model.Lesson) []model.Lesson {
 	all, _ := s.Host.FindDomain("lesson", candidate.DomainID)
 	var out []model.Lesson
@@ -589,7 +600,7 @@ func (s *Service) AssessLessonHeldOut(lessonID string, baseline, candidate, iden
 }
 
 func (s *Service) AssessLessonWithOptions(lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64, opts AssessOptions) (map[string]any, error) {
-	return s.AssessLessonWithOptionsCtx(liveContext(), lessonID, baseline, candidate, identicalA, identicalB, opts)
+	return s.AssessLessonWithOptionsCtx(s.gradedContext(), lessonID, baseline, candidate, identicalA, identicalB, opts)
 }
 
 func (s *Service) AssessLessonWithOptionsCtx(ctx stdctx.Context, lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64, opts AssessOptions) (map[string]any, error) {
@@ -795,12 +806,16 @@ func (s *Service) AssessPolicyLesson(ctx stdctx.Context, lesson model.Lesson, d 
 	if outHarm > 0 && policy.Strict {
 		verdict = "failed"
 		reason = "policy replay found out-of-scope regressions"
-	} else if outHarm > 0 && outHarm/math.Max(1, float64(outCases)) > policy.MaxHarmRate {
+	} else if outHarm > 0 && learning.HarmUpperBound(int(outHarm), outCases) > policy.MaxHarmRate {
 		verdict = "failed"
 		reason = "policy replay found out-of-scope harm above the declared tolerance"
 	} else if inScope >= minCases {
-		verdict = "passed_no_regressions"
+		verdict = learning.VerdictNoRegressions
 		reason = "policy lesson produced no out-of-scope regressions"
+		if outHarm > 0 {
+			verdict = learning.VerdictBoundedHarm
+			reason = "policy replay found out-of-scope regressions within the declared tolerance"
+		}
 	}
 	return map[string]any{
 		"verdict": verdict, "reason": reason, "repeats": learning.AssessRepeats, "replay": true,
@@ -893,7 +908,7 @@ func ApplyNonRegressionVerdict(result map[string]any, evaluated, minCases int, p
 		return
 	}
 	if improved > 0 && pValue <= policy.Alpha {
-		result["verdict"] = "passed_no_regressions"
+		result["verdict"] = decision.Verdict
 		result["non_regression"] = true
 		result["reason"] = decision.Reason
 		return
@@ -903,7 +918,7 @@ func ApplyNonRegressionVerdict(result map[string]any, evaluated, minCases int, p
 		result["reason"] = "gain is not significant at alpha 0.05"
 		return
 	}
-	result["verdict"] = "passed_no_regressions"
+	result["verdict"] = decision.Verdict
 	result["non_regression"] = true
 	result["reason"] = "zero_regression_policy_maintenance"
 }
@@ -928,7 +943,7 @@ func (s *Service) HeldOutCaseEligible(c model.Case, opts AssessOptions) bool {
 }
 
 func (s *Service) PreviewActivation(lessonID string, settled map[string]any, candidateRuns map[string][]any, baseline, candidate, identicalA, identicalB map[string][]float64) (map[string]any, error) {
-	return s.PreviewActivationCtx(liveContext(), lessonID, settled, candidateRuns, baseline, candidate, identicalA, identicalB)
+	return s.PreviewActivationCtx(s.gradedContext(), lessonID, settled, candidateRuns, baseline, candidate, identicalA, identicalB)
 }
 
 func (s *Service) PreviewActivationCtx(ctx stdctx.Context, lessonID string, settled map[string]any, candidateRuns map[string][]any, baseline, candidate, identicalA, identicalB map[string][]float64) (map[string]any, error) {
@@ -1154,7 +1169,7 @@ func (s *Service) ActivateLessonForceReason(lessonID, actorID string, consented 
 	if lesson.State != model.LessonUnderAssessment {
 		return model.Configuration{}, s.Host.Refuse("Activate", "lesson is not ready for activation")
 	}
-	if conflicts := learning.FindConflicts(lesson, s.ActiveLessons()); len(conflicts) > 0 {
+	if conflicts := learning.FindConflicts(lesson, s.activeLessonsIn(lesson.DomainID)); len(conflicts) > 0 {
 		return model.Configuration{}, s.Host.Refuse("Activate", "it conflicts with an active lesson")
 	}
 	overridden := ""
@@ -1304,12 +1319,11 @@ func (s *Service) WithdrawLesson(lessonID, actorID string) (map[string]any, erro
 			if getErr != nil {
 				continue
 			}
-			if action.State == model.ActionProposed || action.State == model.ActionAuthorized {
-				action.Flagged = true
-				action.FlagReason = "a lesson it used was withdrawn"
-				if err := s.Host.Save("action", action.ID, action); err != nil {
-					return nil, err
-				}
+			flagged, err := s.Host.Store().FlagUnsentAction(action.ID, "a lesson it used was withdrawn")
+			if err != nil {
+				return nil, err
+			}
+			if flagged {
 				flaggedActs = append(flaggedActs, action.ID)
 			}
 		}
@@ -1676,9 +1690,7 @@ func ActivationBlockReason(lesson model.Lesson) string {
 	if verdict == "" {
 		return "activation requires a fresh assessment of the current lesson and domain configuration"
 	}
-	switch verdict {
-	case "supports", "passed", "passed_no_regressions":
-	default:
+	if !learning.PassingAssessment(verdict) {
 		if verdict != "inconclusive" && verdict != "failed" && verdict != "fail" && verdict != "against" {
 			return "lesson assessment is " + verdict + "; activation requires a passing assessment unless force is set"
 		}

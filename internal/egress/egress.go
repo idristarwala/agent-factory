@@ -234,7 +234,25 @@ func sameOrigin(a, b *url.URL) bool {
 	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
 }
 
-// Client returns an HTTP client that enforces this policy on dial and redirects.
+// checkedTransport applies the policy to every request, the first one included.
+type checkedTransport struct {
+	policy Policy
+	next   *http.Transport
+}
+
+func (t checkedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if err := t.policy.ValidateURL(req.URL); err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, err
+	}
+	return t.next.RoundTrip(req)
+}
+
+func (t checkedTransport) CloseIdleConnections() { t.next.CloseIdleConnections() }
+
+// Client returns an HTTP client that enforces this policy on every request, dial, and redirect.
 func (p Policy) Client(timeout time.Duration) *http.Client {
 	if timeout <= 0 {
 		timeout = 15 * time.Second
@@ -244,7 +262,7 @@ func (p Policy) Client(timeout time.Duration) *http.Client {
 	transport.Proxy = http.ProxyFromEnvironment
 	return &http.Client{
 		Timeout:       timeout,
-		Transport:     transport,
+		Transport:     checkedTransport{policy: p, next: transport},
 		CheckRedirect: p.CheckRedirect,
 	}
 }

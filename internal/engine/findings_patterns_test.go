@@ -169,7 +169,7 @@ func TestPatternMonitorExpiresAndDedupsAlerts(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 3; i++ {
-		if _, err := f.AdmitCase(AdmitOptions{DomainID: d.ID, ItemID: fmt.Sprintf("live-%d", i), AutoAdvance: boolPtr(false), Metadata: map[string]any{"pattern_support": "worse"}}); err != nil {
+		if _, err := f.AdmitCase(AdmitOptions{DomainID: d.ID, ItemID: fmt.Sprintf("live-%d", i), AutoAdvance: boolPtr(false), Metadata: map[string]any{"store": "west", "pattern_support": "worse"}}); err != nil {
 			t.Fatal(err)
 		}
 	}

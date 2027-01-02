@@ -115,26 +115,66 @@ func (c *Client) bearerToken(ctx context.Context) (string, error) {
 	return c.oauthAccessToken(ctx, false)
 }
 
-func (c *Client) oauthAccessToken(ctx context.Context, force bool) (string, error) {
+// tokenState returns the shared OAuth state, creating it once under the client
+// lock. Its own lock guards the token and the fields of c.OAuth.
+func (c *Client) tokenState() *oauthState {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.oauth == nil {
 		c.oauth = &oauthState{}
 	}
-	c.oauth.mu.Lock()
-	defer c.oauth.mu.Unlock()
-	if !force && c.oauth.token.AccessToken != "" && time.Now().Before(c.oauth.token.Expiry.Add(-30*time.Second)) {
-		return c.oauth.token.AccessToken, nil
+	return c.oauth
+}
+
+// OAuthSnapshot copies the OAuth settings, including the newest refresh token.
+func (c *Client) OAuthSnapshot() *OAuthConfig {
+	if c == nil || c.OAuth == nil {
+		return nil
+	}
+	state := c.tokenState()
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	cfg := *c.OAuth
+	cfg.Scopes = append([]string{}, cfg.Scopes...)
+	return &cfg
+}
+
+// notifyToken runs without the token lock, because the hook reads the tokens back.
+func (c *Client) notifyToken(token oauthToken) {
+	if c.OnOAuthToken != nil {
+		c.OnOAuthToken(token.AccessToken, token.RefreshToken, token.Expiry)
+	}
+}
+
+func (c *Client) oauthAccessToken(ctx context.Context, force bool) (string, error) {
+	token, fetched, err := c.fetchOAuthToken(ctx, force)
+	if err != nil {
+		return "", err
+	}
+	if fetched {
+		c.notifyToken(token)
+	}
+	return token.AccessToken, nil
+}
+
+func (c *Client) fetchOAuthToken(ctx context.Context, force bool) (oauthToken, bool, error) {
+	state := c.tokenState()
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if !force && state.token.AccessToken != "" && time.Now().Before(state.token.Expiry.Add(-30*time.Second)) {
+		return state.token, false, nil
 	}
 	cfg, err := c.OAuth.resolvedFor(c)
 	if err != nil {
-		return "", err
+		return oauthToken{}, false, err
 	}
 	if cfg.TokenURL == "" {
 		cfg, err = c.OAuth.discover(ctx, c, c.URL)
 		if err != nil {
-			return "", err
+			return oauthToken{}, false, err
 		}
 	}
-	refresh := c.oauth.token.RefreshToken
+	refresh := state.token.RefreshToken
 	if refresh == "" {
 		refresh = cfg.RefreshToken
 	}
@@ -147,7 +187,7 @@ func (c *Client) oauthAccessToken(ctx context.Context, force bool) (string, erro
 		form.Set("grant_type", "refresh_token")
 		form.Set("refresh_token", refresh)
 	} else if strings.EqualFold(cfg.GrantType, "authorization_code") {
-		return "", fmt.Errorf("oauth authorization_code login is required")
+		return oauthToken{}, false, fmt.Errorf("oauth authorization_code login is required")
 	} else {
 		form.Set("grant_type", "client_credentials")
 	}
@@ -163,7 +203,7 @@ func (c *Client) oauthAccessToken(ctx context.Context, force bool) (string, erro
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.TokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return "", err
+		return oauthToken{}, false, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
@@ -173,12 +213,12 @@ func (c *Client) oauthAccessToken(ctx context.Context, force bool) (string, erro
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return oauthToken{}, false, err
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBody))
 	if resp.StatusCode >= 300 {
-		return "", fmt.Errorf("oauth token HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		return oauthToken{}, false, fmt.Errorf("oauth token HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 	var parsed struct {
 		AccessToken  string `json:"access_token"`
@@ -187,36 +227,34 @@ func (c *Client) oauthAccessToken(ctx context.Context, force bool) (string, erro
 		TokenType    string `json:"token_type"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return "", err
+		return oauthToken{}, false, err
 	}
 	if strings.TrimSpace(parsed.AccessToken) == "" {
-		return "", fmt.Errorf("oauth token response missing access_token")
+		return oauthToken{}, false, fmt.Errorf("oauth token response missing access_token")
 	}
 	expiry := time.Now().Add(55 * time.Minute)
 	if parsed.ExpiresIn > 0 {
 		expiry = time.Now().Add(time.Duration(parsed.ExpiresIn) * time.Second)
 	}
-	c.oauth.token = oauthToken{AccessToken: parsed.AccessToken, RefreshToken: parsed.RefreshToken, Expiry: expiry}
-	if c.oauth.token.RefreshToken == "" {
-		c.oauth.token.RefreshToken = refresh
+	state.token = oauthToken{AccessToken: parsed.AccessToken, RefreshToken: parsed.RefreshToken, Expiry: expiry}
+	if state.token.RefreshToken == "" {
+		state.token.RefreshToken = refresh
 	}
-	if c.OnOAuthToken != nil {
-		c.OnOAuthToken(c.oauth.token.AccessToken, c.oauth.token.RefreshToken, c.oauth.token.Expiry)
-	}
-	return parsed.AccessToken, nil
+	return state.token, true, nil
 }
 
 // ExportOAuthTokens returns the in-memory access and refresh tokens.
 func (c *Client) ExportOAuthTokens() (access, refresh string, expiry time.Time) {
-	if c == nil || c.oauth == nil {
-		if c != nil && c.OAuth != nil {
-			return "", c.OAuth.RefreshToken, time.Time{}
-		}
+	if c == nil {
 		return "", "", time.Time{}
 	}
-	c.oauth.mu.Lock()
-	defer c.oauth.mu.Unlock()
-	return c.oauth.token.AccessToken, c.oauth.token.RefreshToken, c.oauth.token.Expiry
+	state := c.tokenState()
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.token == (oauthToken{}) && c.OAuth != nil {
+		return "", c.OAuth.RefreshToken, time.Time{}
+	}
+	return state.token.AccessToken, state.token.RefreshToken, state.token.Expiry
 }
 
 // ImportOAuthTokens restores previously persisted access and refresh tokens.
@@ -224,12 +262,10 @@ func (c *Client) ImportOAuthTokens(access, refresh string, expiry time.Time) {
 	if c == nil {
 		return
 	}
-	if c.oauth == nil {
-		c.oauth = &oauthState{}
-	}
-	c.oauth.mu.Lock()
-	defer c.oauth.mu.Unlock()
-	c.oauth.token = oauthToken{AccessToken: access, RefreshToken: refresh, Expiry: expiry}
+	state := c.tokenState()
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	state.token = oauthToken{AccessToken: access, RefreshToken: refresh, Expiry: expiry}
 	if c.OAuth != nil && refresh != "" {
 		c.OAuth.RefreshToken = refresh
 	}
