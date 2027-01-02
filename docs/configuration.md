@@ -153,7 +153,7 @@ Single sign-on uses `AGENT_FACTORY_OIDC_ISSUER`, `_CLIENT_ID`, `_CLIENT_SECRET`,
 
 `agent-factory db backup --out FILE` writes a copy while the server runs. `agent-factory db retain` archives expired rows.
 
-Set how long to keep each kind of row with `AGENT_FACTORY_RETENTION_EVENTS`, `_WORK`, `_SESSIONS`, and `_IDEMPOTENCY`. Archives go to `AGENT_FACTORY_ARCHIVE_DIR` or `AGENT_FACTORY_ARCHIVE_S3_BUCKET`.
+Set how long to keep each kind of row with `AGENT_FACTORY_RETENTION_EVENTS`, `_WORK`, `_SESSIONS`, `_IDEMPOTENCY`, and `_DISCOVERY`. Archives are separated per tenant and redacted before writing to `AGENT_FACTORY_ARCHIVE_DIR` or `AGENT_FACTORY_ARCHIVE_S3_BUCKET` (S3 uploads enforce the egress policy and a bounded timeout configurable via `AGENT_FACTORY_ARCHIVE_S3_TIMEOUT`, default `60s`).
 
 ## Logs, metrics, and traces
 

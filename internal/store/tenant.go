@@ -83,7 +83,7 @@ func (s *Store) tenantPredicate(alias string) (string, []any) {
 	if alias != "" {
 		col = alias + ".tenant_id"
 	}
-	return `COALESCE(` + col + `, '') = ?`, []any{s.currentTenantID()}
+	return col + ` = ?`, []any{s.currentTenantID()}
 }
 
 // bindTenant appends the tenant predicate. hasWhere is true when query already

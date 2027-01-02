@@ -208,7 +208,7 @@ func (s *Store) PutOIDCState(id, nonce, verifier, createdAt, expiresAt string) e
 func (s *Store) TakeOIDCState(id string) (nonce, verifier, expiresAt string, err error) {
 	err = s.retryBusy(func() error {
 		nonce, verifier, expiresAt = "", "", ""
-		scanErr := s.db.QueryRow(s.q(`DELETE FROM oidc_states WHERE id = ? AND COALESCE(tenant_id, '') = ? RETURNING nonce, code_verifier, expires_at`), id, s.currentTenantID()).Scan(&nonce, &verifier, &expiresAt)
+		scanErr := s.db.QueryRow(s.q(`DELETE FROM oidc_states WHERE id = ? AND tenant_id = ? RETURNING nonce, code_verifier, expires_at`), id, s.currentTenantID()).Scan(&nonce, &verifier, &expiresAt)
 		if scanErr == sql.ErrNoRows {
 			return nil
 		}

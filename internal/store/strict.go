@@ -55,7 +55,7 @@ func (s *Store) ReserveBudget(domainID string, amount float64, limit float64) (s
 			return err
 		}
 		var spentLimit, reserved, committed float64
-		lock := `SELECT spent_limit, reserved, committed FROM budget WHERE domain_id = ? AND COALESCE(tenant_id, '') = ?`
+		lock := `SELECT spent_limit, reserved, committed FROM budget WHERE domain_id = ? AND tenant_id = ?`
 		args := []any{domainID, s.currentTenantID()}
 		if s.dialect == Postgres {
 			lock += ` FOR UPDATE`
@@ -67,7 +67,7 @@ func (s *Store) ReserveBudget(domainID string, amount float64, limit float64) (s
 			over = true
 			return nil
 		}
-		if _, err := tx.Exec(s.q(`UPDATE budget SET reserved = reserved + ? WHERE domain_id = ? AND COALESCE(tenant_id, '') = ?`), amount, domainID, s.currentTenantID()); err != nil {
+		if _, err := tx.Exec(s.q(`UPDATE budget SET reserved = reserved + ? WHERE domain_id = ? AND tenant_id = ?`), amount, domainID, s.currentTenantID()); err != nil {
 			return err
 		}
 		_, err := tx.Exec(s.q(`INSERT INTO reservations(id, domain_id, amount, status, tenant_id) VALUES (?, ?, ?, ?, ?)`), id, domainID, amount, "reserved", s.currentTenantID())
@@ -92,7 +92,7 @@ func (s *Store) RecordSpending(domainID string, amount, limit float64) error {
 		if err := s.EnsureBudget(tx, domainID, limit); err != nil {
 			return err
 		}
-		_, err := tx.Exec(s.q(`UPDATE budget SET committed = committed + ? WHERE domain_id = ? AND COALESCE(tenant_id, '') = ?`), amount, domainID, s.currentTenantID())
+		_, err := tx.Exec(s.q(`UPDATE budget SET committed = committed + ? WHERE domain_id = ? AND tenant_id = ?`), amount, domainID, s.currentTenantID())
 		return err
 	})
 }
@@ -101,7 +101,7 @@ func (s *Store) SettleBudget(reservationID string, actual *float64) error {
 	return s.Tx(func(tx *sql.Tx) error {
 		var domainID, status string
 		var amount float64
-		lock := `SELECT domain_id, amount, status FROM reservations WHERE id = ? AND COALESCE(tenant_id, '') = ?`
+		lock := `SELECT domain_id, amount, status FROM reservations WHERE id = ? AND tenant_id = ?`
 		if s.dialect == Postgres {
 			lock += ` FOR UPDATE`
 		}
@@ -112,7 +112,7 @@ func (s *Store) SettleBudget(reservationID string, actual *float64) error {
 		if err != nil {
 			return err
 		}
-		res, err := tx.Exec(s.q(`UPDATE reservations SET status = ? WHERE id = ? AND status = 'reserved' AND COALESCE(tenant_id, '') = ?`), "settled", reservationID, s.currentTenantID())
+		res, err := tx.Exec(s.q(`UPDATE reservations SET status = ? WHERE id = ? AND status = 'reserved' AND tenant_id = ?`), "settled", reservationID, s.currentTenantID())
 		if err != nil {
 			return err
 		}
@@ -130,7 +130,7 @@ func (s *Store) SettleBudget(reservationID string, actual *float64) error {
 				spent = 0
 			}
 		}
-		_, err = tx.Exec(s.q(`UPDATE budget SET reserved = reserved - ?, committed = committed + ? WHERE domain_id = ? AND COALESCE(tenant_id, '') = ?`), amount, spent, domainID, s.currentTenantID())
+		_, err = tx.Exec(s.q(`UPDATE budget SET reserved = reserved - ?, committed = committed + ? WHERE domain_id = ? AND tenant_id = ?`), amount, spent, domainID, s.currentTenantID())
 		return err
 	})
 }
@@ -139,7 +139,7 @@ func (s *Store) ReleaseBudget(reservationID string) error {
 	return s.Tx(func(tx *sql.Tx) error {
 		var domainID, status string
 		var amount float64
-		lock := `SELECT domain_id, amount, status FROM reservations WHERE id = ? AND COALESCE(tenant_id, '') = ?`
+		lock := `SELECT domain_id, amount, status FROM reservations WHERE id = ? AND tenant_id = ?`
 		if s.dialect == Postgres {
 			lock += ` FOR UPDATE`
 		}
@@ -150,7 +150,7 @@ func (s *Store) ReleaseBudget(reservationID string) error {
 		if err != nil {
 			return err
 		}
-		res, err := tx.Exec(s.q(`UPDATE reservations SET status = ? WHERE id = ? AND status = 'reserved' AND COALESCE(tenant_id, '') = ?`), "released", reservationID, s.currentTenantID())
+		res, err := tx.Exec(s.q(`UPDATE reservations SET status = ? WHERE id = ? AND status = 'reserved' AND tenant_id = ?`), "released", reservationID, s.currentTenantID())
 		if err != nil {
 			return err
 		}
@@ -161,7 +161,7 @@ func (s *Store) ReleaseBudget(reservationID string) error {
 		if n == 0 {
 			return fmt.Errorf("reservation %s is not reserved", reservationID)
 		}
-		_, err = tx.Exec(s.q(`UPDATE budget SET reserved = reserved - ? WHERE domain_id = ? AND COALESCE(tenant_id, '') = ?`), amount, domainID, s.currentTenantID())
+		_, err = tx.Exec(s.q(`UPDATE budget SET reserved = reserved - ? WHERE domain_id = ? AND tenant_id = ?`), amount, domainID, s.currentTenantID())
 		return err
 	})
 }
@@ -173,7 +173,7 @@ func (s *Store) BudgetSnapshot(domainID string, limit float64) (map[string]float
 			return err
 		}
 		var spentLimit, reserved, committed float64
-		if err := tx.QueryRow(s.q(`SELECT spent_limit, reserved, committed FROM budget WHERE domain_id = ? AND COALESCE(tenant_id, '') = ?`), domainID, s.currentTenantID()).Scan(&spentLimit, &reserved, &committed); err != nil {
+		if err := tx.QueryRow(s.q(`SELECT spent_limit, reserved, committed FROM budget WHERE domain_id = ? AND tenant_id = ?`), domainID, s.currentTenantID()).Scan(&spentLimit, &reserved, &committed); err != nil {
 			return err
 		}
 		out = map[string]float64{
@@ -203,13 +203,13 @@ func (s *Store) InsertOpenMembers(tx *sql.Tx, domainID, kind, caseID string, mem
 }
 
 func (s *Store) CloseMembers(tx *sql.Tx, caseID string) error {
-	_, err := tx.Exec(s.q(`DELETE FROM open_members WHERE case_id = ? AND COALESCE(tenant_id, '') = ?`), caseID, s.currentTenantID())
+	_, err := tx.Exec(s.q(`DELETE FROM open_members WHERE case_id = ? AND tenant_id = ?`), caseID, s.currentTenantID())
 	return err
 }
 
 func (s *Store) RecordDecision(tx *sql.Tx, proposalID, decisionID string) error {
 	var existing string
-	err := tx.QueryRow(s.q(`SELECT decision_id FROM decisions_by_proposal WHERE proposal_id = ? AND COALESCE(tenant_id, '') = ?`), proposalID, s.currentTenantID()).Scan(&existing)
+	err := tx.QueryRow(s.q(`SELECT decision_id FROM decisions_by_proposal WHERE proposal_id = ? AND tenant_id = ?`), proposalID, s.currentTenantID()).Scan(&existing)
 	if err == nil {
 		return fmt.Errorf("another person already decided this proposal; their decision stands")
 	}
@@ -286,7 +286,7 @@ func (s *Store) ClaimWork(workerID, token, now, leaseUntil string) (*model.WorkI
 		item.FencingToken = token
 		item.LeaseUntil = leaseUntil
 		item.Attempts++
-		if _, err := tx.Exec(s.q(`UPDATE work_queue SET status = ?, worker_id = ?, fencing_token = ?, lease_until = ?, attempts = ? WHERE id = ? AND COALESCE(tenant_id, '') = ?`),
+		if _, err := tx.Exec(s.q(`UPDATE work_queue SET status = ?, worker_id = ?, fencing_token = ?, lease_until = ?, attempts = ? WHERE id = ? AND tenant_id = ?`),
 			item.Status, item.WorkerID, item.FencingToken, item.LeaseUntil, item.Attempts, item.ID, s.currentTenantID()); err != nil {
 			return err
 		}
@@ -309,7 +309,7 @@ func (s *Store) CompleteWork(workID, token string, result map[string]any) (bool,
 		if err != nil || !held {
 			return err
 		}
-		n, err := s.execFencedWork(tx, `UPDATE work_queue SET status = 'done' WHERE id = ? AND COALESCE(tenant_id, '') = ? AND fencing_token = ?`, workID, s.currentTenantID(), token)
+		n, err := s.execFencedWork(tx, `UPDATE work_queue SET status = 'done' WHERE id = ? AND tenant_id = ? AND fencing_token = ?`, workID, s.currentTenantID(), token)
 		if err != nil {
 			return err
 		}
@@ -341,7 +341,7 @@ func (s *Store) FailWork(workID, token, nextAttempt string) error {
 		if err != nil || !held {
 			return err
 		}
-		n, err := s.execFencedWork(tx, `UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL, lease_until = NULL, next_attempt_at = ? WHERE id = ? AND COALESCE(tenant_id, '') = ? AND fencing_token = ?`, nextAttempt, workID, s.currentTenantID(), token)
+		n, err := s.execFencedWork(tx, `UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL, lease_until = NULL, next_attempt_at = ? WHERE id = ? AND tenant_id = ? AND fencing_token = ?`, nextAttempt, workID, s.currentTenantID(), token)
 		if err != nil {
 			return err
 		}
@@ -367,7 +367,7 @@ func (s *Store) FailWork(workID, token, nextAttempt string) error {
 func (s *Store) WorkFenceMatches(workID, token string) (bool, error) {
 	var current sql.NullString
 	var status string
-	err := s.reader().QueryRow(s.q(`SELECT fencing_token, status FROM work_queue WHERE id = ? AND COALESCE(tenant_id, '') = ?`), workID, s.currentTenantID()).Scan(&current, &status)
+	err := s.reader().QueryRow(s.q(`SELECT fencing_token, status FROM work_queue WHERE id = ? AND tenant_id = ?`), workID, s.currentTenantID()).Scan(&current, &status)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -383,7 +383,7 @@ func (s *Store) DeadLetterWork(workID, token string) error {
 		if err != nil || !held {
 			return err
 		}
-		n, err := s.execFencedWork(tx, `UPDATE work_queue SET status = 'dead', fencing_token = NULL, worker_id = NULL, lease_until = NULL WHERE id = ? AND COALESCE(tenant_id, '') = ? AND fencing_token = ?`, workID, s.currentTenantID(), token)
+		n, err := s.execFencedWork(tx, `UPDATE work_queue SET status = 'dead', fencing_token = NULL, worker_id = NULL, lease_until = NULL WHERE id = ? AND tenant_id = ? AND fencing_token = ?`, workID, s.currentTenantID(), token)
 		if err != nil {
 			return err
 		}
@@ -490,7 +490,7 @@ func (s *Store) RetryDeadWork(workID string) error {
 }
 
 func (s *Store) RecoverLeases(now string) error {
-	_, err := s.db.Exec(s.q(`UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL WHERE status = 'leased' AND lease_until IS NOT NULL AND lease_until < ? AND COALESCE(tenant_id, '') = ?`), now, s.currentTenantID())
+	_, err := s.db.Exec(s.q(`UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL WHERE status = 'leased' AND lease_until IS NOT NULL AND lease_until < ? AND tenant_id = ?`), now, s.currentTenantID())
 	return err
 }
 
@@ -530,7 +530,7 @@ func (s *Store) RenewLease(workID, token, leaseUntil string) (bool, error) {
 		if err != nil || !held {
 			return err
 		}
-		n, err := s.execFencedWork(tx, `UPDATE work_queue SET lease_until = ? WHERE id = ? AND COALESCE(tenant_id, '') = ? AND fencing_token = ? AND status = 'leased'`, leaseUntil, workID, s.currentTenantID(), token)
+		n, err := s.execFencedWork(tx, `UPDATE work_queue SET lease_until = ? WHERE id = ? AND tenant_id = ? AND fencing_token = ? AND status = 'leased'`, leaseUntil, workID, s.currentTenantID(), token)
 		if err != nil {
 			return err
 		}
@@ -610,7 +610,7 @@ func (s *Store) ConsumeStanding(tx *sql.Tx, permID string, amount float64, now s
 
 func (s *Store) HasOpenWork(caseID string) (bool, error) {
 	var n int
-	err := s.reader().QueryRow(s.q(`SELECT COUNT(*) FROM work_queue WHERE case_id = ? AND status IN ('ready', 'leased') AND COALESCE(tenant_id, '') = ?`), caseID, s.currentTenantID()).Scan(&n)
+	err := s.reader().QueryRow(s.q(`SELECT COUNT(*) FROM work_queue WHERE case_id = ? AND status IN ('ready', 'leased') AND tenant_id = ?`), caseID, s.currentTenantID()).Scan(&n)
 	return n > 0, err
 }
 
@@ -627,7 +627,7 @@ func workClaimSuffix(dialect Dialect) string {
 // only when the stored fencing token matches token. requireLeased also requires
 // status leased, which RenewLease uses.
 func (s *Store) lockHeldWork(tx *sql.Tx, workID, token string, requireLeased bool) (bool, error) {
-	query := `SELECT fencing_token, status FROM work_queue WHERE id = ? AND COALESCE(tenant_id, '') = ?`
+	query := `SELECT fencing_token, status FROM work_queue WHERE id = ? AND tenant_id = ?`
 	if s.dialect == Postgres {
 		query += ` FOR UPDATE`
 	}

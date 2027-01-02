@@ -1,0 +1,596 @@
+package store
+
+import (
+	"compress/gzip"
+	"context"
+	"database/sql"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/idristarwala/agent-factory/internal/clock"
+	"github.com/idristarwala/agent-factory/internal/egress"
+	"github.com/idristarwala/agent-factory/internal/model"
+)
+
+func storeForTenant(st *Store, tenant string) *Store {
+	return st.For(WithTenant(context.Background(), tenant))
+}
+
+func TestTenantQueriesUseIndexesSQLite(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "sargable.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer st.Close()
+
+	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	tsStr := clock.Format(now)
+	for _, tenant := range []string{"", "alpha", "beta"} {
+		ts := storeForTenant(st, tenant)
+		if err := ts.Put("case", "c-"+tenant, map[string]any{"domain_id": "d1", "state": "open", "created_at": tsStr}); err != nil {
+			t.Fatalf("put record (%q): %v", tenant, err)
+		}
+		if err := ts.AppendEvent(tsStr, "case_opened", map[string]any{"tenant": tenant}); err != nil {
+			t.Fatalf("append event (%q): %v", tenant, err)
+		}
+		if err := ts.Tx(func(tx *sql.Tx) error {
+			return ts.EnqueueWork(tx, model.WorkItem{
+				ID:        "w-" + tenant,
+				CaseID:    "c-" + tenant,
+				Kind:      "propose",
+				Status:    "ready",
+				CreatedAt: tsStr,
+			})
+		}); err != nil {
+			t.Fatalf("enqueue work (%q): %v", tenant, err)
+		}
+		if _, _, err := ts.InsertHypothesis(model.HypothesisRecord{
+			ID:              "h-" + tenant,
+			DomainID:        "d1",
+			InvestigationID: "inv-1",
+			Fingerprint:     "fp-" + tenant,
+			SnapshotHash:    "snap-1",
+			Status:          "tried",
+			CreatedAt:       tsStr,
+			UpdatedAt:       tsStr,
+		}); err != nil {
+			t.Fatalf("insert hypothesis (%q): %v", tenant, err)
+		}
+	}
+
+	// Verify query results are unchanged across named and default tenants.
+	for _, tenant := range []string{"", "alpha", "beta"} {
+		ts := storeForTenant(st, tenant)
+		rec, err := ts.Get("case", "c-"+tenant)
+		if err != nil || rec == nil {
+			t.Fatalf("expected record for tenant %q, got rec=%v err=%v", tenant, rec, err)
+		}
+		otherTenant := "beta"
+		if tenant == "beta" {
+			otherTenant = "alpha"
+		}
+		cross, err := ts.Get("case", "c-"+otherTenant)
+		if err != nil || cross != nil {
+			t.Fatalf("tenant %q unexpectedly read tenant %q record: %v %v", tenant, otherTenant, cross, err)
+		}
+		evts, err := ts.Events()
+		if err != nil || len(evts) != 1 {
+			t.Fatalf("tenant %q events: got %d err=%v", tenant, len(evts), err)
+		}
+		hyps, err := ts.ListHypotheses("d1", "inv-1")
+		if err != nil || len(hyps) != 1 || hyps[0].ID != "h-"+tenant {
+			t.Fatalf("tenant %q hypotheses: got %+v err=%v", tenant, hyps, err)
+		}
+	}
+
+	// Verify SQLite EXPLAIN QUERY PLAN uses indexes on tenant-filtered queries.
+	alpha := storeForTenant(st, "alpha")
+	qRecords, aRecords := alpha.bindTenant(`SELECT body FROM records WHERE kind = ? AND id = ?`, []any{"case", "c-alpha"}, "", true)
+	qEvents, aEvents := alpha.bindTenant(`SELECT seq, at, kind, body FROM events`, nil, "", false)
+	qWork, aWork := alpha.bindTenant(`SELECT id FROM work_queue WHERE status = 'ready'`, nil, "", true)
+	qHyp := `SELECT body FROM hypothesis_ledger WHERE tenant_id = ? AND domain_id = ?`
+	aHyp := []any{"alpha", "d1"}
+
+	checks := []struct {
+		name  string
+		query string
+		args  []any
+	}{
+		{"records_pk", qRecords, aRecords},
+		{"events_tenant_idx", qEvents, aEvents},
+		{"work_queue_tenant_idx", qWork, aWork},
+		{"hypothesis_ledger_tenant_idx", qHyp, aHyp},
+	}
+	for _, tc := range checks {
+		if strings.Contains(strings.ToUpper(tc.query), "COALESCE(TENANT_ID") {
+			t.Fatalf("%s still wraps tenant_id in COALESCE: %s", tc.name, tc.query)
+		}
+		rows, err := alpha.db.Query(`EXPLAIN QUERY PLAN `+tc.query, tc.args...)
+		if err != nil {
+			t.Fatalf("explain %s: %v", tc.name, err)
+		}
+		var details []string
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+				t.Fatalf("scan explain %s: %v", tc.name, err)
+			}
+			details = append(details, detail)
+		}
+		_ = rows.Close()
+		plan := strings.Join(details, " | ")
+		if !strings.Contains(plan, "USING INDEX") && !strings.Contains(plan, "USING COVERING INDEX") && !strings.Contains(plan, "USING PRIMARY KEY") {
+			t.Fatalf("%s did not use an index in SQLite plan: %s", tc.name, plan)
+		}
+	}
+}
+
+func TestTenantQueriesUseIndexesPostgres(t *testing.T) {
+	dsn := strings.TrimSpace(os.Getenv("DATABASE_URL"))
+	if dsn == "" {
+		t.Skip("DATABASE_URL not set")
+	}
+	st, err := Open(dsn)
+	if err != nil {
+		t.Fatalf("open postgres: %v", err)
+	}
+	defer st.Close()
+
+	tenant := fmt.Sprintf("pg-sargable-%d", time.Now().UnixNano())
+	ts := storeForTenant(st, tenant)
+	now := time.Now().UTC()
+	tsStr := clock.Format(now)
+	if err := ts.Put("case", "c-pg", map[string]any{"domain_id": "d1", "state": "open", "created_at": tsStr}); err != nil {
+		t.Fatalf("put record: %v", err)
+	}
+	if err := ts.AppendEvent(tsStr, "case_opened", map[string]any{"tenant": tenant}); err != nil {
+		t.Fatalf("append event: %v", err)
+	}
+	if err := ts.Tx(func(tx *sql.Tx) error {
+		return ts.EnqueueWork(tx, model.WorkItem{
+			ID:        "w-pg",
+			CaseID:    "c-pg",
+			Kind:      "propose",
+			Status:    "ready",
+			CreatedAt: tsStr,
+		})
+	}); err != nil {
+		t.Fatalf("enqueue work: %v", err)
+	}
+
+	tx, err := st.db.Begin()
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`SET LOCAL enable_seqscan = off`); err != nil {
+		t.Fatalf("disable seqscan: %v", err)
+	}
+
+	qRecords, aRecords := ts.bindTenant(`SELECT body FROM records WHERE kind = ? AND id = ?`, []any{"case", "c-pg"}, "", true)
+	qEvents, aEvents := ts.bindTenant(`SELECT seq, at, kind, body FROM events`, nil, "", false)
+	qWork, aWork := ts.bindTenant(`SELECT id FROM work_queue WHERE status = 'ready'`, nil, "", true)
+
+	for name, tc := range map[string]struct {
+		q string
+		a []any
+	}{
+		"records":    {qRecords, aRecords},
+		"events":     {qEvents, aEvents},
+		"work_queue": {qWork, aWork},
+	} {
+		rows, err := tx.Query(`EXPLAIN `+st.q(tc.q), tc.a...)
+		if err != nil {
+			t.Fatalf("explain %s: %v", name, err)
+		}
+		var lines []string
+		for rows.Next() {
+			var line string
+			if err := rows.Scan(&line); err != nil {
+				t.Fatalf("scan explain %s: %v", name, err)
+			}
+			lines = append(lines, line)
+		}
+		_ = rows.Close()
+		plan := strings.Join(lines, "\n")
+		if !strings.Contains(plan, "Index Scan") && !strings.Contains(plan, "Index Only Scan") && !strings.Contains(plan, "Bitmap Index Scan") {
+			t.Fatalf("postgres %s did not use an index:\n%s", name, plan)
+		}
+	}
+}
+
+func TestSwarmConcurrentWritesSQLite(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "swarm_concurrent.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer st.Close()
+
+	now := time.Now().UTC()
+	const workers = 8
+	const perWorker = 5
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, workers*perWorker*5)
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for i := 0; i < perWorker; i++ {
+				id := fmt.Sprintf("w%d-i%d", worker, i)
+				ts := clock.Format(now)
+				hyp := model.HypothesisRecord{
+					ID:              "hyp-" + id,
+					DomainID:        "dom-1",
+					InvestigationID: "inv-1",
+					Fingerprint:     "fp-" + id,
+					SnapshotHash:    "snap-1",
+					Status:          "tried",
+					CreatedAt:       ts,
+					UpdatedAt:       ts,
+				}
+				if _, _, err := st.InsertHypothesis(hyp); err != nil {
+					errCh <- fmt.Errorf("InsertHypothesis(%s): %w", id, err)
+					return
+				}
+				hyp.Status = "confirmed"
+				if err := st.UpdateHypothesis(hyp); err != nil {
+					errCh <- fmt.Errorf("UpdateHypothesis(%s): %w", id, err)
+					return
+				}
+				if err := st.PutFinding(model.InvestigationFinding{
+					ID:              "fnd-" + id,
+					InvestigationID: "inv-1",
+					DomainID:        "dom-1",
+					Round:           i + 1,
+					AuthorID:        fmt.Sprintf("agent-%d", worker),
+					Kind:            "slice",
+					ExecutionStatus: "ok",
+					CreatedAt:       ts,
+				}); err != nil {
+					errCh <- fmt.Errorf("PutFinding(%s): %w", id, err)
+					return
+				}
+				if err := st.PutRound(model.InvestigationRound{
+					ID:              "rnd-" + id,
+					InvestigationID: fmt.Sprintf("inv-%d", worker),
+					Round:           i + 1,
+					CreatedAt:       ts,
+				}); err != nil {
+					errCh <- fmt.Errorf("PutRound(%s): %w", id, err)
+					return
+				}
+				partKey := "pk-" + id
+				part := model.InvestigationPartition{
+					ID:              "part-" + id,
+					InvestigationID: "inv-1",
+					PartitionKey:    partKey,
+					Status:          "pending",
+					CreatedAt:       ts,
+					UpdatedAt:       ts,
+				}
+				if err := st.PutPartition(part); err != nil {
+					errCh <- fmt.Errorf("PutPartition(%s): %w", id, err)
+					return
+				}
+				claimed, held, err := st.ClaimPartition("inv-1", partKey, fmt.Sprintf("holder-%d", worker), "fence-"+id, time.Minute, now)
+				if err != nil || !held {
+					errCh <- fmt.Errorf("ClaimPartition(%s): held=%v err=%v", id, held, err)
+					return
+				}
+				claimed.Status = "completed"
+				if err := st.CompletePartition(claimed, "fence-"+id); err != nil {
+					errCh <- fmt.Errorf("CompletePartition(%s): %w", id, err)
+					return
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
+	}
+
+	hyps, err := st.ListHypotheses("dom-1", "inv-1")
+	if err != nil {
+		t.Fatalf("list hypotheses: %v", err)
+	}
+	if len(hyps) != workers*perWorker {
+		t.Fatalf("expected %d hypotheses, got %d", workers*perWorker, len(hyps))
+	}
+	findings, err := st.ListFindings("inv-1")
+	if err != nil {
+		t.Fatalf("list findings: %v", err)
+	}
+	if len(findings) != workers*perWorker {
+		t.Fatalf("expected %d findings, got %d", workers*perWorker, len(findings))
+	}
+}
+
+func seedDiscoveryTenantData(t *testing.T, ts *Store, prefix string, created time.Time) {
+	t.Helper()
+	tsStr := clock.Format(created)
+	secretVal := "sk-live-secret1234567890"
+	marker := "MARKED_SECRET_DISCOVERY_ARCHIVE"
+
+	if err := ts.Put("dataset_snapshot", prefix+"-snap", map[string]any{
+		"id":         prefix + "-snap",
+		"domain_id":  "d1",
+		"api_key":    secretVal,
+		"note":       "contains " + marker,
+		"created_at": tsStr,
+	}); err != nil {
+		t.Fatalf("put dataset_snapshot: %v", err)
+	}
+	if err := ts.Put("investigation_run", prefix+"-run", map[string]any{
+		"id":         prefix + "-run",
+		"domain_id":  "d1",
+		"token":      secretVal,
+		"created_at": tsStr,
+	}); err != nil {
+		t.Fatalf("put investigation_run: %v", err)
+	}
+	if _, _, err := ts.InsertHypothesis(model.HypothesisRecord{
+		ID:              prefix + "-hyp",
+		DomainID:        "d1",
+		InvestigationID: prefix + "-inv",
+		Fingerprint:     prefix + "-fp",
+		SnapshotHash:    prefix + "-sh",
+		Status:          "tried",
+		Statement:       "Authorization: Bearer " + secretVal + " " + marker,
+		CreatedAt:       tsStr,
+		UpdatedAt:       tsStr,
+	}); err != nil {
+		t.Fatalf("insert hypothesis: %v", err)
+	}
+	if err := ts.PutFinding(model.InvestigationFinding{
+		ID:              prefix + "-fnd",
+		InvestigationID: prefix + "-inv",
+		DomainID:        "d1",
+		Round:           1,
+		AuthorID:        "a1",
+		Kind:            "slice",
+		ExecutionStatus: "ok",
+		Body:            "api_key=" + secretVal,
+		CreatedAt:       tsStr,
+	}); err != nil {
+		t.Fatalf("put finding: %v", err)
+	}
+	if err := ts.PutRound(model.InvestigationRound{
+		ID:              prefix + "-rnd",
+		InvestigationID: prefix + "-inv",
+		Round:           1,
+		CriticReason:    marker,
+		CreatedAt:       tsStr,
+	}); err != nil {
+		t.Fatalf("put round: %v", err)
+	}
+	if err := ts.PutPartition(model.InvestigationPartition{
+		ID:              prefix + "-part",
+		InvestigationID: prefix + "-inv",
+		PartitionKey:    prefix + "-pk",
+		Status:          "completed",
+		Error:           "password=" + secretVal,
+		CreatedAt:       tsStr,
+		UpdatedAt:       tsStr,
+	}); err != nil {
+		t.Fatalf("put partition: %v", err)
+	}
+	if _, err := ts.db.Exec(ts.q(`INSERT INTO observation_archive(id, case_id, domain_id, content_hash, body, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?)`),
+		prefix+"-obs", "c1", "d1", prefix+"-ch", fmt.Sprintf(`{"secret":%q,"text":"%s"}`, secretVal, marker), tsStr, ts.currentTenantID()); err != nil {
+		t.Fatalf("insert observation_archive: %v", err)
+	}
+}
+
+func readGzipFile(t *testing.T, path string) string {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("open archive %s: %v", path, err)
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatalf("gzip reader %s: %v", path, err)
+	}
+	defer gz.Close()
+	raw, err := io.ReadAll(gz)
+	if err != nil {
+		t.Fatalf("read gzip %s: %v", path, err)
+	}
+	return string(raw)
+}
+
+func TestRetainDiscoveryTablesTenantIsolatedAndRedacted(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "retain_discovery.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer st.Close()
+
+	now := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
+	oldTime := now.Add(-48 * time.Hour)
+	freshTime := now.Add(-2 * time.Hour)
+
+	alpha := storeForTenant(st, "alpha")
+	beta := storeForTenant(st, "beta")
+	seedDiscoveryTenantData(t, alpha, "a-old", oldTime)
+	seedDiscoveryTenantData(t, alpha, "a-fresh", freshTime)
+	seedDiscoveryTenantData(t, beta, "b-old", oldTime)
+
+	archiveDir := t.TempDir()
+	policy := RetentionPolicy{
+		DiscoveryTTL: 24 * time.Hour,
+		ArchiveDir:   archiveDir,
+	}
+	results, err := alpha.Retain(policy, now)
+	if err != nil {
+		t.Fatalf("retain alpha: %v", err)
+	}
+
+	byKind := map[string]ArchiveResult{}
+	for _, r := range results {
+		byKind[r.Kind] = r
+	}
+	expectedKinds := []string{
+		"dataset_snapshot",
+		"investigation_run",
+		"hypothesis_ledger",
+		"investigation_findings",
+		"investigation_rounds",
+		"investigation_partitions",
+		"observation_archive",
+	}
+	for _, kind := range expectedKinds {
+		res, ok := byKind[kind]
+		if !ok || res.Rows != 1 {
+			t.Fatalf("expected 1 archived row for %s, got %+v", kind, res)
+		}
+		if res.TenantID != "alpha" {
+			t.Fatalf("expected tenant alpha on %s result, got %q", kind, res.TenantID)
+		}
+		expectedDir := filepath.Join(archiveDir, "alpha")
+		if filepath.Dir(res.Destination) != expectedDir {
+			t.Fatalf("expected archive under %s, got %s", expectedDir, res.Destination)
+		}
+		content := readGzipFile(t, res.Destination)
+		if strings.Contains(content, "sk-live-secret1234567890") || strings.Contains(content, "MARKED_SECRET_DISCOVERY_ARCHIVE") {
+			t.Fatalf("archive %s leaked unredacted secret: %s", kind, content)
+		}
+		if !strings.Contains(content, "[redacted]") {
+			t.Fatalf("archive %s missing [redacted] marker: %s", kind, content)
+		}
+	}
+
+	// Verify alpha's old rows are gone and fresh rows remain.
+	if got, _ := alpha.Get("dataset_snapshot", "a-old-snap"); got != nil {
+		t.Fatalf("expected alpha old dataset_snapshot pruned")
+	}
+	if got, _ := alpha.Get("dataset_snapshot", "a-fresh-snap"); got == nil {
+		t.Fatalf("expected alpha fresh dataset_snapshot preserved")
+	}
+	if hyps, _ := alpha.ListHypotheses("d1", ""); len(hyps) != 1 || hyps[0].ID != "a-fresh-hyp" {
+		t.Fatalf("expected only alpha fresh hypothesis preserved, got %+v", hyps)
+	}
+
+	// Verify beta's old rows are completely untouched.
+	if got, _ := beta.Get("dataset_snapshot", "b-old-snap"); got == nil {
+		t.Fatalf("beta dataset_snapshot should not be touched by alpha retention")
+	}
+	if hyps, _ := beta.ListHypotheses("d1", ""); len(hyps) != 1 || hyps[0].ID != "b-old-hyp" {
+		t.Fatalf("beta hypothesis_ledger should not be touched by alpha retention: %+v", hyps)
+	}
+	if fnds, _ := beta.ListFindings("b-old-inv"); len(fnds) != 1 {
+		t.Fatalf("beta investigation_findings should not be touched: %+v", fnds)
+	}
+}
+
+func TestPutS3ObjectEgressAndTimeout(t *testing.T) {
+	t.Setenv("AWS_ACCESS_KEY_ID", "test-access")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
+	t.Setenv(egress.AllowlistEnv, "")
+
+	// 1. Default egress policy refuses loopback endpoints.
+	blockedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer blockedSrv.Close()
+
+	err := putS3Object(RetentionPolicy{
+		S3Bucket:   "archive-bucket",
+		S3Endpoint: blockedSrv.URL,
+		S3Region:   "us-east-1",
+		S3Timeout:  time.Second,
+	}, "alpha/events.jsonl.gz", []byte("payload"))
+	if err == nil || !strings.Contains(err.Error(), "egress") {
+		t.Fatalf("expected egress refusal for loopback S3 endpoint, got %v", err)
+	}
+
+	// 2. Allowlisted server receives tenant-separated key and redacted payload.
+	var gotPath string
+	var gotBody []byte
+	okSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotBody, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer okSrv.Close()
+
+	loopback := egress.LoopbackForTest()
+	st, err := Open(filepath.Join(t.TempDir(), "s3_retain.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer st.Close()
+	now := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
+	tenantStore := storeForTenant(st, "acme")
+	if err := tenantStore.Put("dataset_snapshot", "snap-1", map[string]any{
+		"api_key":    "sk-secret-value-999999",
+		"created_at": clock.Format(now.Add(-48 * time.Hour)),
+	}); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	results, err := tenantStore.Retain(RetentionPolicy{
+		DiscoveryTTL:   24 * time.Hour,
+		S3Bucket:       "archive-bucket",
+		S3Prefix:       "prod",
+		S3Endpoint:     okSrv.URL,
+		S3Region:       "us-east-1",
+		S3Timeout:      2 * time.Second,
+		S3EgressPolicy: &loopback,
+	}, now)
+	if err != nil {
+		t.Fatalf("retain s3: %v", err)
+	}
+	if !strings.Contains(gotPath, "/archive-bucket/prod/acme/dataset_snapshot-") {
+		t.Fatalf("expected tenant-partitioned S3 key, got path %q (results=%+v)", gotPath, results)
+	}
+	gz, err := gzip.NewReader(strings.NewReader(string(gotBody)))
+	if err != nil {
+		t.Fatalf("gzip reader: %v", err)
+	}
+	plain, _ := io.ReadAll(gz)
+	_ = gz.Close()
+	if strings.Contains(string(plain), "sk-secret-value-999999") {
+		t.Fatalf("S3 payload leaked secret: %s", string(plain))
+	}
+
+	// 3. Stalled S3 server fails within S3Timeout instead of hanging.
+	unblock := make(chan struct{})
+	stalledSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-unblock:
+		case <-r.Context().Done():
+		}
+	}))
+	defer func() {
+		close(unblock)
+		stalledSrv.Close()
+	}()
+
+	start := time.Now()
+	err = putS3Object(RetentionPolicy{
+		S3Bucket:       "archive-bucket",
+		S3Endpoint:     stalledSrv.URL,
+		S3Region:       "us-east-1",
+		S3Timeout:      150 * time.Millisecond,
+		S3EgressPolicy: &loopback,
+	}, "acme/stalled.jsonl.gz", []byte("payload"))
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatalf("expected timeout error from stalled S3 server")
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("stalled S3 upload took %v, expected <= 2s", elapsed)
+	}
+}

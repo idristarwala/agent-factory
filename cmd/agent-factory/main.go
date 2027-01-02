@@ -438,7 +438,11 @@ func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTar
 }
 
 func runRetentionLoop(st *store.Store, stop <-chan struct{}) {
-	ticker := time.NewTicker(time.Hour)
+	runRetentionLoopWithConfig(st, stop, time.Hour, store.RetentionFromEnv, nil)
+}
+
+func runRetentionLoopWithConfig(st *store.Store, stop <-chan struct{}, interval time.Duration, policyFn func() store.RetentionPolicy, onTick func(error)) {
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	holder := fmt.Sprintf("retain-%d", os.Getpid())
 	fence := fmt.Sprintf("retain-%d-%d", os.Getpid(), time.Now().UnixNano())
@@ -451,13 +455,20 @@ func runRetentionLoop(st *store.Store, stop <-chan struct{}) {
 			_, held, err := st.AcquireLease("retention", holder, fence, 2*time.Minute, time.Now().UTC())
 			if err != nil {
 				slog.Error("retention lease failed", "err", err)
+				if onTick != nil {
+					onTick(err)
+				}
 				continue
 			}
 			if !held {
 				continue
 			}
-			if _, err := st.Retain(store.RetentionFromEnv(), time.Now().UTC()); err != nil {
+			_, err = st.Retain(policyFn(), time.Now().UTC())
+			if err != nil {
 				slog.Error("retention failed", "err", err)
+			}
+			if onTick != nil {
+				onTick(err)
 			}
 		}
 	}
