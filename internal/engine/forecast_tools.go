@@ -369,7 +369,7 @@ type moduleDesc struct {
 func codeModeModuleDescriptions() []moduleDesc {
 	return []moduleDesc{
 		{name: "stats", purpose: "Built-in Starlark statistics module (stats.mean, stats.stdev, stats.welch_t, stats.mann_whitney, stats.binomial, stats.sign_test)."},
-		{name: "pattern", purpose: "Built-in Starlark pattern module (pattern.cusum, pattern.ewma, pattern.stl, pattern.acf, pattern.granger, pattern.rca)."},
+		{name: "pattern", purpose: "Built-in Starlark pattern module (pattern.score_anomalies, pattern.score_subsequences, pattern.vus, pattern.detect_changepoints, pattern.discover_causal_graph, pattern.estimate_causal_effect, pattern.localize_multidim_rca)."},
 		{name: "retail", purpose: "Built-in Starlark retail analytics module (retail.phantom_inventory, retail.safety_stock, retail.perishable_spoilage, retail.cohort_retention, retail.rfm_clv, retail.case_pack_mismatch, retail.space_elasticity, retail.kmeans, retail.knn_peer_residuals, retail.mahalanobis_outliers)."},
 		{name: "text", purpose: "Built-in Starlark PII-gated free-text module (text.redact_and_fence, text.ngram_lift, text.emerging_phrases, text.theme_clusters)."},
 	}
