@@ -161,6 +161,7 @@ func (f *Factory) scratchEvalFactory(d model.Domain, mode string) (*Factory, fun
 			cleanup()
 			return nil, nil, cfgErr
 		}
+		//invariant:allow strictwrites -- copies the configuration unchanged into a scratch store
 		if err := scratch.save("configuration", cfg.ID, cfg); err != nil {
 			cleanup()
 			return nil, nil, err

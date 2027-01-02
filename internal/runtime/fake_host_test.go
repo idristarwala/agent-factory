@@ -104,6 +104,15 @@ func (h *fakeHost) WorkFenceMatches(workID, token string) (bool, error) {
 }
 func (h *fakeHost) PendingDeferred(caseID string) bool   { return h.pending }
 func (h *fakeHost) SentActions() ([]model.Action, error) { return h.actions, nil }
+func (h *fakeHost) InterruptAction(actionID string, receipt model.Receipt) error {
+	for _, action := range h.actions {
+		if action.ID == actionID {
+			action.State = model.ActionUnknown
+			_ = h.Save("action", action.ID, action)
+		}
+	}
+	return h.Save("receipt", receipt.ID, receipt)
+}
 func (h *fakeHost) GetCase(id string) (model.Case, error) {
 	c, ok := h.cases[id]
 	if !ok {

@@ -75,12 +75,8 @@ func (r *Runner) Recover() error {
 		if live[action.CaseID] {
 			continue
 		}
-		action.State = model.ActionUnknown
-		if err := r.host.Save("action", action.ID, action); err != nil {
-			return err
-		}
 		receipt := model.Receipt{ID: ids.New("rcp"), ActionID: action.ID, Outcome: model.ReceiptUnknown, Proof: "restart: left as being sent", RecordedAt: r.host.NowISO()}
-		if err := r.host.Save("receipt", receipt.ID, receipt); err != nil {
+		if err := r.host.InterruptAction(action.ID, receipt); err != nil {
 			return err
 		}
 	}

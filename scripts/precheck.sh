@@ -226,6 +226,11 @@ routedef_check() {
   git diff --exit-code internal/api/routedef_table.go
 }
 
+leak_test() {
+  python3 benchmarks/integrity/fixtures.py || return 1
+  python3 -m unittest discover -s benchmarks/integrity/tests
+}
+
 govulncheck_run() {
   "$GO_BIN" install golang.org/x/vuln/cmd/govulncheck@latest || return 1
   local bin
@@ -470,6 +475,9 @@ run_step "routedef table" routedef_check
 
 # ci-step: docs/python3 scripts/check_store_all.py
 run_step "store All list" python3 scripts/check_store_all.py
+
+# ci-step: docs/benchmark leak test
+run_step "benchmark leak test" leak_test
 
 # ci-step: docs/OpenAPI document matches generator
 run_step "OpenAPI document" openapi_check

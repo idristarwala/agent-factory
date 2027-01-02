@@ -241,21 +241,9 @@ func (s *Service) Reopen(caseID, reason string) (model.Case, error) {
 	if c.Condition != model.CaseCompleted {
 		return c, s.Host.Refuse("reopen", "only a completed case can be reopened")
 	}
-	var reopened *model.Decision
-	if c.DecisionID != "" {
-		c.HistoryDecisionIDs = append(append([]string{}, c.HistoryDecisionIDs...), c.DecisionID)
-		raw, err := s.Host.Store().Get("decision", c.DecisionID)
-		if err != nil {
-			return c, err
-		}
-		if raw != nil {
-			dec, err := decode[model.Decision](raw)
-			if err != nil {
-				return c, err
-			}
-			dec.Reopened = true
-			reopened = &dec
-		}
+	reopened := c.DecisionID
+	if reopened != "" {
+		c.HistoryDecisionIDs = append(append([]string{}, c.HistoryDecisionIDs...), reopened)
 	}
 	c.Condition = model.CaseInProgress
 	if c.SnapshotID != "" {
@@ -275,9 +263,20 @@ func (s *Service) Reopen(caseID, reason string) (model.Case, error) {
 			held = err
 			return err
 		}
-		if reopened != nil {
-			if err := s.Host.Store().PutTx(tx, "decision", reopened.ID, *reopened); err != nil {
+		if reopened != "" {
+			raw, err := s.Host.Store().GetTxForUpdate(tx, "decision", reopened)
+			if err != nil {
 				return err
+			}
+			if raw != nil {
+				dec, err := decode[model.Decision](raw)
+				if err != nil {
+					return err
+				}
+				dec.Reopened = true
+				if err := s.Host.Store().PutTx(tx, "decision", dec.ID, dec); err != nil {
+					return err
+				}
 			}
 		}
 		if err := s.Host.Store().PutTx(tx, "case", c.ID, c); err != nil {

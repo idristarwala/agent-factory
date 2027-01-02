@@ -826,10 +826,7 @@ func (s *Store) ActivateConfiguration(domain model.Domain, lesson model.Lesson, 
 		if err := s.PutTx(tx, "lesson", lesson.ID, lesson); err != nil {
 			return err
 		}
-		if err := s.PutTx(tx, "configuration", config.ID, config); err != nil {
-			return err
-		}
-		return s.PutTx(tx, "domain", domain.ID, domain)
+		return s.putInForceTx(tx, domain, config)
 	})
 }
 
