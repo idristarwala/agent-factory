@@ -50,12 +50,12 @@ func (s *Store) recordKey(id string) string {
 }
 
 func (s *Store) GetStream(id string) (*model.DurableStream, error) {
-	query, args := s.bindTenant(`SELECT id, content_type, closed, next_seq, created_at, closed_at FROM durable_streams WHERE id = ?`, []any{s.streamKey(id)}, "", true)
+	query, args := s.bindTenant(`SELECT id, content_type, closed, next_seq, created_at, closed_at, pruned_through FROM durable_streams WHERE id = ?`, []any{s.streamKey(id)}, "", true)
 	row := s.reader().QueryRow(s.q(query), args...)
 	var rec model.DurableStream
 	var closed int
 	var closedAt sql.NullString
-	if err := row.Scan(&rec.ID, &rec.ContentType, &closed, &rec.NextSeq, &rec.CreatedAt, &closedAt); err != nil {
+	if err := row.Scan(&rec.ID, &rec.ContentType, &closed, &rec.NextSeq, &rec.CreatedAt, &closedAt, &rec.PrunedThrough); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
@@ -146,6 +146,14 @@ func (s *Store) CloseStream(id, at string) error {
 	return err
 }
 
+// ReopenStream lets a stream take messages again, for a case that goes on.
+func (s *Store) ReopenStream(id string) error {
+	return s.retryBusy(func() error {
+		_, err := s.db.Exec(s.q(`UPDATE durable_streams SET closed = 0, closed_at = NULL WHERE id = ? AND closed = 1 AND tenant_id = ?`), s.streamKey(id), s.currentTenantID())
+		return err
+	})
+}
+
 func (s *Store) ListStreamMessages(streamID string, afterSeq int64, limit int) ([]model.StreamMessage, error) {
 	if limit <= 0 {
 		limit = 1000
@@ -177,118 +185,147 @@ func (s *Store) ListStreamMessages(streamID string, afterSeq int64, limit int) (
 }
 
 func (s *Store) AppendStream(streamID string, body []byte, prod model.StreamAppend) (model.StreamAppendResult, error) {
+	if err := s.refuseTopic(streamID, body); err != nil {
+		return model.StreamAppendResult{}, err
+	}
 	var result model.StreamAppendResult
 	err := s.Tx(func(tx *sql.Tx) error {
-		var contentType string
-		var closed int
-		var nextSeq int64
-		lock := `SELECT content_type, closed, next_seq FROM durable_streams WHERE id = ? AND tenant_id = ?`
-		if s.dialect == Postgres {
-			lock += ` FOR UPDATE`
-		}
-		if err := tx.QueryRow(s.q(lock), s.streamKey(streamID), s.currentTenantID()).Scan(&contentType, &closed, &nextSeq); err != nil {
-			if err == sql.ErrNoRows {
-				return fmt.Errorf("stream not found")
-			}
-			return err
-		}
-		result.ContentType = contentType
-		result.Closed = closed != 0
-
-		if prod.HasProducer {
-			dup, stale, gap, expected, lastSeq, epoch, checkErr := s.checkProducerTx(tx, streamID, prod)
-			if checkErr != nil {
-				return checkErr
-			}
-			result.ProducerEpoch = epoch
-			result.ProducerSeq = lastSeq
-			if stale {
-				result.StaleEpoch = true
-				return fmt.Errorf("stale producer epoch")
-			}
-			if gap {
-				result.SeqGap = true
-				result.ExpectedSeq = expected
-				result.ReceivedSeq = prod.Seq
-				return fmt.Errorf("producer sequence gap")
-			}
-			if dup {
-				result.Duplicate = true
-				result.NextOffset = FormatStreamOffset(nextSeq - 1)
-				return nil
-			}
-		}
-
-		if closed != 0 {
-			if prod.Close && len(body) == 0 {
-				result.Closed = true
-				result.NextOffset = FormatStreamOffset(nextSeq - 1)
-				result.Duplicate = true
-				return nil
-			}
-			return fmt.Errorf("stream closed")
-		}
-
-		if len(body) == 0 && !prod.Close {
-			return fmt.Errorf("empty body")
-		}
-
-		if len(body) > 0 {
-			offset := FormatStreamOffset(nextSeq)
-			at := prod.At
-			if at == "" {
-				at = clock.Format(clock.Real{}.Now().UTC())
-			}
-			var producerID any
-			var epoch any
-			var seq any
-			if prod.HasProducer {
-				producerID = prod.ProducerID
-				epoch = prod.Epoch
-				seq = prod.Seq
-			}
-			if _, err := tx.Exec(s.q(`INSERT INTO stream_messages(stream_id, seq, offset_token, body, created_at, producer_id, producer_epoch, producer_seq, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-				s.streamKey(streamID), nextSeq, offset, string(body), at, producerID, epoch, seq, s.currentTenantID()); err != nil {
-				return err
-			}
-			nextSeq++
-			if _, err := tx.Exec(s.q(`UPDATE durable_streams SET next_seq = ? WHERE id = ? AND tenant_id = ?`), nextSeq, s.streamKey(streamID), s.currentTenantID()); err != nil {
-				return err
-			}
-		}
-
-		if prod.HasProducer {
-			if err := s.upsertProducerTx(tx, streamID, prod); err != nil {
-				return err
-			}
-			result.ProducerEpoch = prod.Epoch
-			result.ProducerSeq = prod.Seq
-		}
-
-		if prod.Close {
-			at := prod.At
-			if at == "" {
-				at = clock.Format(clock.Real{}.Now().UTC())
-			}
-			if _, err := tx.Exec(s.q(`UPDATE durable_streams SET closed = 1, closed_at = ? WHERE id = ? AND tenant_id = ?`), at, s.streamKey(streamID), s.currentTenantID()); err != nil {
-				return err
-			}
-			if prod.HasProducer {
-				if _, err := tx.Exec(s.q(`UPDATE stream_producers SET closed = 1 WHERE stream_id = ? AND producer_id = ? AND tenant_id = ?`), s.streamKey(streamID), prod.ProducerID, s.currentTenantID()); err != nil {
-					return err
-				}
-			}
-			result.Closed = true
-		}
-
-		result.NextOffset = FormatStreamOffset(nextSeq - 1)
-		return nil
+		result = model.StreamAppendResult{}
+		return s.appendStreamTx(tx, streamID, body, prod, &result)
 	})
 	if err == nil && !result.Duplicate {
 		s.Notify("stream", streamID)
 		s.Notify("token", streamID)
 	}
 	return result, err
+}
+
+func (s *Store) appendStreamTx(tx *sql.Tx, streamID string, body []byte, prod model.StreamAppend, result *model.StreamAppendResult) error {
+	var contentType string
+	var closed int
+	var nextSeq int64
+	lock := `SELECT content_type, closed, next_seq FROM durable_streams WHERE id = ? AND tenant_id = ?`
+	if s.dialect == Postgres {
+		lock += ` FOR UPDATE`
+	}
+	if err := tx.QueryRow(s.q(lock), s.streamKey(streamID), s.currentTenantID()).Scan(&contentType, &closed, &nextSeq); err != nil {
+		if err == sql.ErrNoRows {
+			return fmt.Errorf("stream not found")
+		}
+		return err
+	}
+	result.ContentType = contentType
+	result.Closed = closed != 0
+
+	if prod.HasProducer {
+		dup, stale, gap, expected, lastSeq, epoch, checkErr := s.checkProducerTx(tx, streamID, prod)
+		if checkErr != nil {
+			return checkErr
+		}
+		result.ProducerEpoch = epoch
+		result.ProducerSeq = lastSeq
+		if stale {
+			result.StaleEpoch = true
+			return fmt.Errorf("stale producer epoch")
+		}
+		if gap {
+			result.SeqGap = true
+			result.ExpectedSeq = expected
+			result.ReceivedSeq = prod.Seq
+			return fmt.Errorf("producer sequence gap")
+		}
+		if dup {
+			result.Duplicate = true
+			result.NextOffset = FormatStreamOffset(nextSeq - 1)
+			return nil
+		}
+	}
+
+	if prod.MessageID != "" {
+		var seq int64
+		err := tx.QueryRow(s.q(`SELECT seq FROM stream_messages WHERE tenant_id = ? AND stream_id = ? AND message_id = ?`), s.currentTenantID(), s.streamKey(streamID), prod.MessageID).Scan(&seq)
+		if err == nil {
+			result.Duplicate, result.NextOffset = true, FormatStreamOffset(seq)
+			return nil
+		}
+		if err != sql.ErrNoRows {
+			return err
+		}
+	}
+
+	if closed != 0 && prod.BoardSeq == 0 {
+		if prod.Close && len(body) == 0 {
+			result.Closed = true
+			result.NextOffset = FormatStreamOffset(nextSeq - 1)
+			result.Duplicate = true
+			return nil
+		}
+		return fmt.Errorf("stream closed")
+	}
+
+	if len(body) == 0 && !prod.Close {
+		return fmt.Errorf("empty body")
+	}
+	if prod.Tail != nil && *prod.Tail != nextSeq-1 {
+		return ErrStreamMoved
+	}
+	if prod.DeadlineAt != "" {
+		at := model.StreamDeadline{ID: prod.DeadlineAt + " " + streamID + " " + FormatStreamOffset(nextSeq), StreamID: streamID, DeadlineAt: prod.DeadlineAt}
+		if err := s.PutTx(tx, streamDeadlineKind, at.ID, at); err != nil {
+			return err
+		}
+	}
+
+	if len(body) > 0 {
+		offset := FormatStreamOffset(nextSeq)
+		at := prod.At
+		if at == "" {
+			at = clock.Format(clock.Real{}.Now().UTC())
+		}
+		var producerID any
+		var epoch any
+		var seq any
+		if prod.HasProducer {
+			producerID = prod.ProducerID
+			epoch = prod.Epoch
+			seq = prod.Seq
+		}
+		if _, err := tx.Exec(s.q(`INSERT INTO stream_messages(stream_id, seq, offset_token, body, created_at, producer_id, producer_epoch, producer_seq, tenant_id, message_id, board_seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+			s.streamKey(streamID), nextSeq, offset, string(body), at, producerID, epoch, seq, s.currentTenantID(), prod.MessageID, prod.BoardSeq); err != nil {
+			return err
+		}
+		nextSeq++
+		if _, err := tx.Exec(s.q(`UPDATE durable_streams SET next_seq = ? WHERE id = ? AND tenant_id = ?`), nextSeq, s.streamKey(streamID), s.currentTenantID()); err != nil {
+			return err
+		}
+	}
+
+	if prod.HasProducer {
+		if err := s.upsertProducerTx(tx, streamID, prod); err != nil {
+			return err
+		}
+		result.ProducerEpoch = prod.Epoch
+		result.ProducerSeq = prod.Seq
+	}
+
+	if prod.Close {
+		at := prod.At
+		if at == "" {
+			at = clock.Format(clock.Real{}.Now().UTC())
+		}
+		if _, err := tx.Exec(s.q(`UPDATE durable_streams SET closed = 1, closed_at = ? WHERE id = ? AND tenant_id = ?`), at, s.streamKey(streamID), s.currentTenantID()); err != nil {
+			return err
+		}
+		if prod.HasProducer {
+			if _, err := tx.Exec(s.q(`UPDATE stream_producers SET closed = 1 WHERE stream_id = ? AND producer_id = ? AND tenant_id = ?`), s.streamKey(streamID), prod.ProducerID, s.currentTenantID()); err != nil {
+				return err
+			}
+		}
+		result.Closed = true
+	}
+
+	result.NextOffset = FormatStreamOffset(nextSeq - 1)
+	return nil
 }
 
 func (s *Store) checkProducerTx(tx *sql.Tx, streamID string, prod model.StreamAppend) (dup, stale, gap bool, expected, lastSeq, epoch int64, err error) {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 )
 
@@ -18,8 +19,55 @@ var keys = map[string]bool{
 
 // Key reports whether name holds an answer that only the scorer may read.
 func Key(name string) bool {
-	name = strings.ToLower(strings.TrimSpace(name))
-	return keys[strings.NewReplacer("-", "_", " ", "_").Replace(name)]
+	return keys[normal(name)]
+}
+
+func normal(name string) string {
+	return strings.NewReplacer("-", "_", " ", "_").Replace(strings.ToLower(strings.TrimSpace(name)))
+}
+
+// heldOut names more fields that must not leave the domain that holds them back.
+// The data of an evaluated system may have such a column for another reason, so Key
+// leaves them alone.
+var heldOut = regexp.MustCompile(`^(holdout|holdout_labels?|holdout_records|sealed_labels?)$`)
+
+// Find returns the first answer key or held-out field at any depth of a JSON
+// document, also inside text that is itself JSON. It refuses a document it cannot
+// parse.
+func Find(raw []byte) (string, error) {
+	v, err := decode(raw)
+	if err != nil {
+		return "", err
+	}
+	return find(v), nil
+}
+
+func find(v any) string {
+	switch t := v.(type) {
+	case map[string]any:
+		for name, item := range t {
+			if Key(name) || heldOut.MatchString(normal(name)) {
+				return name
+			}
+			if inner := find(item); inner != "" {
+				return inner
+			}
+		}
+	case []any:
+		for _, item := range t {
+			if inner := find(item); inner != "" {
+				return inner
+			}
+		}
+	case string:
+		text := strings.TrimSpace(t)
+		if strings.HasPrefix(text, "{") || strings.HasPrefix(text, "[") || strings.HasPrefix(text, `"`) {
+			if inner, err := decode([]byte(text)); err == nil {
+				return find(inner)
+			}
+		}
+	}
+	return ""
 }
 
 // Strip returns a copy of v without sealed keys at any depth.

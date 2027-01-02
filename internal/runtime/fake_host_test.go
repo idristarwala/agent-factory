@@ -8,9 +8,13 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/internal/streams"
 )
 
 type fakeHost struct {
+	bus               *streams.Bus
+	cutoff            string
+	cards             []model.AgentCard
 	mu                sync.Mutex
 	now               time.Time
 	work              map[string]map[string]any

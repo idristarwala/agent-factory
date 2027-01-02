@@ -174,9 +174,6 @@ func (f *Factory) runTeam(c model.Case, d model.Domain, req providers.Request, f
 func (f *Factory) saveSpecialistTrace(c model.Case, trace model.SpecialistTrace) error {
 	return f.runtimeRunner().SaveSpecialistTrace(c, trace)
 }
-func (f *Factory) wakeMentioned(c model.Case, d model.Domain, msg model.CaseBoardMessage) error {
-	return f.runtimeRunner().WakeMentioned(c, d, msg)
-}
 
 func builtinTool(name, desc string, schema map[string]any) registeredTool {
 	return runtime.BuiltinTool(name, desc, schema)

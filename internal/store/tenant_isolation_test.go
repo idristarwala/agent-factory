@@ -268,14 +268,14 @@ func TestDefaultEmptyTenantIsolatedFromNamedTenant(t *testing.T) {
 			t.Fatalf("%s empty tenant deleted named pin %d %v", dsn, n, err)
 		}
 
-		if _, err := named.AppendBoardMessage(model.CaseBoardMessage{ID: "bm-" + suffix, CaseID: caseID, AuthorID: "owner", AuthorRole: "owner", Kind: "finding", Body: "secret", CreatedAt: now}); err != nil {
+		if _, err := appendPost(named, caseID, "bm-"+suffix, "secret", now); err != nil {
 			t.Fatal(err)
 		}
-		board, err := empty.ListBoardMessages(caseID)
+		board, err := empty.ListBoardPosts("cases/"+caseID, 0)
 		if err != nil || len(board) != 0 {
 			t.Fatalf("%s empty tenant listed named board %#v %v", dsn, board, err)
 		}
-		count, err := empty.BoardMessageCount(caseID)
+		count, err := empty.LastBoardSeq("cases/" + caseID)
 		if err != nil || count != 0 {
 			t.Fatalf("%s empty tenant counted named board %d %v", dsn, count, err)
 		}

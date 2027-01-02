@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -33,6 +34,8 @@ func (s *Server) caseBoard(w http.ResponseWriter, r *http.Request, caseID string
 			Message      string   `json:"message"`
 			Mentions     []string `json:"mentions"`
 			EvidenceRefs []string `json:"evidence_refs"`
+			// The Idempotency-Key header works too.
+			IdempotencyKey string `json:"idempotency_key"`
 		}
 		if err := readJSON(r, &in); err != nil {
 			writeErr(w, err)
@@ -44,7 +47,7 @@ func (s *Server) caseBoard(w http.ResponseWriter, r *http.Request, caseID string
 		}
 		msg, err := s.fac(r).PostBoardMessage(caseID, engine.BoardPostInput{
 			ActorID: actor(r).ID, AuthorRole: "operator", Kind: in.Kind, Body: body,
-			Mentions: in.Mentions, EvidenceRefs: in.EvidenceRefs,
+			Mentions: in.Mentions, EvidenceRefs: in.EvidenceRefs, IdempotencyKey: cmp.Or(in.IdempotencyKey, r.Header.Get("Idempotency-Key")),
 		})
 		writeResult(w, msg, err)
 	default:

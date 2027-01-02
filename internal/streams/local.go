@@ -4,8 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
-	"sync"
+	"errors"
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -15,39 +14,20 @@ import (
 // Local is the default SQLite/PostgreSQL Durable Streams backend.
 type Local struct {
 	Store *store.Store
-	mu    *sync.Mutex
-	subs  map[string][]chan struct{}
+	// onSubscribe runs before each subscription, so a test can hold one back.
+	onSubscribe func()
 }
 
 func NewLocal(st *store.Store) *Local {
-	return &Local{Store: st, mu: &sync.Mutex{}, subs: map[string][]chan struct{}{}}
+	return &Local{Store: st}
 }
 
-// For returns a view whose store is scoped to ctx. Subscriber maps stay shared
-// and are keyed by tenant and stream id.
+// For returns a view whose store is scoped to ctx.
 func (l *Local) For(ctx context.Context) *Local {
-	if l == nil {
-		return nil
+	if l == nil || l.Store == nil {
+		return l
 	}
-	clone := *l
-	if l.Store != nil {
-		clone.Store = l.Store.For(ctx)
-	}
-	if clone.mu == nil {
-		clone.mu = &sync.Mutex{}
-	}
-	if clone.subs == nil {
-		clone.subs = map[string][]chan struct{}{}
-	}
-	return &clone
-}
-
-func (l *Local) subKey(id string) string {
-	tenant := ""
-	if l != nil && l.Store != nil {
-		tenant = l.Store.CurrentTenant()
-	}
-	return tenant + "\x1f" + id
+	return &Local{Store: l.Store.For(ctx)}
 }
 
 func (l *Local) Create(_ context.Context, id, contentType string, closed bool, body []byte) (model.DurableStream, bool, error) {
@@ -57,9 +37,6 @@ func (l *Local) Create(_ context.Context, id, contentType string, closed bool, b
 	rec, created, err := l.Store.CreateStream(id, contentType, "", closed, body)
 	if rec == nil {
 		return model.DurableStream{}, created, err
-	}
-	if created || len(body) > 0 || closed {
-		l.notify(id)
 	}
 	return *rec, created, err
 }
@@ -72,13 +49,16 @@ func (l *Local) Ensure(_ context.Context, id, contentType string) (model.Durable
 	return *rec, err
 }
 
+// ErrNoStream means that nothing was ever written to the stream.
+var ErrNoStream = errors.New("stream not found")
+
 func (l *Local) Head(_ context.Context, id string) (model.DurableStream, error) {
 	rec, err := l.Store.GetStream(id)
 	if err != nil {
 		return model.DurableStream{}, err
 	}
 	if rec == nil {
-		return model.DurableStream{}, fmt.Errorf("stream not found")
+		return model.DurableStream{}, ErrNoStream
 	}
 	return *rec, nil
 }
@@ -87,11 +67,7 @@ func (l *Local) Append(ctx context.Context, id string, body []byte, opts model.S
 	if _, err := l.Ensure(ctx, id, DefaultContentType); err != nil {
 		return model.StreamAppendResult{}, err
 	}
-	result, err := l.Store.AppendStream(id, body, opts)
-	if err == nil && !result.Duplicate {
-		l.notify(id)
-	}
-	return result, err
+	return l.Store.AppendStream(id, body, opts)
 }
 
 func (l *Local) Read(ctx context.Context, id, offset string, limit int) (ReadResult, error) {
@@ -196,76 +172,15 @@ func (l *Local) resolveNow(ctx context.Context, id, offset string) (string, erro
 }
 
 func (l *Local) CloseStream(_ context.Context, id string) error {
-	if err := l.Store.CloseStream(id, ""); err != nil {
-		return err
-	}
-	l.notify(id)
-	return nil
+	return l.Store.CloseStream(id, "")
 }
 
+// Subscribe signals when the stream changes.
 func (l *Local) Subscribe(id string) (<-chan struct{}, func()) {
-	ch := make(chan struct{}, 1)
-	l.mu.Lock()
-	key := l.subKey(id)
-	l.subs[key] = append(l.subs[key], ch)
-	l.mu.Unlock()
-	stop := make(chan struct{})
-	if l.Store != nil {
-		peer, peerCancel := l.Store.SubscribeNotify("stream")
-		go func() {
-			defer peerCancel()
-			for {
-				select {
-				case <-stop:
-					return
-				case payload, ok := <-peer:
-					if !ok {
-						return
-					}
-					if payload.ID != "" && payload.ID != id {
-						continue
-					}
-					if l.Store != nil && payload.Tenant != l.Store.CurrentTenant() {
-						continue
-					}
-					select {
-					case ch <- struct{}{}:
-					default:
-					}
-				}
-			}
-		}()
+	if l.onSubscribe != nil {
+		l.onSubscribe()
 	}
-	cancel := func() {
-		close(stop)
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		key := l.subKey(id)
-		cur := l.subs[key]
-		out := cur[:0]
-		for _, item := range cur {
-			if item != ch {
-				out = append(out, item)
-			}
-		}
-		if len(out) == 0 {
-			delete(l.subs, key)
-		} else {
-			l.subs[key] = out
-		}
-	}
-	return ch, cancel
-}
-
-func (l *Local) notify(id string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for _, ch := range l.subs[l.subKey(id)] {
-		select {
-		case ch <- struct{}{}:
-		default:
-		}
-	}
+	return l.Store.Watch("stream", id)
 }
 
 func encodeJSONMessages(msgs []model.StreamMessage, contentType string) []byte {

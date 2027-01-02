@@ -300,6 +300,12 @@ func (f *Factory) runSchedulerTick(lastMine *time.Time) {
 	if _, err := f.MonitorConfirmedPatterns(); err != nil {
 		slog.Error("pattern monitor failed", "err", err)
 	}
+	if now := time.Now(); now.Sub(f.streamsMaintained) >= compactInterval {
+		f.streamsMaintained = now
+		if err := f.maintainStreams(); err != nil {
+			slog.Error("stream maintenance failed", "err", err)
+		}
+	}
 }
 
 // StartScheduler runs due schedule triggers until stop is closed.

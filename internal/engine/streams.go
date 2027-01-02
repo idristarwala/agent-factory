@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"strings"
 
@@ -43,6 +44,19 @@ func (f *Factory) StreamsBackend() streams.Backend {
 	return f.Streams
 }
 
+// StreamBus carries messages between this tenant's agents. It uses the factory's
+// own database also when a remote stream server is set. That server gets a copy.
+func (f *Factory) StreamBus() *streams.Bus {
+	if f == nil || f.Store == nil {
+		return nil
+	}
+	f.initStreams()
+	if local, ok := f.Streams.(*streams.Local); ok {
+		return streams.NewBus(local)
+	}
+	return &streams.Bus{Local: streams.NewLocal(f.Store), Mirror: f.Streams}
+}
+
 func (f *Factory) EnsureStream(id string) {
 	f.initStreams()
 	_, _ = f.Streams.Ensure(f.baseContext(), id, streams.DefaultContentType)
@@ -74,6 +88,32 @@ func (f *Factory) closeCaseStream(caseID string) {
 	id := StreamCaseID(caseID)
 	_, _ = f.Streams.Ensure(f.baseContext(), id, streams.DefaultContentType)
 	_ = f.Streams.CloseStream(f.baseContext(), id)
+	if _, local := f.Streams.(*streams.Local); !local {
+		_, _, _ = f.Store.EnsureStream(id, streams.DefaultContentType, "")
+		_ = f.Store.CloseStream(id, f.Clock.NowISO())
+	}
+	// Nobody reads a closed case on, so its agents stop holding messages back.
+	if err := f.Store.DeactivateStreamConsumers(id); err != nil {
+		slog.Warn("case stream consumers not closed", "case_id", caseID, "err", err)
+	}
+}
+
+// keepDecision copies a decision to the local streams when events go to a remote
+// server, because the agents read the local ones.
+func (f *Factory) keepDecision(ctx context.Context, payload map[string]any, ids ...string) {
+	if _, local := f.Streams.(*streams.Local); local {
+		return
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	bus := f.StreamBus()
+	for _, id := range ids {
+		if _, err := bus.Local.Append(ctx, id, raw, model.StreamAppend{At: f.Clock.NowISO()}); err != nil {
+			slog.Warn("decision not added to the agents' stream", "stream", id, "err", err)
+		}
+	}
 }
 
 func (f *Factory) publishEventStreams(kind string, body map[string]any) {
@@ -91,7 +131,18 @@ func (f *Factory) publishEventStreams(kind string, body map[string]any) {
 	if domainID, _ := body["domain_id"].(string); domainID != "" {
 		f.appendStream(ctx, StreamDomainEventsID(domainID), payload)
 	}
-	if caseID != "" {
+	if kind == "decide" && caseID != "" {
+		domainID, _ := body["domain_id"].(string)
+		f.keepDecision(ctx, payload, StreamCaseID(caseID), StreamDomainEventsID(domainID))
+	}
+	// The board post itself is on the case stream already.
+	if caseID != "" && kind != "case_board" {
+		if kind == "reopen" {
+			// The case goes on, so its stream does too. A remote server cannot reopen one.
+			if err := f.Store.ReopenStream(StreamCaseID(caseID)); err != nil {
+				slog.Warn("case stream not reopened", "case_id", caseID, "err", err)
+			}
+		}
 		f.appendStream(ctx, StreamCaseID(caseID), payload)
 		if kind == "case_condition" {
 			cond := strings.TrimSpace(streamCondString(body["condition"]))

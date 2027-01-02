@@ -15,6 +15,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/obs"
+	"github.com/idristarwala/agent-factory/internal/store"
 )
 
 // HTTP is an optional Durable Streams client for a standalone server or Electric Cloud.
@@ -114,6 +115,9 @@ func (h *HTTP) Create(ctx context.Context, id, contentType string, closed bool, 
 	if contentType == "" {
 		contentType = DefaultContentType
 	}
+	if err := store.RefuseSealed(id, body); err != nil {
+		return model.DurableStream{}, false, err
+	}
 	headers := map[string]string{"Content-Type": contentType}
 	if closed {
 		headers["Stream-Closed"] = "true"
@@ -162,6 +166,9 @@ func (h *HTTP) Head(ctx context.Context, id string) (model.DurableStream, error)
 }
 
 func (h *HTTP) Append(ctx context.Context, id string, body []byte, opts model.StreamAppend) (model.StreamAppendResult, error) {
+	if err := store.RefuseSealed(id, body); err != nil {
+		return model.StreamAppendResult{}, err
+	}
 	headers := map[string]string{"Content-Type": DefaultContentType}
 	if opts.Close {
 		headers["Stream-Closed"] = "true"

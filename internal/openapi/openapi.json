@@ -766,6 +766,9 @@
                 "duration_ms": {
                   "type": "integer"
                 },
+                "injection_suspected": {
+                  "type": "boolean"
+                },
                 "is_error": {
                   "type": "boolean"
                 },
@@ -2675,6 +2678,33 @@
               "business_objective": {
                 "type": "string"
               },
+              "conversation": {
+                "additionalProperties": false,
+                "properties": {
+                  "answer_deadline_seconds": {
+                    "type": "integer"
+                  },
+                  "max_conversation_cost_usd": {
+                    "type": "number"
+                  },
+                  "max_conversation_tokens": {
+                    "type": "integer"
+                  },
+                  "max_fanout_per_message": {
+                    "type": "integer"
+                  },
+                  "max_idle_exchanges": {
+                    "type": "integer"
+                  },
+                  "max_repeats": {
+                    "type": "integer"
+                  },
+                  "max_rounds_per_thread": {
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
               "critic_enabled": {
                 "type": "boolean"
               },
@@ -2686,6 +2716,12 @@
               },
               "discovery_rounds": {
                 "type": "integer"
+              },
+              "escalation_roles": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "finding_context_limit": {
                 "type": "integer"
@@ -2708,8 +2744,23 @@
               "partition_lease_ttl_sec": {
                 "type": "integer"
               },
+              "peer_discovery": {
+                "type": "boolean"
+              },
+              "publish_topics": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "share_findings": {
                 "type": "boolean"
+              },
+              "subscriptions": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               }
             },
             "type": "object"

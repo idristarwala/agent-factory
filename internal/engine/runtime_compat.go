@@ -12,6 +12,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/runtime"
 	"github.com/idristarwala/agent-factory/internal/store"
+	"github.com/idristarwala/agent-factory/internal/streams"
 )
 
 type loopHit = runtime.LoopHit
@@ -536,6 +537,9 @@ func (h factoryRuntimeHost) WikiBuiltinTools() []runtime.RegisteredTool {
 func (h factoryRuntimeHost) MCPResourceTools(d model.Domain) []runtime.RegisteredTool {
 	return h.f.mcpResourceTools(d)
 }
+func (h factoryRuntimeHost) DiscoverAgents(q model.AgentQuery) ([]model.AgentCard, error) {
+	return h.f.DiscoverAgents(q)
+}
 func (h factoryRuntimeHost) CompareRecordsTool() runtime.RegisteredTool {
 	return h.f.compareRecordsTool()
 }
@@ -652,6 +656,10 @@ func (h factoryRuntimeHost) GroundTruth(c model.Case, opts runtime.AssessOptions
 	return h.f.groundTruth(c, AssessOptions{IncludeProposed: opts.IncludeProposed})
 }
 func (h factoryRuntimeHost) AsOfActive(ctx context.Context) bool { return asOfActive(ctx) }
+func (h factoryRuntimeHost) AsOfCutoff(ctx context.Context) string {
+	return currentAsOf(ctx).Cutoff
+}
+func (h factoryRuntimeHost) Bus() *streams.Bus { return h.f.StreamBus() }
 func (h factoryRuntimeHost) CrashAfterSteps() int {
 	if h.f == nil {
 		return 0

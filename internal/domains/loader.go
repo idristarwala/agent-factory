@@ -20,6 +20,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+var topicRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
 type Domain struct {
 	ID      string `json:"id" yaml:"id"`
 	Version string `json:"version" yaml:"version"`
@@ -597,6 +599,22 @@ func validateWave2(d *Domain) error {
 	}
 	if d.SwarmPolicy.MaxBoardRounds < 0 || d.SwarmPolicy.MaxReplies < 0 || d.SwarmPolicy.MaxCaseTokens < 0 {
 		return fmt.Errorf("swarm_policy caps must be zero or positive")
+	}
+	if l := d.SwarmPolicy.Conversation; min(l.MaxRoundsPerThread, l.MaxFanoutPerMessage, l.MaxConversationTokens, l.MaxIdleExchanges, l.MaxRepeats, l.AnswerDeadlineSeconds) < -1 ||
+		l.MaxConversationCostUSD < 0 && l.MaxConversationCostUSD != -1 {
+		return fmt.Errorf("swarm_policy.conversation limits must be positive, 0 for the default, or -1 for no limit")
+	}
+	for field, topics := range map[string][]string{"subscriptions": d.SwarmPolicy.Subscriptions, "publish_topics": d.SwarmPolicy.PublishTopics} {
+		for _, topic := range topics {
+			if !topicRE.MatchString(topic) {
+				return fmt.Errorf("swarm_policy.%s: %q is not a topic name; use letters, digits, dots, dashes and underscores", field, topic)
+			}
+		}
+	}
+	for _, role := range d.SwarmPolicy.EscalationRoles {
+		if role != "verifier" && role != "arbiter" {
+			return fmt.Errorf("swarm_policy.escalation_roles: %q may not be one; use verifier or arbiter", role)
+		}
 	}
 	if d.AdversarialVerifier.MaxVerifierRounds < 0 {
 		return fmt.Errorf("adversarial_verifier.max_verifier_rounds must be zero or positive")

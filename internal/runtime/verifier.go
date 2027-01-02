@@ -1,12 +1,16 @@
 package runtime
 
 import (
+	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/redact"
+	"github.com/idristarwala/agent-factory/internal/streams"
 )
 
 func NormalizeArbiter(cfg model.ArbiterConfig) model.ArbiterConfig {
@@ -384,20 +388,57 @@ type verifierResult struct {
 	Unusable bool
 }
 
+func debateID(c model.Case, prop model.Proposal) string { return "proposal:" + first(prop.ID, c.ID) }
+
+// openDebate puts the proposal on the case stream as the start of a conversation. Its
+// challenges stay open until a revision, a verdict or the decision of the case.
+func (r *Runner) openDebate(c model.Case, d model.Domain, prop model.Proposal) string {
+	id := debateID(c, prop)
+	ctx, span := obs.Start(r.live(c.ID), "debate.open", obs.WithKind(obs.KindProducer), obs.WithAttrs("agent_factory.thread", id))
+	defer span.End()
+	_, err := r.bus().Publish(ctx, streams.CaseStreamID(c.ID), streams.AgentMessage{
+		ID: "propose:" + id, Kind: streams.KindPropose, ThreadID: id, CaseID: c.ID, DomainID: d.ID, AuthorID: "worker", AuthorRole: authorRoleName(c),
+		EvidenceRefs: prop.CitedEvidence, Body: redact.Text("proposed " + ToolResultText(prop.Answer)), CreatedAt: r.host.Clock().NowISO(), Provenance: factoryPost(c, "worker"),
+		Limits: d.SwarmPolicy.Conversation,
+	})
+	if err != nil {
+		slog.Warn("debate not opened", "case_id", c.ID, "err", err)
+	}
+	return id
+}
+
+// argue posts one step of a debate. One that no longer fits, because a person decided
+// the case in the meantime, is a post like any other.
+func (r *Runner) argue(c model.Case, d model.Domain, debate string, post newPost) {
+	post.by = factoryPost(c, post.authorID)
+	plain := post
+	plain.correlation, plain.status = "", ""
+	post.thread = debate
+	_, err := r.postBoard(c, d, post, false)
+	var stopped *streams.StoppedError
+	if errors.Is(err, streams.ErrThreadRule) || errors.As(err, &stopped) {
+		_, _ = r.postBoard(c, d, plain, false)
+	}
+}
+
 func (r *Runner) RunAdversarialVerifier(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request) (model.Proposal, error) {
 	if !r.VerifierShouldRun(d, prop) {
 		return prop, nil
 	}
 	cfg := NormalizeVerifier(d.AdversarialVerifier)
 	author := r.host.ProviderFor("worker")
+	debate := r.openDebate(c, d, prop)
 	for round := 1; round <= cfg.MaxVerifierRounds; round++ {
 		result, err := r.InspectProposal(c, d, prop, facts, req, round)
 		if err != nil {
 			return prop, err
 		}
-		_, _ = r.AppendBoard(c, d, "verifier", "verifier", model.BoardKindVerdict,
-			fmt.Sprintf("round %d verdict %s %s", round, result.Verdict, strings.Join(result.Defects, "; ")),
-			[]string{authorRoleName(c)}, prop.CitedEvidence, tokenUsageFrom(result.Usage), false)
+		verdict := newPost{authorID: "verifier", role: "verifier", kind: model.BoardKindVerdict, body: fmt.Sprintf("round %d verdict %s %s", round, result.Verdict, strings.Join(result.Defects, "; ")),
+			mentions: []string{authorRoleName(c)}, refs: prop.CitedEvidence, usage: tokenUsageFrom(result.Usage)}
+		if result.Verdict != model.VerifierApprove {
+			verdict.status = streams.StatusRevise
+		}
+		r.argue(c, d, debate, verdict)
 		r.host.Event("verifier_verdict", map[string]any{
 			"case_id": c.ID, "proposal_id": prop.ID, "round": round, "verdict": result.Verdict,
 			"defects": result.Defects, "provider": r.VerifierProvider(d).Name(), "model": providers.ModelOf(r.VerifierProvider(d)),
@@ -410,8 +451,8 @@ func (r *Runner) RunAdversarialVerifier(c model.Case, d model.Domain, prop model
 			}
 			return prop, nil
 		}
-		_, _ = r.AppendBoard(c, d, "verifier", "verifier", model.BoardKindChallenge,
-			"verifier challenge: "+strings.Join(result.Defects, "; "), []string{authorRoleName(c)}, prop.CitedEvidence, model.TokenUsage{}, false)
+		r.argue(c, d, debate, newPost{authorID: "verifier", role: "verifier", kind: model.BoardKindChallenge, body: "verifier challenge: " + strings.Join(result.Defects, "; "),
+			mentions: []string{authorRoleName(c)}, refs: prop.CitedEvidence, correlation: fmt.Sprintf("round-%d", round)})
 		if round == cfg.MaxVerifierRounds {
 			prop.VerifierVerdict = "escalated"
 			if prop.ID != "" {
@@ -570,7 +611,7 @@ func (r *Runner) ReviseAfterVerifier(c model.Case, d model.Domain, prop model.Pr
 		prop.Doubt = asFloat(parsed["doubt"])
 	}
 	diff := fmt.Sprintf("revision diff: before=%s after=%s defects=%s", before, fmt.Sprint(prop.Answer), strings.Join(result.Defects, "; "))
-	_, _ = r.AppendBoard(c, d, "worker", authorRoleName(c), model.BoardKindRevision, diff, []string{"verifier"}, prop.CitedEvidence, tokenUsageFrom(resp.Usage), false)
+	r.argue(c, d, debateID(c, prop), newPost{authorID: "worker", role: authorRoleName(c), kind: model.BoardKindRevision, body: diff, mentions: []string{"verifier"}, refs: prop.CitedEvidence, usage: tokenUsageFrom(resp.Usage)})
 	r.host.Event("verifier_revision", map[string]any{"case_id": c.ID, "proposal_id": prop.ID, "before": before, "after": prop.Answer})
 	if prop.ID != "" {
 		_ = r.host.Save("proposal", prop.ID, prop)

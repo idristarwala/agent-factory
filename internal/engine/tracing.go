@@ -6,6 +6,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/store"
+	"github.com/idristarwala/agent-factory/internal/streams"
 )
 
 // baseContext is the context of work that belongs to no case: the trace of the
@@ -198,4 +199,20 @@ func traceChecks(span *obs.Span, results []model.CheckResult) {
 	}
 	span.Set("agent_factory.checks.run", len(results))
 	span.Set("agent_factory.checks.held", held)
+}
+
+// startSharing starts the span that publishes an investigation's patterns.
+func (f *Factory) startSharing(run model.InvestigationRun) (context.Context, *obs.Span) {
+	return obs.Start(f.domainContext(run.DomainID), "patterns.share", obs.WithKind(obs.KindProducer),
+		obs.WithAttrs("agent_factory.patterns", len(run.ConfirmedPatterns), "agent_factory.investigation.id", run.ID))
+}
+
+// startDelivery starts the span that brings messages of topics to one domain.
+// It links to the steps that published them.
+func (f *Factory) startDelivery(ctx context.Context, domainID string, page streams.ConsumerReadResult) (context.Context, *obs.Span) {
+	ctx, span := obs.Start(obs.WithDomain(ctx, domainID), "patterns.deliver", obs.WithKind(obs.KindConsumer), obs.WithAttrs("agent_factory.patterns", len(page.Messages)))
+	for _, msg := range page.Messages {
+		span.Link(msg.Trace, "published")
+	}
+	return ctx, span
 }

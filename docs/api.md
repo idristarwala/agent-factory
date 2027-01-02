@@ -82,12 +82,12 @@
 | GET | `/api/cases` | List cases |
 | GET | `/api/cases/{id}` | One case, including conversation messages, tool-call traces, and `trace_id`. `trace_url` is there when `AGENT_FACTORY_TRACE_URL_TEMPLATE` is set |
 | GET | `/api/cases/{id}/lineage` | End-to-end case lineage across linked domains |
-| GET/POST | `/api/cases/{id}/board` | Append-only case board with `@mentions`. POST requires decide, policy, or owner authority |
+| GET/POST | `/api/cases/{id}/board` | Append-only case board with `@mentions`. Send `idempotency_key` to make a repeated POST safe. POST requires decide, policy, or owner authority |
 | GET | `/api/cases/{id}/board/stream` | Server-sent board updates |
 | GET | `/api/cases/{id}/roster` `/trajectory` | Specialist roster and convergence replay |
 | POST | `/api/cases/{id}/turns` | Append a user message and run the MCP tool loop |
 | POST | `/api/cases/{id}/claim` `/claim/renew` `/claim/release` | Acquire, renew, or release a reviewer lease |
-| PUT/POST/GET | `/api/streams/events` `/api/streams/domains/{id}/events` `/api/streams/cases/{id}` | Durable Streams catch-up, long-poll, and SSE with producer idempotency |
+| PUT/POST/GET | `/api/streams/events` `/api/streams/domains/{id}/events` `/api/streams/cases/{id}` | Durable Streams catch-up, long-poll, and SSE with producer idempotency. A body in the form of an agent message or a decision is refused with 400; use the case board |
 | GET | `/api/events/stream` | Alias. SSE alias of the global events stream |
 | GET | `/api/deferred` | List pending deferred tool requests |
 | GET | `/api/deferred/{id}` | Read one deferred tool request |

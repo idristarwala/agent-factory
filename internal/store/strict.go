@@ -460,7 +460,7 @@ func (s *Store) RequeueWork(workID, token string) error {
 		if err != nil || !held {
 			return err
 		}
-		n, err := s.execFencedWork(tx, `UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL, lease_until = NULL, next_attempt_at = NULL, attempts = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END WHERE id = ? AND COALESCE(tenant_id, '') = ? AND fencing_token = ?`, workID, s.currentTenantID(), token)
+		n, err := s.execFencedWork(tx, `UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL, lease_until = NULL, next_attempt_at = NULL, attempts = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END WHERE id = ? AND tenant_id = ? AND fencing_token = ?`, workID, s.currentTenantID(), token)
 		if err != nil {
 			return err
 		}
@@ -761,9 +761,18 @@ func (s *Store) ConsumeStanding(tx *sql.Tx, permID string, amount float64, now s
 
 func (s *Store) HasOpenWork(caseID string) (bool, error) {
 	var n int
-	err := s.reader().QueryRow(s.q(`SELECT COUNT(*) FROM work_queue WHERE case_id = ? AND status IN ('ready', 'leased') AND tenant_id = ?`), caseID, s.currentTenantID()).Scan(&n)
+	err := s.reader().QueryRow(s.q(openWorkSQL), caseID, s.currentTenantID()).Scan(&n)
 	return n > 0, err
 }
+
+// HasOpenWorkTx is HasOpenWork inside a transaction.
+func (s *Store) HasOpenWorkTx(tx *sql.Tx, caseID string) (bool, error) {
+	var n int
+	err := tx.QueryRow(s.q(openWorkSQL), caseID, s.currentTenantID()).Scan(&n)
+	return n > 0, err
+}
+
+const openWorkSQL = `SELECT COUNT(*) FROM work_queue WHERE case_id = ? AND status IN ('ready', 'leased') AND tenant_id = ?`
 
 // workClaimSuffix is the claim lock clause. PostgreSQL requires LIMIT before
 // FOR UPDATE SKIP LOCKED.

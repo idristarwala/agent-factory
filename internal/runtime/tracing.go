@@ -166,6 +166,7 @@ func (r *Runner) RunSpecialist(c model.Case, d model.Domain, req providers.Reque
 	span.Set("agent_factory.tool_calls", len(run.ToolTraces))
 	span.Set("agent_factory.cost_usd", run.Cost)
 	span.Set("agent_factory.stop_reason", run.Status)
+	span.Set("agent_factory.taint", run.TaintLevel)
 	if run.Status == "failed" {
 		span.Fail("agent_failed", run.Detail)
 	}
@@ -267,19 +268,37 @@ func (r *Runner) ResolveDeferred(id, actorID string, result model.DeferredToolRe
 
 // AppendBoard posts one message to the case board.
 func (r *Runner) AppendBoard(c model.Case, d model.Domain, authorID, role, kind, body string, mentions, refs []string, usage model.TokenUsage, dryRun bool) (model.CaseBoardMessage, error) {
+	return r.postBoard(c, d, newPost{authorID: authorID, role: role, kind: kind, body: body, mentions: mentions, refs: refs, usage: usage, by: factoryPost(c, authorID)}, dryRun)
+}
+
+// factoryPost is the provenance of what the factory writes about a case, which is as
+// tainted as the case.
+func factoryPost(c model.Case, authorID string) *model.Provenance {
+	read := readCase(c, nil)
+	by := &model.Provenance{AuthorKind: model.AuthorAgent, TaintLevel: read.taint, TaintSources: read.sources}
+	if authorID == coordinatorID {
+		by.AuthorKind = model.AuthorCoordinator
+	}
+	return by
+}
+
+func (r *Runner) postBoard(c model.Case, d model.Domain, in newPost, dryRun bool) (model.CaseBoardMessage, error) {
 	_, span := obs.Start(r.live(c.ID), "board.publish", obs.WithKind(obs.KindProducer), obs.WithAttrs(
-		"agent_factory.board.kind", kind, "agent_factory.agent.role", role, "agent_factory.board.mentions", mentions))
-	msg, err := r.appendBoard(c, d, authorID, role, kind, body, mentions, refs, usage, dryRun)
+		"agent_factory.board.kind", in.kind, "agent_factory.agent.role", in.role, "agent_factory.board.mentions", in.mentions))
+	msg, err := r.appendBoard(c, d, in, dryRun)
 	span.Set("agent_factory.board.seq", msg.Seq)
 	endStep(span, err)
 	return msg, err
 }
 
 // readBoard reads the board messages that one agent should see.
-func (r *Runner) readBoard(ctx context.Context, c model.Case, spec model.SpecialistTemplate) string {
-	_, span := obs.Start(ctx, "board.consume", obs.WithKind(obs.KindConsumer), obs.WithAttrs("agent_factory.agent.role", spec.Role))
+// It says which message is the last it covers, for commitBoard once the agent has acted.
+func (r *Runner) readBoard(ctx context.Context, c model.Case, spec model.SpecialistTemplate, dryRun bool) (got boardRead) {
+	ctx, span := obs.Start(ctx, "board.consume", obs.WithKind(obs.KindConsumer), obs.WithAttrs("agent_factory.agent.role", spec.Role))
 	defer span.End()
-	text := r.BoardContextFor(c, spec)
-	span.Set("agent_factory.board.bytes", len(text))
-	return text
+	got = r.readBoardStream(ctx, c, spec, dryRun)
+	span.Set("agent_factory.board.bytes", len(got.text))
+	span.Set("agent_factory.board.through", got.through)
+	span.Set("agent_factory.taint", got.read.taint)
+	return got
 }

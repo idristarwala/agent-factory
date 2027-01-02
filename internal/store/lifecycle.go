@@ -36,22 +36,26 @@ type RetentionPolicy struct {
 	S3Region       string
 	S3Timeout      time.Duration
 	S3EgressPolicy *egress.Policy
+	// ConsumerIdleTTL is how long an agent that stopped reading still keeps the
+	// messages it has not read. Zero means the default.
+	ConsumerIdleTTL time.Duration
 }
 
 // RetentionFromEnv loads TTL policy from the environment. Zero disables a class.
 func RetentionFromEnv() RetentionPolicy {
 	return RetentionPolicy{
-		EventsTTL:      parseDurationEnv("AGENT_FACTORY_RETENTION_EVENTS"),
-		WorkTTL:        parseDurationEnv("AGENT_FACTORY_RETENTION_WORK"),
-		SessionsTTL:    parseDurationEnv("AGENT_FACTORY_RETENTION_SESSIONS"),
-		IdempotencyTTL: parseDurationEnv("AGENT_FACTORY_RETENTION_IDEMPOTENCY"),
-		DiscoveryTTL:   parseDurationEnv("AGENT_FACTORY_RETENTION_DISCOVERY"),
-		ArchiveDir:     firstEnv("AGENT_FACTORY_ARCHIVE_DIR", filepath.Join(".agent-factory", "archive")),
-		S3Bucket:       strings.TrimSpace(os.Getenv("AGENT_FACTORY_ARCHIVE_S3_BUCKET")),
-		S3Prefix:       strings.TrimSpace(os.Getenv("AGENT_FACTORY_ARCHIVE_S3_PREFIX")),
-		S3Endpoint:     strings.TrimSpace(os.Getenv("AGENT_FACTORY_ARCHIVE_S3_ENDPOINT")),
-		S3Region:       firstEnv("AGENT_FACTORY_ARCHIVE_S3_REGION", firstEnv("AWS_REGION", "us-east-1")),
-		S3Timeout:      parseDurationEnv("AGENT_FACTORY_ARCHIVE_S3_TIMEOUT"),
+		EventsTTL:       parseDurationEnv("AGENT_FACTORY_RETENTION_EVENTS"),
+		WorkTTL:         parseDurationEnv("AGENT_FACTORY_RETENTION_WORK"),
+		SessionsTTL:     parseDurationEnv("AGENT_FACTORY_RETENTION_SESSIONS"),
+		IdempotencyTTL:  parseDurationEnv("AGENT_FACTORY_RETENTION_IDEMPOTENCY"),
+		DiscoveryTTL:    parseDurationEnv("AGENT_FACTORY_RETENTION_DISCOVERY"),
+		ArchiveDir:      firstEnv("AGENT_FACTORY_ARCHIVE_DIR", filepath.Join(".agent-factory", "archive")),
+		S3Bucket:        strings.TrimSpace(os.Getenv("AGENT_FACTORY_ARCHIVE_S3_BUCKET")),
+		S3Prefix:        strings.TrimSpace(os.Getenv("AGENT_FACTORY_ARCHIVE_S3_PREFIX")),
+		S3Endpoint:      strings.TrimSpace(os.Getenv("AGENT_FACTORY_ARCHIVE_S3_ENDPOINT")),
+		S3Region:        firstEnv("AGENT_FACTORY_ARCHIVE_S3_REGION", firstEnv("AWS_REGION", "us-east-1")),
+		S3Timeout:       parseDurationEnv("AGENT_FACTORY_ARCHIVE_S3_TIMEOUT"),
+		ConsumerIdleTTL: parseDurationEnv("AGENT_FACTORY_STREAM_CONSUMER_IDLE"),
 	}
 }
 
@@ -101,14 +105,7 @@ func (s *Store) Retain(policy RetentionPolicy, now time.Time) ([]ArchiveResult, 
 		}
 		out = append(out, got)
 		streamCutoff := clock.Format(now.Add(-policy.EventsTTL))
-		streams, err := s.archiveQuery("stream_messages", `SELECT stream_id, seq, offset_token, body, created_at FROM stream_messages WHERE created_at < ?`, streamCutoff, policy, func(rows *sql.Rows) (map[string]any, error) {
-			var streamID, offset, body, created string
-			var seq int64
-			if err := rows.Scan(&streamID, &seq, &offset, &body, &created); err != nil {
-				return nil, err
-			}
-			return map[string]any{"stream_id": streamID, "seq": seq, "offset_token": offset, "body": body, "created_at": created}, nil
-		}, `DELETE FROM stream_messages WHERE created_at < ?`, streamCutoff)
+		streams, err := s.retainStreamMessages(streamCutoff, policy, now)
 		if err != nil {
 			return out, err
 		}
@@ -806,15 +803,17 @@ func (s *Store) RotateSecrets() (int, error) {
 		}
 		n++
 	}
-	meta, err := s.GetMeta("auth_session_secret")
-	if err != nil {
-		return n, err
-	}
-	if meta != "" {
-		if err := s.SetMeta("auth_session_secret", meta); err != nil {
+	for _, key := range sealedMeta {
+		meta, err := s.GetMeta(key)
+		if err != nil {
 			return n, err
 		}
-		n++
+		if meta != "" {
+			if err := s.SetMeta(key, meta); err != nil {
+				return n, err
+			}
+			n++
+		}
 	}
 	rotated, err := s.rotateConnectorSecrets()
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/store"
+	"github.com/idristarwala/agent-factory/internal/streams"
 )
 
 func (h *fakeHost) Store() *store.Store {
@@ -262,7 +263,8 @@ func (h *fakeHost) NamedForecastTools(d model.Domain, names []string) []Register
 	return nil
 }
 
-func (h *fakeHost) InvestigationBuiltinTools(model.Domain) []RegisteredTool { return nil }
+func (h *fakeHost) InvestigationBuiltinTools(model.Domain) []RegisteredTool    { return nil }
+func (h *fakeHost) DiscoverAgents(model.AgentQuery) ([]model.AgentCard, error) { return h.cards, nil }
 func (h *fakeHost) NamedInvestigationTools(model.Domain, []string) []RegisteredTool {
 	return nil
 }
@@ -409,3 +411,7 @@ func (h *fakeHost) EdgeCompressor() func(ctx context.Context, tool, raw string) 
 func (h *fakeHost) InjectionJudge() checks.InjectionJudge {
 	return nil
 }
+
+func (h *fakeHost) Bus() *streams.Bus { return h.bus }
+
+func (h *fakeHost) AsOfCutoff(ctx context.Context) string { return h.cutoff }

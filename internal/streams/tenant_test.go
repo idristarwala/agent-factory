@@ -66,7 +66,7 @@ func TestLocalTenantViewsDoNotShareStreamsOrSubscribers(t *testing.T) {
 	}
 }
 
-func TestLocalForScopesStoreAndInitializesMaps(t *testing.T) {
+func TestLocalForScopesStore(t *testing.T) {
 	var missing *Local
 	if missing.For(context.Background()) != nil {
 		t.Fatal("nil local should stay nil")
@@ -80,9 +80,6 @@ func TestLocalForScopesStoreAndInitializesMaps(t *testing.T) {
 	scoped := bare.For(store.WithTenant(context.Background(), "tenant-for"))
 	if scoped == nil || scoped.Store == nil || scoped.Store.CurrentTenant() != "tenant-for" {
 		t.Fatalf("scoped %#v", scoped)
-	}
-	if scoped.mu == nil || scoped.subs == nil {
-		t.Fatal("For should initialize subscriber state")
 	}
 	if _, _, err := scoped.Create(context.Background(), "for-stream", "", false, []byte(`{"ok":true}`)); err != nil {
 		t.Fatal(err)

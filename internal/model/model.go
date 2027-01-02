@@ -891,6 +891,8 @@ type ToolTrace struct {
 	Usage *TokenUsage `json:"usage,omitempty"`
 	// Untrusted marks a result that holds text from an outside tool.
 	Untrusted bool `json:"untrusted,omitempty"`
+	// InjectionSuspected marks a result that the injection guardrail acted on.
+	InjectionSuspected bool `json:"injection_suspected,omitempty"`
 }
 
 type TurnRecord struct {
@@ -1325,8 +1327,19 @@ type SpecialistRun struct {
 	ToolTraces []ToolTrace    `json:"tool_traces,omitempty"`
 	Status     string         `json:"status"`
 	Detail     string         `json:"detail,omitempty"`
-	StartedAt  string         `json:"started_at"`
-	FinishedAt string         `json:"finished_at,omitempty"`
+	// ReadThrough is the last message of the case stream this agent had read.
+	ReadThrough int64  `json:"read_through,omitempty"`
+	StartedAt   string `json:"started_at"`
+	FinishedAt  string `json:"finished_at,omitempty"`
+	// Model wrote the report with the OfferedTools, after reading the messages in
+	// ReadFrom. TaintLevel is the worst of everything it read.
+	Model        string   `json:"model,omitempty"`
+	OfferedTools []string `json:"offered_tools,omitempty"`
+	ReadFrom     []string `json:"read_from,omitempty"`
+	TaintLevel   string   `json:"taint_level,omitempty"`
+	TaintSources []string `json:"taint_sources,omitempty"`
+	// PostID is the board post that carries the report.
+	PostID string `json:"post_id,omitempty"`
 }
 
 // TeamQuestion is a question one agent asks another on the case board.
@@ -1334,6 +1347,16 @@ type TeamQuestion struct {
 	From     string `json:"from"`
 	To       string `json:"to"`
 	Question string `json:"question"`
+	// PostID and Provenance are those of the board post that asks it.
+	PostID     string      `json:"post_id,omitempty"`
+	Provenance *Provenance `json:"provenance,omitempty"`
+	// ThreadID is the conversation it belongs to, and CorrelationID names it there.
+	ThreadID      string `json:"thread_id,omitempty"`
+	CorrelationID string `json:"correlation_id,omitempty"`
+	DeadlineAt    string `json:"deadline_at,omitempty"`
+	// Status and Detail say why a question got no answer.
+	Status string `json:"status,omitempty"`
+	Detail string `json:"detail,omitempty"`
 }
 
 // SpecialistTrace is the per-case coordinator record for a specialist team.
@@ -1351,7 +1374,9 @@ type SpecialistTrace struct {
 	ExhaustedReason   string          `json:"exhausted_reason,omitempty"`
 	DegradedToSingle  bool            `json:"degraded_to_single,omitempty"`
 	SynthesizedAnswer any             `json:"synthesized_answer,omitempty"`
-	CreatedAt         string          `json:"created_at"`
+	// Unanswered are the questions that nobody answered, and why.
+	Unanswered []TeamQuestion `json:"unanswered,omitempty"`
+	CreatedAt  string         `json:"created_at"`
 }
 
 type Gap struct {
@@ -1795,6 +1820,14 @@ type CaseBoardMessage struct {
 	Body         string     `json:"body"`
 	TokenUsage   TokenUsage `json:"token_usage"`
 	CreatedAt    string     `json:"created_at"`
+	// Provenance is what the factory recorded about the author. Posts from before
+	// it was recorded have none.
+	Provenance *Provenance `json:"provenance,omitempty"`
+	// ThreadID is the conversation that the post belongs to. CorrelationID names the
+	// question or challenge that it asks or answers, and DeadlineAt says until when.
+	ThreadID      string `json:"thread_id,omitempty"`
+	CorrelationID string `json:"correlation_id,omitempty"`
+	DeadlineAt    string `json:"deadline_at,omitempty"`
 }
 
 // SwarmPolicy holds case-board round and token caps plus discovery-swarm controls.
@@ -1814,6 +1847,36 @@ type SwarmPolicy struct {
 	BusinessObjective    string  `json:"business_objective,omitempty" yaml:"business_objective"`
 	MaxDiscoveryCostUSD  float64 `json:"max_discovery_cost_usd,omitempty" yaml:"max_discovery_cost_usd"`
 	PartitionLeaseTTLSec int     `json:"partition_lease_ttl_sec,omitempty" yaml:"partition_lease_ttl_sec"`
+	// Subscriptions are the topics of the tenant whose messages reach this domain,
+	// for example patterns.validated.
+	Subscriptions []string `json:"subscriptions,omitempty" yaml:"subscriptions"`
+	// PublishTopics are more topics that get this domain's validated patterns,
+	// besides patterns.validated.
+	PublishTopics []string `json:"publish_topics,omitempty" yaml:"publish_topics"`
+	// PeerDiscovery lets every agent of the domain look up other agents of the
+	// tenant. An agent that names collab_discover_agents in its tools may always.
+	PeerDiscovery bool `json:"peer_discovery,omitempty" yaml:"peer_discovery"`
+	// EscalationRoles are the roles, verifier or arbiter, that keep their own tools
+	// when an agent with fewer tools asks them something.
+	EscalationRoles []string `json:"escalation_roles,omitempty" yaml:"escalation_roles"`
+	// Conversation stops agents that talk without end.
+	Conversation ConversationLimits `json:"conversation,omitempty" yaml:"conversation"`
+}
+
+// ConversationLimits protect against agents that talk without end. They are not a
+// budget, so the defaults are high. 0 is the default and -1 means no limit. A
+// conversation that a limit stopped goes on when the limit is raised.
+type ConversationLimits struct {
+	MaxRoundsPerThread     int     `json:"max_rounds_per_thread,omitempty" yaml:"max_rounds_per_thread"`
+	MaxFanoutPerMessage    int     `json:"max_fanout_per_message,omitempty" yaml:"max_fanout_per_message"`
+	MaxConversationTokens  int     `json:"max_conversation_tokens,omitempty" yaml:"max_conversation_tokens"`
+	MaxConversationCostUSD float64 `json:"max_conversation_cost_usd,omitempty" yaml:"max_conversation_cost_usd"`
+	// MaxIdleExchanges is how often two agents may go back and forth without new
+	// evidence. MaxRepeats is how many messages in a row may repeat an earlier one.
+	MaxIdleExchanges int `json:"max_idle_exchanges,omitempty" yaml:"max_idle_exchanges"`
+	MaxRepeats       int `json:"max_repeats,omitempty" yaml:"max_repeats"`
+	// AnswerDeadlineSeconds is how long an agent has to answer a question.
+	AnswerDeadlineSeconds int `json:"answer_deadline_seconds,omitempty" yaml:"answer_deadline_seconds"`
 }
 
 // AdversarialVerifier configures the optional Propose-to-Decide verifier loop.
@@ -2007,6 +2070,8 @@ type DurableStream struct {
 	TailOffset  string `json:"tail_offset"`
 	CreatedAt   string `json:"created_at"`
 	ClosedAt    string `json:"closed_at,omitempty"`
+	// PrunedThrough is the last message that retention deleted.
+	PrunedThrough int64 `json:"-"`
 }
 
 // StreamMessage is one durable stream record.
@@ -2029,6 +2094,22 @@ type StreamAppend struct {
 	HasProducer bool
 	Close       bool
 	At          string
+	// MessageID makes an append safe to repeat: the stream keeps one message of each id.
+	MessageID string
+	// BoardSeq numbers a case board post. A closed stream still takes posts.
+	BoardSeq int
+	// Tail, when set, is the number of the last message that the caller has read. The
+	// append fails when there is a newer one.
+	Tail *int64
+	// DeadlineAt asks for a look at the stream at that time.
+	DeadlineAt string
+}
+
+// StreamDeadline says when to look for something in a stream that is overdue.
+type StreamDeadline struct {
+	ID         string `json:"id"`
+	StreamID   string `json:"stream_id"`
+	DeadlineAt string `json:"deadline_at"`
 }
 
 // StreamAppendResult is the durable outcome of an append or close.

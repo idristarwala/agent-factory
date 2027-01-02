@@ -97,7 +97,7 @@ A case keeps one trace across queues, retries, and workers on different machines
 | Review | `review.verifier`, `review.cold_verifier`, `review.arbiter`, `review.critic`, `review.judge`, `review.tools` |
 | Approval | `approval.request`, `approval.resolve`, `review.bulk_decide`, `proposal_set.decide` |
 | Outside action | `action.preview`, `action.authorize`, `action.cosign`, `action.execute`, `action.settle`, `action.late_proof`, `action.verify`, `action.undo`, `target.send`, `target.readback`, `target.undo` |
-| Discovery | `investigation.run`, `discovery.round`, `discovery.partition`, `discovery.turn`, `discovery.confirm`, `investigation.turn`, `invoke_agent discovery`, `invoke_agent <agent>` |
+| Discovery | `investigation.run`, `discovery.round`, `discovery.partition`, `discovery.turn`, `discovery.confirm`, `patterns.share`, `patterns.deliver`, `investigation.turn`, `invoke_agent discovery`, `invoke_agent <agent>` |
 | Goal build | `steward.build`, `steward.improve`, `steward.round`, `steward.score`, `steward.final_test` |
 | Scoring | `eval.run`, `case.score`, `benchmark.run`, `benchmark.score` |
 | Streams | `streams.publish`, `streams.consume` |

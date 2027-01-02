@@ -12,6 +12,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/redact"
 	"github.com/idristarwala/agent-factory/internal/store"
+	"github.com/idristarwala/agent-factory/internal/streams"
 )
 
 // StartDatasetInvestigation starts an open investigation for a domain whose
@@ -29,8 +30,6 @@ type Runner struct {
 	tokenSinks     map[string]providers.TokenHandler
 	redactMu       *sync.Mutex
 	tokenRedactors map[string]*redact.StreamRedactor
-	boardMu        *sync.Mutex
-	boardSubs      map[string][]chan model.CaseBoardMessage
 	swarmMu        *sync.Mutex
 	escalateMu     *sync.Mutex
 	caseEscalation map[string]*EscalatingModel
@@ -44,8 +43,6 @@ func New(host Host) *Runner {
 		tokenSinks:     map[string]providers.TokenHandler{},
 		redactMu:       &sync.Mutex{},
 		tokenRedactors: map[string]*redact.StreamRedactor{},
-		boardMu:        &sync.Mutex{},
-		boardSubs:      map[string][]chan model.CaseBoardMessage{},
 		swarmMu:        &sync.Mutex{},
 		escalateMu:     &sync.Mutex{},
 		caseEscalation: map[string]*EscalatingModel{},
@@ -62,8 +59,6 @@ func (r *Runner) BindState(state *Runner) {
 	r.tokenSinks = state.tokenSinks
 	r.redactMu = state.redactMu
 	r.tokenRedactors = state.tokenRedactors
-	r.boardMu = state.boardMu
-	r.boardSubs = state.boardSubs
 	r.swarmMu = state.swarmMu
 	r.escalateMu = state.escalateMu
 	r.caseEscalation = state.caseEscalation
@@ -205,11 +200,17 @@ type Host interface {
 	Person(id string) (model.Person, error)
 	ListKind(kind string) ([]map[string]any, error)
 	GetInvestigation(id string) (model.InvestigationRun, error)
+	// DiscoverAgents returns the cards of matching agents of the host's tenant.
+	DiscoverAgents(q model.AgentQuery) ([]model.AgentCard, error)
+	// Bus carries messages between agents. It is nil when the host has no store.
+	Bus() *streams.Bus
 	AppendStreamJSON(streamID string, payload map[string]any)
 	ActivePinsForCase(c model.Case) ([]model.DecisionPin, error)
 	CaseLineage(caseID string) (map[string]any, error)
 	GroundTruth(c model.Case, opts AssessOptions) (any, bool)
 	AsOfActive(ctx context.Context) bool
+	// AsOfCutoff is the point in time a backtest may not look past, or empty.
+	AsOfCutoff(ctx context.Context) string
 	CrashAfterSteps() int
 	EdgeCompressor() func(ctx context.Context, tool, raw string) (string, error)
 	InjectionJudge() checks.InjectionJudge
