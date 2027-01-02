@@ -13,6 +13,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 )
 
 const maxSourceBody = 1 << 20
@@ -50,6 +51,7 @@ func (d *Declarative) lookupHTTP(spec Spec, req Request) Lookup {
 	if err != nil {
 		return failedLookup(spec.Name, provenance)
 	}
+	obs.InjectRequest(httpReq)
 	if spec.Kind == KindGraphQL {
 		httpReq.Header.Set("Content-Type", "application/json")
 	}

@@ -85,14 +85,14 @@ Any other OTLP backend, or an OpenTelemetry Collector in front of several, works
 
 ## What a trace holds
 
-A case keeps one trace across queues, retries, and workers on different machines. The trace context also goes out as a W3C `traceparent` header to model providers, MCP servers, connected sources, and action targets. A caller that sends `traceparent` with `POST /api/admit` gets the case in its own trace. Model providers get only that header. The others also receive baggage, which holds IDs and never secrets or personal data.
+A case keeps one trace across queues, retries, and workers on different machines. The trace context also goes out as a W3C `traceparent` header to model providers, evidence sources, MCP servers, add-on tools, and action targets. A caller that sends `traceparent` with `POST /api/admit` gets the case in its own trace. Model providers and evidence sources get only that header. The others also receive baggage, which holds IDs and never secrets or personal data.
 
 | Part of the work | Spans |
 | --- | --- |
 | HTTP request | `<METHOD> <route>` |
 | Case | `case.admit`, `case.observe`, `source.lookup`, `case.propose`, `case.turn`, `case.check`, `case.decide`, `case.evaluate_done`, `case.reopen` |
 | Queue | `work.advance`, `trigger.fire`, `triage.run` |
-| Model and tools | `chat <model>`, `execute_tool <name>`, `mcp.<method>` |
+| Model and tools | `chat <model>`, `execute_tool <name>`, `mcp.<method>`, `addon.http` |
 | Team | `steward.plan`, `steward.review_team`, `team.run`, `invoke_agent <role>`, `specialist.turn`, `team_talk.round`, `team.synthesize`, `board.publish`, `board.consume` |
 | Review | `review.verifier`, `review.cold_verifier`, `review.arbiter`, `review.critic`, `review.judge` |
 | Approval | `approval.request`, `approval.resolve`, `review.bulk_decide`, `proposal_set.decide` |
