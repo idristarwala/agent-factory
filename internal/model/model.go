@@ -2574,6 +2574,8 @@ type LearningCurveRun struct {
 	Summary          map[string]any   `json:"summary,omitempty"`
 	WorkDir          string           `json:"work_dir,omitempty"`
 	FutureMutationOK bool             `json:"future_mutation_ok"`
-	CreatedAt        string           `json:"created_at"`
-	UpdatedAt        string           `json:"updated_at"`
+	// MutatedFuture is set when the run replayed changed release-test days.
+	MutatedFuture bool   `json:"mutated_future,omitempty"`
+	CreatedAt     string `json:"created_at"`
+	UpdatedAt     string `json:"updated_at"`
 }

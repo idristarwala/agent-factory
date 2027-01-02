@@ -1733,10 +1733,10 @@ func runGenerality(args []string, stdout, stderr io.Writer) int {
 func runLearningCurve(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("learning-curve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	dataset := fs.String("dataset", "retail-inventory", "retail-inventory or energy-gefcom")
-	scenario := fs.String("scenario", "stable", "stable, regime, fade, seasonal, or noise")
-	months := fs.Int("months", 6, "simulated months")
-	seed := fs.Int64("seed", 13, "deterministic seed")
+	dataset := fs.String("dataset", "online-retail", "online-retail or household-power")
+	scenario := fs.String("scenario", "stable", "stable, regime, or recent: which stretch of the series to replay")
+	months := fs.Int("months", 6, "months of 28 days to replay")
+	seed := fs.Int64("seed", 13, "seed for the changed future in the leak check")
 	resume := fs.String("resume", "", "resume an interrupted run")
 	if err := fs.Parse(args); err != nil {
 		return 2
