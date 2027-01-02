@@ -917,6 +917,10 @@ type TokenUsage struct {
 	AdjustUSD float64 `json:"adjust_usd,omitempty"`
 	// PaidUSD is the part of the cost the domain budget was already charged.
 	PaidUSD float64 `json:"paid_usd,omitempty"`
+	// UnansweredPromptTokens and UnansweredCompletionTokens are the most that
+	// calls without an answer can have used. They are priced, but not in the totals.
+	UnansweredPromptTokens     int `json:"unanswered_prompt_tokens,omitempty"`
+	UnansweredCompletionTokens int `json:"unanswered_completion_tokens,omitempty"`
 	// Unpriced holds the tokens of a sum that no provider gave a charge for.
 	Unpriced UnpricedTokens `json:"-"`
 }

@@ -1,7 +1,6 @@
 package discovery
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -101,50 +100,7 @@ func (b *Budget) BindDomainHold(reserve func(float64) (string, error), settle fu
 }
 
 // EstimatePromptTokens is a conservative token count for reservation.
-// It includes instructions, snapshot, tools, schema, messages, and lessons.
-// ASCII is counted at four bytes per token. Other bytes count as one token
-// each, so Japanese and Chinese are not under-counted.
-func EstimatePromptTokens(req providers.Request) int {
-	tokens := estimateTextTokens(req.Instructions)
-	if req.Snapshot != nil {
-		if raw, err := json.Marshal(req.Snapshot); err == nil {
-			tokens += estimateTextTokens(string(raw))
-		}
-	}
-	if len(req.Tools) > 0 {
-		if raw, err := json.Marshal(req.Tools); err == nil {
-			tokens += estimateTextTokens(string(raw))
-		}
-	}
-	if req.JSONSchema != nil {
-		if raw, err := json.Marshal(req.JSONSchema); err == nil {
-			tokens += estimateTextTokens(string(raw))
-		}
-	}
-	tokens += estimateTextTokens(req.JSONSchemaName)
-	for _, msg := range req.Messages {
-		tokens += estimateTextTokens(msg.Role) + estimateTextTokens(msg.Content) + estimateTextTokens(msg.Name)
-	}
-	for _, lesson := range req.Lessons {
-		tokens += estimateTextTokens(lesson)
-	}
-	if tokens < 1 {
-		tokens = 1
-	}
-	return tokens + 16
-}
-
-func estimateTextTokens(s string) int {
-	ascii, other := 0, 0
-	for i := 0; i < len(s); i++ {
-		if s[i] < 0x80 {
-			ascii++
-		} else {
-			other++
-		}
-	}
-	return (ascii+3)/4 + other
-}
+func EstimatePromptTokens(req providers.Request) int { return providers.EstimatePromptTokens(req) }
 
 // WorstCaseUsage is the prompt estimate plus the completion cap.
 func WorstCaseUsage(promptTokens, maxTokens int) providers.Usage {
@@ -168,6 +124,10 @@ func PriceUsage(modelID string, usage providers.Usage, unitCosts map[string]floa
 }
 
 func priceUsage(d model.Domain, usage providers.Usage, modelID string) float64 {
+	if usage.Unanswered() {
+		answered, unanswered := usage.SplitUnanswered()
+		return priceUsage(d, answered, modelID) + priceUsage(d, unanswered, modelID)
+	}
 	total := usage.TotalTokens
 	if total == 0 {
 		total = usage.PromptTokens + usage.CompletionTokens

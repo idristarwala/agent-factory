@@ -38,6 +38,7 @@ type Store struct {
 	listenWG     *sync.WaitGroup
 	tenant       string
 	tenantBound  bool
+	holds        *holdKeeper
 }
 
 // FieldFilter is one JSON field equality used by list queries.
@@ -120,7 +121,7 @@ func openStore(dsn string, migrate bool) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, dialect: dialect, dsn: listenDSN, hub: newNotifyHub(), mu: &sync.Mutex{}, listenWG: &sync.WaitGroup{}}
+	s := &Store{db: db, dialect: dialect, dsn: listenDSN, hub: newNotifyHub(), mu: &sync.Mutex{}, listenWG: &sync.WaitGroup{}, holds: newHoldKeeper()}
 	if dialect == SQLite {
 		db.SetMaxOpenConns(1)
 		if err := s.retryBusy(func() error {
@@ -404,6 +405,7 @@ func parseDSN(dsn string) (Dialect, string, string, error) {
 }
 
 func (s *Store) Close() error {
+	s.holds.close()
 	if s.listenCancel != nil {
 		s.listenCancel()
 		s.listenWG.Wait()

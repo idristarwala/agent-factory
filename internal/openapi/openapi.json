@@ -813,6 +813,12 @@
                     },
                     "total_tokens": {
                       "type": "integer"
+                    },
+                    "unanswered_completion_tokens": {
+                      "type": "integer"
+                    },
+                    "unanswered_prompt_tokens": {
+                      "type": "integer"
                     }
                   },
                   "type": "object"
@@ -4225,6 +4231,9 @@
           },
           "baseline_rate": {
             "type": "number"
+          },
+          "baseline_today": {
+            "type": "integer"
           },
           "can_resume": {
             "type": "boolean"

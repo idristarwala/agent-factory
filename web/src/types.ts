@@ -388,6 +388,7 @@ export type SwarmBuildView = {
   single?: SwarmScoreView;
   team?: SwarmScoreView;
   baseline?: SwarmScoreView;
+  baseline_today?: number;
   design_rate?: number;
   baseline_rate?: number;
   skill?: number;

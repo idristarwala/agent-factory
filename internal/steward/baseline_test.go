@@ -123,7 +123,7 @@ func TestNearKeysStayWithTheScoredCase(t *testing.T) {
 		t.Fatal("duplicate ids must keep separate closeness")
 	}
 	checks := []model.AnswerCheck{{CaseID: "c1", Status: model.AnswerWaiting, Recorded: 104.0}}
-	indexes := comparedScored(d, scored, checks)
+	indexes := comparedScored(d, scored, checks, sameAsToday)
 	if len(indexes) != 4 || indexes[0] != 1 || indexes[3] != 4 {
 		t.Fatalf("left-out case shifted indexes: %v", indexes)
 	}

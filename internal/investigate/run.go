@@ -70,12 +70,17 @@ func (s *Session) Run(ctx context.Context, provider providers.Provider, question
 			Purpose: "investigation", Messages: messages, Tools: tools, MaxTokens: 2000,
 		})
 		if err != nil {
+			if s.Spend != nil && !resp.Usage.Empty() {
+				// A call without an answer can still be billed.
+				paid, _ := s.Spend.AfterCall(resp.Usage)
+				cost += paid
+			}
 			return Result{Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, CostUSD: cost}, err
 		}
 		tokens += resp.Usage.TotalTokens
 		callCost := resp.Usage.CostUSD
 		if s.Spend != nil {
-			recorded, spendErr := s.Spend.AfterCall(resp.Usage.TotalTokens, callCost)
+			recorded, spendErr := s.Spend.AfterCall(resp.Usage)
 			if recorded > 0 {
 				callCost = recorded
 			}

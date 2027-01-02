@@ -61,7 +61,9 @@ func (p *httpProvider) Stream(ctx context.Context, req Request, onToken TokenHan
 	if err := breaker.Allow(); err != nil {
 		return Response{}, &ProviderError{Kind: ErrProvider, Message: err.Error()}
 	}
+	ctx, lost := countUnanswered(ctx)
 	resp, err := p.streamWithLearning(ctx, req, onToken, false)
+	lost.addTo(&resp.Usage)
 	if err != nil {
 		breaker.Failure()
 		return resp, err
@@ -192,9 +194,13 @@ func (p *httpProvider) streamOnce(ctx context.Context, req Request, prompt strin
 	}
 	obs.InjectRequest(httpReq)
 	httpReq.Header.Set("Accept", "text/event-stream")
+	httpReq, wrote := noteSent(httpReq)
 	sent := time.Now()
 	resp, err := p.clientFor(req).Do(httpReq)
 	if err != nil {
+		if wrote.Load() {
+			p.noteUnanswered(ctx, req)
+		}
 		kind := ErrProvider
 		if strings.Contains(err.Error(), "deadline") || ctx.Err() != nil {
 			kind = ErrTimeout
@@ -204,6 +210,9 @@ func (p *httpProvider) streamOnce(ctx context.Context, req Request, prompt strin
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if mayBeBilled(resp.StatusCode) {
+			p.noteUnanswered(ctx, req)
+		}
 		raw, _ := readProviderBody(resp.Body, maxProviderBody)
 		if resp.StatusCode == http.StatusTooManyRequests {
 			obs.IncProvider429(p.kind)
@@ -214,6 +223,8 @@ func (p *httpProvider) streamOnce(ctx context.Context, req Request, prompt strin
 	}
 	text, usage, finish, toolCalls, err := readSSETokens(p.wire(req), watchStream(ctx, &cappedReader{r: resp.Body, left: maxStreamBody}, sent), onToken)
 	if err != nil {
+		// A stream that broke off has reported only part of its tokens.
+		p.noteUnanswered(ctx, req)
 		return Response{}, streamRefusal{}, &ProviderError{Kind: ErrInvalid, Message: err.Error()}
 	}
 	usage.AdjustUSD = priceAdjustment(p.model, usage)

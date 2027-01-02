@@ -250,7 +250,7 @@ sequenceDiagram
   Note over Engine,Store: Recover on restart moves sent to unknown and writes an unknown receipt
 ```
 
-The refusal rules are listed in [Safety properties](PROPERTIES.md). Decide refuses when checks have not run, the proposal is flagged, the snapshot is stale, or the actor lacks `decide`. Execute refuses a reused, void, or expired authorization, and voids the action when relied-on facts changed. Execute also refuses when the named action target is missing, and that refusal leaves the approval unused. Budget reservation is atomic: committed plus reserved never exceeds the domain spending limit.
+The refusal rules are listed in [Safety properties](PROPERTIES.md). Decide refuses when checks have not run, the proposal is flagged, the snapshot is stale, or the actor lacks `decide`. Execute refuses a reused, void, or expired authorization, and voids the action when relied-on facts changed. Execute also refuses when the named action target is missing, and that refusal leaves the approval unused. Budget reservation is atomic: committed plus reserved never exceeds the domain spending limit. A process renews its holds while it runs. Ten minutes after it stops, the next start or reservation books them as spent.
 
 Propose pins exactly one configuration. If the caller omits `configuration_id`, the domain's current configuration is used. The worker role answers. Offline domains may answer from `offline_rules` when the worker provider is offline. Active lessons and on-trial lessons scoped to the case can change the answer. Multi-field proposals keep each field's reason and cited evidence unless a verifier or lesson changes that field's value. Live providers keep `cannot_answer` when critical evidence is incomplete.
 
@@ -378,7 +378,7 @@ Physical tables are defined in `internal/store`, in `schema.go` and the migratio
 | `open_members` | `(tenant_id, domain_id, case_kind, member_id)` | Uniqueness of an open case membership |
 | `decisions_by_proposal` | `(tenant_id, proposal_id)` | One decision per proposal |
 | `budget` | `(tenant_id, domain_id)` | Spending limit, reserved, committed |
-| `reservations` | `(tenant_id, id)` | Budget holds with status `reserved`, `settled`, or `released` |
+| `reservations` | `(tenant_id, id)` | Budget holds with status `reserved`, `settled`, `released`, or `abandoned`, their owner, and what they came to |
 | `idempotency` | `(tenant_id, key)` | Remembered results for repeated keys |
 | `personal` | `(tenant_id, id)` | Personal payloads that can be deleted |
 | `meta` | `key` | Store metadata such as `schema_version` |
@@ -496,6 +496,10 @@ erDiagram
     TEXT domain_id
     REAL amount
     TEXT status
+    TEXT owner
+    TEXT created_at
+    TEXT renewed_at
+    REAL charged
   }
   idempotency {
     TEXT key PK

@@ -3,6 +3,7 @@ package steward
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -151,5 +152,29 @@ func TestAFailedFreeCallIsNotAKnownPrice(t *testing.T) {
 				t.Fatalf("the next call sets aside %v, %v", held, err)
 			}
 		})
+	}
+}
+
+type unansweredProvider struct{ tokenOnlyProvider }
+
+func (unansweredProvider) Complete(context.Context, providers.Request) (providers.Response, error) {
+	return providers.Response{Usage: providers.Usage{UnansweredPromptTokens: 10, UnansweredCompletionTokens: 90}}, errors.New("timed out")
+}
+
+// A build pays for a call that was never answered, but does not expect the next
+// call to cost as much.
+func TestABuildPaysForACallWithoutAnAnswer(t *testing.T) {
+	ctx, budget := WithBudget(context.Background(), 10, func(usage providers.Usage, _ string) float64 {
+		_, unanswered := usage.SplitUnanswered()
+		return 0.01 * float64(unanswered.TotalTokens)
+	})
+	if _, err := PaidByBuild(ctx, unansweredProvider{}, StewardCalls).Complete(ctx, providers.Request{}); err == nil {
+		t.Fatal("the call should have failed")
+	}
+	if spent := budget.Total(); math.Abs(spent-1) > 1e-9 {
+		t.Fatalf("spent %v, want 1", spent)
+	}
+	if held, err := budget.Take(StewardCalls); err != nil || held != 0 {
+		t.Fatalf("held %v %v", held, err)
 	}
 }

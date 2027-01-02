@@ -20,6 +20,65 @@ var todayNames = []string{"today", "current", "last", "latest", "previous", "las
 // ScoreSameAsToday scores repeating each case's latest known value. A case with
 // no prior value is left out, because the baseline is undefined for it.
 func ScoreSameAsToday(d model.Domain, cases []Case) (model.SwarmScore, int) {
+	return scoreGuess(d, cases, sameAsToday)
+}
+
+// guess answers a numeric case without any work, or says that it cannot.
+type guess func(d model.Domain, item Case, fields []string) (any, bool)
+
+func sameAsToday(d model.Domain, item Case, fields []string) (any, bool) {
+	return SameAsTodayAnswer(d, item, fields)
+}
+
+// simplestGuess repeats the latest known value of a case. A case without one
+// gets the usual past answer, so that every numeric goal has something to beat.
+func simplestGuess(past []Case) guess {
+	return func(d model.Domain, item Case, fields []string) (any, bool) {
+		if answer, ok := SameAsTodayAnswer(d, item, fields); ok {
+			return answer, true
+		}
+		return usualAnswer(d, past, fields)
+	}
+}
+
+// usualAnswer is the median of the past answers, for each number.
+func usualAnswer(d model.Domain, past []Case, fields []string) (any, bool) {
+	out := map[string]any{}
+	for _, name := range fields {
+		var values []float64
+		for _, item := range past {
+			answer, _ := asStructuredMap(AsNumberAnswer(d, item.Expected))
+			if n, ok := strictNumber(answer[name]); ok {
+				values = append(values, n)
+			}
+		}
+		if len(values) == 0 {
+			return nil, false
+		}
+		sort.Float64s(values)
+		middle := len(values) / 2
+		out[name] = values[middle]
+		if len(values)%2 == 0 {
+			out[name] = (values[middle-1] + values[middle]) / 2
+		}
+	}
+	return out, len(out) > 0
+}
+
+// BaselineName says in words what a design was compared with. Builds from before
+// BaselineToday was kept only repeated today's value.
+func BaselineName(build model.SwarmBuild) string {
+	switch {
+	case build.Baseline == nil || build.BaselineToday == nil || *build.BaselineToday >= build.Baseline.Total:
+		return "repeating today's value"
+	case *build.BaselineToday == 0:
+		return "always giving the usual past value"
+	default:
+		return fmt.Sprintf("repeating today's value (known for %d of %d cases, the usual past value for the rest)", *build.BaselineToday, build.Baseline.Total)
+	}
+}
+
+func scoreGuess(d model.Domain, cases []Case, answers guess) (model.SwarmScore, int) {
 	d = DomainWithNumbers(d, cases)
 	fields := NumberFields(d)
 	score := model.SwarmScore{Near: map[string]float64{}}
@@ -27,7 +86,7 @@ func ScoreSameAsToday(d model.Domain, cases []Case) (model.SwarmScore, int) {
 		return score, 0
 	}
 	for i, item := range cases {
-		answer, ok := SameAsTodayAnswer(d, item, fields)
+		answer, ok := answers(d, item, fields)
 		if !ok {
 			continue
 		}
@@ -302,12 +361,12 @@ func ComparedIndexes(d model.Domain, cases []Case) []int {
 
 // comparedScored is ComparedIndexes on the cases that are still in use, keeping
 // each case's index in the slice that was scored.
-func comparedScored(d model.Domain, scored []Case, checks []model.AnswerCheck) []int {
+func comparedScored(d model.Domain, scored []Case, checks []model.AnswerCheck, answers guess) []int {
 	d = DomainWithNumbers(d, scored)
 	fields := NumberFields(d)
 	var indexes []int
 	for _, i := range stillScored(scored, checks) {
-		if _, ok := SameAsTodayAnswer(d, scored[i], fields); ok {
+		if _, ok := answers(d, scored[i], fields); ok {
 			indexes = append(indexes, i)
 		}
 	}

@@ -318,6 +318,7 @@ describe("reading examples and builds", () => {
     expect([goodEnough({ single: { correct: 20, total: 40 } }), goodEnough({ goal_met: true, single: { correct: 0, total: 40 } }), goodEnough({})]).toEqual([false, true, true]);
     expect(buildResult({ single: { correct: 39, total: 40 }, team: { correct: 10, total: 40 } })).toBe("They got 39 of 40 right on examples they had not seen.");
     expect(buildResult({ goal_met: false, single: { numbers: 8, closeness: 7.7, total: 8 }, baseline: { numbers: 8, closeness: 7.7, total: 8 }, design_rate: 0.96, baseline_rate: 0.96, skill: 0, min_skill: 0.1 })).toContain("no better than repeating today's value");
+    expect(buildResult({ goal_met: false, single: { numbers: 8, closeness: 7.7, total: 8 }, baseline: { numbers: 8, closeness: 7.7, total: 8 }, baseline_today: 0, design_rate: 0.96, baseline_rate: 0.96, skill: 0, min_skill: 0.1 })).toContain("no better than always giving the usual past value");
     expect(buildResult({ goal_met: false, single: { numbers: 8, closeness: 5, total: 8 }, baseline: { numbers: 8, closeness: 4, total: 8 }, design_rate: 0.62, baseline_rate: 0.5, skill: 0.24, min_skill: 0.1 })).toContain("too many mistakes to rely on");
     expect(buildResult({ goal_met: true, single: { numbers: 8, closeness: 8, total: 8 }, baseline: { numbers: 8, closeness: 7.7, total: 8 }, design_rate: 1, baseline_rate: 0.96, skill: 1, min_skill: 0.1 })).toContain("skill 100% (needs 10%)");
   });

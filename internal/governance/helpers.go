@@ -169,6 +169,14 @@ func UsageCostModel(d model.Domain, usage providers.Usage, fallback float64, mod
 }
 
 func usageCostModel(d model.Domain, usage providers.Usage, fallback float64, modelID string) float64 {
+	if usage.Unanswered() {
+		answered, unanswered := usage.SplitUnanswered()
+		if answered.Empty() {
+			// The estimate says more than the flat price of a call without usage.
+			fallback = 0
+		}
+		return usageCostModel(d, unanswered, 0, modelID) + usageCostModel(d, answered, fallback, modelID)
+	}
 	if fee := usage.ToolUSD; fee > 0 {
 		usage.ToolUSD = 0
 		return fee + usageCostModel(d, usage, fallback, modelID)

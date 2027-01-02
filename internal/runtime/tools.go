@@ -188,6 +188,9 @@ type LoopOutcome struct {
 	Reason       string
 	Truncated    bool
 	FinishReason string
+	// LastCall is what the call that ended the loop with an error used. No
+	// checkpoint holds it, so a retry cannot count it again.
+	LastCall providers.Usage
 }
 
 func (r *Runner) LoopTools(d model.Domain, rt *CapabilityRuntime) ([]RegisteredTool, error) {
@@ -375,7 +378,7 @@ func (r *Runner) runToolLoop(ctx context.Context, c model.Case, d model.Domain, 
 		if err != nil {
 			_ = r.PersistHarness(c.ID, rt.snapshot())
 			_ = r.PersistConversation(c.ID, messages, append(c.ToolTraces, traces...), c.Turns, c.TurnCount, addUsage(c.TokenUsage, usage))
-			return LoopOutcome{Usage: usage, Traces: traces}, err
+			return LoopOutcome{Usage: usage, Traces: traces, LastCall: resp.Usage}, err
 		}
 		if resp.Failed {
 			_ = r.PersistHarness(c.ID, rt.snapshot())
@@ -975,7 +978,8 @@ func (r *Runner) ProposeWithTools(c model.Case, d model.Domain, req providers.Re
 	}
 	loop, err := r.RunToolLoop(withProposeCall(r.live(c.ID), req), c, d, seed, true)
 	if err != nil {
-		return providers.Response{}, err
+		// A retry reads the earlier calls from their checkpoints and counts them then.
+		return providers.Response{Usage: loop.LastCall}, err
 	}
 	if loop.Failed {
 		return providers.Response{Failed: true, FailureReason: loop.Reason, Usage: toProviderUsage(loop.Usage)}, nil
@@ -1096,7 +1100,8 @@ func addUsage(a model.TokenUsage, b model.TokenUsage) model.TokenUsage {
 	sum := providers.AddUsage(toProviderUsage(a), toProviderUsage(b))
 	return model.TokenUsage{
 		PromptTokens: sum.PromptTokens, CompletionTokens: sum.CompletionTokens, ReasoningTokens: sum.ReasoningTokens,
-		TotalTokens: sum.TotalTokens, Calls: a.Calls + b.Calls, CostUSD: sum.CostUSD, ToolUSD: sum.ToolUSD, AdjustUSD: sum.AdjustUSD, PaidUSD: sum.PaidUSD, Unpriced: model.UnpricedTokens(sum.Unpriced),
+		TotalTokens: sum.TotalTokens, Calls: a.Calls + b.Calls, CostUSD: sum.CostUSD, ToolUSD: sum.ToolUSD, AdjustUSD: sum.AdjustUSD, PaidUSD: sum.PaidUSD,
+		UnansweredPromptTokens: sum.UnansweredPromptTokens, UnansweredCompletionTokens: sum.UnansweredCompletionTokens, Unpriced: model.UnpricedTokens(sum.Unpriced),
 	}
 }
 
@@ -1107,10 +1112,11 @@ func addProviderUsage(a model.TokenUsage, p providers.Usage) model.TokenUsage {
 	}
 	return addUsage(a, model.TokenUsage{
 		PromptTokens: p.PromptTokens, CompletionTokens: p.CompletionTokens, ReasoningTokens: p.ReasoningTokens,
-		TotalTokens: total, Calls: 1, CostUSD: p.CostUSD, ToolUSD: p.ToolUSD, AdjustUSD: p.AdjustUSD, PaidUSD: p.PaidUSD, Unpriced: model.UnpricedTokens(p.Unpriced),
+		TotalTokens: total, Calls: 1, CostUSD: p.CostUSD, ToolUSD: p.ToolUSD, AdjustUSD: p.AdjustUSD, PaidUSD: p.PaidUSD,
+		UnansweredPromptTokens: p.UnansweredPromptTokens, UnansweredCompletionTokens: p.UnansweredCompletionTokens, Unpriced: model.UnpricedTokens(p.Unpriced),
 	})
 }
 
 func toProviderUsage(u model.TokenUsage) providers.Usage {
-	return providers.Usage{PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, ReasoningTokens: u.ReasoningTokens, TotalTokens: u.TotalTokens, CostUSD: u.CostUSD, ToolUSD: u.ToolUSD, AdjustUSD: u.AdjustUSD, PaidUSD: u.PaidUSD, Unpriced: providers.UnpricedTokens(u.Unpriced)}
+	return providers.Usage{PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, ReasoningTokens: u.ReasoningTokens, TotalTokens: u.TotalTokens, CostUSD: u.CostUSD, ToolUSD: u.ToolUSD, AdjustUSD: u.AdjustUSD, PaidUSD: u.PaidUSD, UnansweredPromptTokens: u.UnansweredPromptTokens, UnansweredCompletionTokens: u.UnansweredCompletionTokens, Unpriced: providers.UnpricedTokens(u.Unpriced)}
 }

@@ -166,13 +166,18 @@ function closeText(score: SwarmScoreView | undefined): string | undefined {
   return `${Math.round((100 * score.closeness) / (score.numbers ?? 1))}% close`;
 }
 
+/** What took no work and the design had to beat. */
+function simplestGuess(build: SwarmBuildView): string {
+  return build.baseline_today === 0 ? "always giving the usual past value" : "repeating today's value";
+}
+
 function baselineText(build: SwarmBuildView): string {
   if (build.baseline_rate == null || build.skill == null) {
     return "";
   }
   const design = build.design_rate != null ? `${Math.round(100 * build.design_rate)}% close` : "the design";
   const need = build.min_skill != null ? ` (needs ${Math.round(100 * build.min_skill)}%)` : "";
-  return ` ${design} against ${Math.round(100 * build.baseline_rate)}% for repeating today's value, skill ${Math.round(100 * build.skill)}%${need}.`;
+  return ` ${design} against ${Math.round(100 * build.baseline_rate)}% for ${simplestGuess(build)}, skill ${Math.round(100 * build.skill)}%${need}.`;
 }
 
 export function buildResult(build: SwarmBuildView): string {
@@ -192,7 +197,7 @@ export function buildResult(build: SwarmBuildView): string {
   if (!goodEnough(build)) {
     const missedSkill = build.skill != null && build.min_skill != null && build.skill < build.min_skill;
     const why = missedSkill
-      ? "no better than repeating today's value"
+      ? `no better than ${simplestGuess(build)}`
       : score.right / score.total < reliable
         ? "too many mistakes to rely on"
         : "no better than always giving the most common answer";
