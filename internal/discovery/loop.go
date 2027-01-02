@@ -1244,7 +1244,9 @@ func findingsFromToolResult(tool string, raw any, plan DiscoveryQueryPlan) []Pat
 			support = int(asFloatVal(row["n"]))
 		}
 		mech := asString(row["mechanism"])
-		if mech == "" {
+		if mech == "" || strings.HasPrefix(mech, sliceSentence) {
+			// A comparison describes its slice in a sentence. That is a plain
+			// difference, and it must pass the checks for one.
 			mech = first(plan.Mechanism, "slice_difference")
 		}
 		if sig, ok := row["significant"].(bool); ok && !sig && p > learning.DefaultAlpha {
@@ -1438,6 +1440,11 @@ func (l *Loop) recordRejectedFindings(rejected []RejectedFinding) {
 // on the series before and after the change, and a slice with fewer than two
 // comparison rows is underpowered rather than passed.
 func DiscoveryEffectPasses(hit Pattern, records []map[string]any, measure string) bool {
+	if testedSeriesChange(hit) && hit.Mechanism != "regime_shift" {
+		// A climb or a change in swings is not a step, so the test for a step
+		// would reject it.
+		return true
+	}
 	if hit.LevelShift {
 		return levelShiftEffectPasses(hit, records, measure)
 	}
@@ -1450,6 +1457,12 @@ func DiscoveryEffectPasses(hit Pattern, records []map[string]any, measure string
 		return levelShiftEffectPasses(hit, records, measure)
 	}
 	return learning.PassesEffectSize(in, rest, learning.DefaultEffectD, learning.DefaultCliff)
+}
+
+// testedSeriesChange reports whether seriesChanges found this change. It has then
+// already been tested for its own shape on these rows.
+func testedSeriesChange(hit Pattern) bool {
+	return hit.LevelShift && hit.QueryKind == "tool" && changeKind(hit.Mechanism) != ""
 }
 
 func levelShiftEffectPasses(hit Pattern, records []map[string]any, measure string) bool {

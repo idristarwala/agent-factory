@@ -361,6 +361,9 @@ func standsOut(hit Pattern, all []oneSeries, measure string) bool {
 			others = append(others, level)
 		}
 	}
+	if len(inside) > 1 && len(others) > 1 {
+		return learning.WelchTTest(inside, others) <= learning.DefaultAlpha
+	}
 	if len(inside) != 1 || len(others) < 3 {
 		return true
 	}
@@ -370,6 +373,48 @@ func standsOut(hit Pattern, all []oneSeries, measure string) bool {
 		return inside[0] != others[0]
 	}
 	return learning.StudentTTwoSided((inside[0]-meanOf(others))/(spread*math.Sqrt(1+1/n)), n-1) <= learning.DefaultAlpha
+}
+
+// withoutNarrower leaves out the rows that a named finding inside the slice
+// already explains. A store differs from the others when one of its products
+// stops selling, but the product is the finding.
+func withoutNarrower(hit Pattern, found []Pattern, dropped map[int]bool, records []map[string]any, measureOf func(Pattern) string) []map[string]any {
+	narrower := []Pattern{}
+	for j, other := range found {
+		if dropped[j] || other.Mechanism == "slice_difference" || measureOf(other) != measureOf(hit) {
+			continue
+		}
+		mine, both, theirs := 0, 0, 0
+		for _, rec := range records {
+			in, also := SliceMatches(hit.Slice, rec), SliceMatches(other.Slice, rec)
+			if in {
+				mine++
+			}
+			if also {
+				theirs++
+			}
+			if in && also {
+				both++
+			}
+		}
+		if theirs > 0 && both == theirs && theirs < mine {
+			narrower = append(narrower, other)
+		}
+	}
+	if len(narrower) == 0 {
+		return records
+	}
+	left := []map[string]any{}
+	for _, rec := range records {
+		explained := false
+		for _, other := range narrower {
+			explained = explained || SliceMatches(other.Slice, rec)
+		}
+		if !explained {
+			left = append(left, rec)
+		}
+	}
+	return left
 }
 
 // dropShadows removes findings that only mirror a stronger one. When one desk's
@@ -393,9 +438,15 @@ func dropShadows(found []Pattern, records []map[string]any, fallbackMeasure stri
 	dropped, kept := map[int]bool{}, []Pattern{}
 	for _, i := range order {
 		hit := found[i]
-		if hit.Mechanism == "slice_difference" && !standsOut(hit, splitSeries(records, keys, measureOf(hit), timeFields...), measureOf(hit)) {
-			dropped[i] = true
-			continue
+		if hit.Mechanism == "slice_difference" {
+			left := withoutNarrower(hit, found, dropped, records, measureOf)
+			in, rest := splitMeasure(hit, left, measureOf(hit))
+			gone := len(left) < len(records) && (len(in) < 2 || len(rest) > 1 &&
+				!(learning.PassesEffectSize(in, rest, learning.DefaultEffectD, learning.DefaultCliff) && discoverySlicePValue(hit, left, measureOf(hit)) <= learning.DefaultAlpha))
+			if gone || !standsOut(hit, splitSeries(left, keys, measureOf(hit), timeFields...), measureOf(hit)) {
+				dropped[i] = true
+				continue
+			}
 		}
 		if hit.LevelShift || len(kept) == 0 {
 			kept = append(kept, hit)
