@@ -288,7 +288,7 @@ func (f *Factory) StartScheduler(stop <-chan struct{}) *sync.WaitGroup {
 		defer wg.Done()
 		defer ticker.Stop()
 		defer heartbeat.Stop()
-		defer func() { _ = f.Store.ReleaseLease(schedulerLeaseName, holder) }()
+		defer func() { _ = f.Store.ReleaseLease(schedulerLeaseName, holder, fence) }()
 		// Learning makes slow model calls, so it runs beside the lease heartbeat.
 		learnCtx, stopLearning := context.WithCancel(context.Background())
 		defer stopLearning()
