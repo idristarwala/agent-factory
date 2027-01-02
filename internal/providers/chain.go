@@ -43,6 +43,10 @@ func (c *Chain) complete(ctx context.Context, req Request, onToken TokenHandler)
 		if p == nil {
 			continue
 		}
+		if i > 0 {
+			// The override names a model of the first provider.
+			req.Model = ""
+		}
 		resp, err := completeMaybeStream(ctx, p, req, onToken)
 		if err == nil && !resp.Failed {
 			return resp, nil

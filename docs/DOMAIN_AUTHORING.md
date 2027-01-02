@@ -309,10 +309,10 @@ These optional blocks add control. [Optional runtime fields](#optional-runtime-f
 | `intake` | Restates the goal and asks up to five questions before work starts. On by default for cases opened through the API in `hybrid` and `human_governed` mode. Skip it per case with `intake: false`, or for the domain with `intake.enabled: false` |
 | `done_criteria` | Checks that must pass before a case is complete: `metric_threshold`, `passing_test`, or `artifact` |
 | `trust_ladder` | Sets each tool to `allowed`, `not_yet`, or `never`. A `not_yet` tool is promoted after enough clean calls. A violation or leaked secret demotes a tool |
-| `tool_guardrail` | Scans tool results for prompt injection, then applies `redact` (default), `warn`, or `block`. `judge: true` adds a model check that fails closed |
+| `tool_guardrail` | Scans tool results for prompt injection, then applies `redact` (default), `warn`, or `block`. `judge: true` adds a model check that fails closed. In a long result the model reads every match with the text around it, up to `max_judge_chars` (default 4000). When the matches do not fit, the result is handled as an injection |
 | `command_policy` | Allows or denies commands that start MCP servers, including commands inside pipes, subshells, and `sh -c` scripts. `default` applies to a command that no rule matches, so `default: deny` with `allow` rules is an allowlist. List the shell or wrapper too, such as `sh` or `env`. `ask` does not start a server, because nobody can answer at that point. A command whose name is a variable or substitution is denied |
 | `critic` | Reviews costly or irreversible actions with a fresh context. Each objection is a sourced fact or is labeled a guess |
-| `triage_cascade` | Filters items with rules, then a cheap model, then a strong model. A sample of discarded items is kept for audit |
+| `triage_cascade` | Filters items with rules, then a cheap model, then a strong model. A sample of discarded items is kept for audit. `cheap_model`, `strong_model` and a stage's `model` name models of the configured provider; without them the provider's own model is used. Stage `sql` is one `SELECT` on a table named `items`. Number fields compare as numbers, text fields as text |
 | `replication` | Number of fresh runs that must reproduce a lesson or pattern before promotion. The worst run counts. Default 3 |
 | `pattern_monitor` | Rechecks confirmed patterns and can pause or expire them. Its `webhook` must be a public `https` address, unless the operator lists the host in `AGENT_FACTORY_EGRESS_ALLOWLIST` |
 | `edge_compress` | Shortens large tool outputs in the prompt. Stored history is unchanged |
@@ -524,7 +524,7 @@ Inline evidence, also accepted as `records`:
 | `unknown` | The source did not know | Value must be empty |
 | `failed` | The lookup failed | Value must be empty |
 
-An empty inline status becomes `unknown`. A missing name is refused. Non-present evidence that carries a value is refused. `unknown` and `failed` are never treated as `absent`. Secret facts stay out of model input.
+An empty inline status becomes `unknown`. A missing name is refused. Non-present evidence that carries a value is refused. `unknown` and `failed` are never treated as `absent`. Secret facts stay out of model input. A check can test whether a secret fact is present, but a check that needs its value reports `could_not_tell`.
 
 Observe writes evidence rows and an immutable snapshot. Propose freezes that snapshot.
 

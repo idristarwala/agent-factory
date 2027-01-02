@@ -52,6 +52,7 @@ func (c *configErrorProvider) Stream(ctx context.Context, req Request, onToken T
 }
 
 func (p *httpProvider) Stream(ctx context.Context, req Request, onToken TokenHandler) (Response, error) {
+	p = p.forRequest(req)
 	if req.WebSearch {
 		return p.Complete(ctx, req)
 	}
