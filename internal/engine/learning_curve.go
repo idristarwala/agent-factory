@@ -575,8 +575,7 @@ func curveAssessmentReusable(f *Factory, lesson model.Lesson) bool {
 	if lesson.Evidence == nil {
 		return false
 	}
-	verdict := strings.ToLower(fmt.Sprint(lesson.Evidence["verdict"]))
-	if verdict != "passed" && verdict != "passed_no_regressions" && verdict != "supports" {
+	if !learning.PassingAssessment(fmt.Sprint(lesson.Evidence["verdict"])) {
 		return false
 	}
 	d, err := f.getDomain(lesson.DomainID)

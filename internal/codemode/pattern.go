@@ -208,7 +208,7 @@ func (s *evalState) patternDiscoverCausal(_ *starlark.Thread, _ *starlark.Builti
 		return nil, err
 	}
 	v, n := len(parsed), longestSeries(parsed)
-	if err := s.chargePattern(0, causal.DefaultMaxLag*v*v*(n+v*v*v)); err != nil {
+	if err := s.chargePattern(0, causal.DefaultMaxLag*causal.DefaultMaxLag*v*v*(n+v*v*v)); err != nil {
 		return nil, err
 	}
 	got, err := causal.DiscoverGraph(parsed, causal.DefaultMaxLag, causal.DefaultAlpha)
@@ -220,22 +220,60 @@ func (s *evalState) patternDiscoverCausal(_ *starlark.Thread, _ *starlark.Builti
 
 func (s *evalState) patternEstimateCausal(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var series starlark.Value
+	var controls starlark.Value
 	treatment, outcome := "", ""
-	if err := starlark.UnpackArgs("estimate_causal_effect", args, kwargs, "series", &series, "treatment", &treatment, "outcome", &outcome); err != nil {
+	if err := starlark.UnpackArgs("estimate_causal_effect", args, kwargs, "series", &series, "treatment", &treatment, "outcome", &outcome, "controls?", &controls); err != nil {
+		return nil, err
+	}
+	names, err := causalControls(controls)
+	if err != nil {
 		return nil, err
 	}
 	parsed, err := s.starlarkSeries(series)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.chargePattern(0, longestSeries(parsed)*64); err != nil {
+	if err := s.chargePattern(0, longestSeries(parsed)*(1024+64*(len(names)+1)*(len(names)+1))); err != nil {
 		return nil, err
 	}
-	got, err := causal.EstimateEffect(parsed, treatment, outcome, nil)
+	got, err := causal.EstimateEffect(parsed, treatment, outcome, names)
 	if err != nil {
 		return nil, err
 	}
 	return toStarlark(got.EffectMap())
+}
+
+// causalControls reads the names of the control series. The count is checked
+// first, because a script can repeat one name many times.
+func causalControls(v starlark.Value) ([]string, error) {
+	if v == nil || v == starlark.None {
+		return nil, nil
+	}
+	var list starlark.Indexable
+	switch got := v.(type) {
+	case *starlark.List:
+		list = got
+	case starlark.Tuple:
+		list = got
+	default:
+		return nil, fmt.Errorf("controls must be a list of series names")
+	}
+	if list.Len() > causal.MaxVars {
+		return nil, fmt.Errorf("causal helpers refuse more than %d controls", causal.MaxVars)
+	}
+	out := make([]string, 0, list.Len())
+	seen := map[string]bool{}
+	for i := 0; i < list.Len(); i++ {
+		name, err := scalarText(list.Index(i))
+		if err != nil {
+			return nil, err
+		}
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	return out, nil
 }
 
 func (s *evalState) patternVUS(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {

@@ -49,12 +49,18 @@ func NormalizeThreshold(threshold float64) float64 {
 	return threshold
 }
 
-// WorstOfN selects the worst score. Failed or errored runs count as 0.
+// WorstOfN selects the worst score. Failed or errored runs, and runs whose
+// score is not a finite number, count as 0. A threshold that is not finite fails.
 // Fewer than n completed runs fails the gate. Ties keep the shared score.
 func WorstOfN(runs []Run, n int, threshold float64) Summary {
 	n = NormalizeN(n)
 	threshold = NormalizeThreshold(threshold)
 	out := Summary{N: n, Worst: math.Inf(1)}
+	if math.IsNaN(threshold) || math.IsInf(threshold, 0) {
+		out.Worst = 0
+		out.Reason = "the promotion threshold is not a finite number"
+		return out
+	}
 	if len(runs) < n {
 		out.Worst = 0
 		out.Reason = fmt.Sprintf("fewer than %d replication runs completed", n)
@@ -65,7 +71,7 @@ func WorstOfN(runs []Run, n int, threshold float64) Summary {
 	for i := 0; i < n; i++ {
 		run := runs[i]
 		score := run.Score
-		if run.Error != "" || !run.Passed || !run.DoneOK {
+		if run.Error != "" || !run.Passed || !run.DoneOK || math.IsNaN(score) || math.IsInf(score, 0) {
 			score = 0
 			failed = true
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
@@ -516,17 +517,39 @@ func harmCasesFromReplay(result map[string]any) []learning.HarmCase {
 		}
 		if mag := asFloat(row["harm_magnitude"]); mag > 0 {
 			cases[i].Magnitude = mag
+		} else if base, ok := meanReplayScore(row["baseline_scores"]); ok {
+			if cand, ok := meanReplayScore(row["candidate_scores"]); ok {
+				cases[i].Magnitude = math.Max(0, base-cand)
+			}
 		}
 		if critical, _ := row["critical"].(bool); critical {
 			cases[i].Critical = true
 		}
-		base := asFloat(row["baseline_score"])
-		cand := asFloat(row["candidate_score"])
-		if base > cand && base-cand > cases[i].Magnitude {
-			cases[i].Magnitude = base - cand
-		}
 	}
 	return cases
+}
+
+// meanReplayScore averages one case's replay scores. It reports false when a
+// score is missing or unreadable, so the case keeps its full harm.
+func meanReplayScore(v any) (float64, bool) {
+	var scores []any
+	switch list := v.(type) {
+	case []float64:
+		for _, score := range list {
+			scores = append(scores, score)
+		}
+	case []any:
+		scores = list
+	}
+	sum := 0.0
+	for _, raw := range scores {
+		score, ok := raw.(float64)
+		if !ok || math.IsNaN(score) || math.IsInf(score, 0) {
+			return 0, false
+		}
+		sum += score
+	}
+	return sum / math.Max(1, float64(len(scores))), len(scores) > 0
 }
 
 func appendUnique(in []string, v string) []string {

@@ -3,7 +3,6 @@ package lessons
 import (
 	stdctx "context"
 	"fmt"
-	"math"
 	"sort"
 	"strings"
 
@@ -795,12 +794,16 @@ func (s *Service) AssessPolicyLesson(ctx stdctx.Context, lesson model.Lesson, d 
 	if outHarm > 0 && policy.Strict {
 		verdict = "failed"
 		reason = "policy replay found out-of-scope regressions"
-	} else if outHarm > 0 && outHarm/math.Max(1, float64(outCases)) > policy.MaxHarmRate {
+	} else if outHarm > 0 && learning.HarmUpperBound(int(outHarm), outCases) > policy.MaxHarmRate {
 		verdict = "failed"
 		reason = "policy replay found out-of-scope harm above the declared tolerance"
 	} else if inScope >= minCases {
-		verdict = "passed_no_regressions"
+		verdict = learning.VerdictNoRegressions
 		reason = "policy lesson produced no out-of-scope regressions"
+		if outHarm > 0 {
+			verdict = learning.VerdictBoundedHarm
+			reason = "policy replay found out-of-scope regressions within the declared tolerance"
+		}
 	}
 	return map[string]any{
 		"verdict": verdict, "reason": reason, "repeats": learning.AssessRepeats, "replay": true,
@@ -893,7 +896,7 @@ func ApplyNonRegressionVerdict(result map[string]any, evaluated, minCases int, p
 		return
 	}
 	if improved > 0 && pValue <= policy.Alpha {
-		result["verdict"] = "passed_no_regressions"
+		result["verdict"] = decision.Verdict
 		result["non_regression"] = true
 		result["reason"] = decision.Reason
 		return
@@ -903,7 +906,7 @@ func ApplyNonRegressionVerdict(result map[string]any, evaluated, minCases int, p
 		result["reason"] = "gain is not significant at alpha 0.05"
 		return
 	}
-	result["verdict"] = "passed_no_regressions"
+	result["verdict"] = decision.Verdict
 	result["non_regression"] = true
 	result["reason"] = "zero_regression_policy_maintenance"
 }
@@ -1676,9 +1679,7 @@ func ActivationBlockReason(lesson model.Lesson) string {
 	if verdict == "" {
 		return "activation requires a fresh assessment of the current lesson and domain configuration"
 	}
-	switch verdict {
-	case "supports", "passed", "passed_no_regressions":
-	default:
+	if !learning.PassingAssessment(verdict) {
 		if verdict != "inconclusive" && verdict != "failed" && verdict != "fail" && verdict != "against" {
 			return "lesson assessment is " + verdict + "; activation requires a passing assessment unless force is set"
 		}
