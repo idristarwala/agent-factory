@@ -5,6 +5,8 @@ import (
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/idristarwala/agent-factory/internal/changepoint"
 )
 
 func seasonalTrend(n, period int) []float64 {
@@ -368,4 +370,40 @@ func backtestFoldScore(t *testing.T, series, train []float64, end, horizon int, 
 	qs := residualQuantiles(train, point, []float64{0.1, 0.5, 0.9})
 	qmap := map[float64][]float64{0.1: qs["0.10"], 0.5: qs["0.50"], 0.9: qs["0.90"]}
 	return round6(MASE(actual, point, train, period)), round6(WQL(actual, qmap))
+}
+
+func TestOnlineRegimeShiftsAreReported(t *testing.T) {
+	values := make([]any, 80)
+	for i := range values {
+		values[i] = 1000 + float64(i*37%11)*5
+		if i >= 40 {
+			values[i] = values[i].(float64) + 400
+		}
+	}
+	out, err := Handle(ToolDetectRegimes, map[string]any{"values": values, "method": "bocpd"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	regimes := out.(map[string]any)["regimes"].([]changepoint.Regime)
+	if len(regimes) != 1 || regimes[0].Index < 38 || regimes[0].Index > 42 {
+		t.Fatalf("regimes %+v, want one near 40", regimes)
+	}
+}
+
+func TestNumbersThatAreNotFiniteAreRefused(t *testing.T) {
+	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		floats, mixed := make([]float64, 80), make([]any, 80)
+		for i := range floats {
+			floats[i] = 1000 + float64(i/40)*400
+			mixed[i] = floats[i]
+		}
+		floats[10], mixed[10] = bad, bad
+		for _, values := range []any{floats, mixed} {
+			for _, method := range []string{"bocpd", "pelt"} {
+				if out, err := Handle(ToolDetectRegimes, map[string]any{"values": values, "method": method}); err == nil {
+					t.Fatalf("%v in %T with %s gave %v", bad, values, method, out)
+				}
+			}
+		}
+	}
 }
