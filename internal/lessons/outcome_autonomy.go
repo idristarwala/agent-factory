@@ -2,6 +2,7 @@ package lessons
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -88,8 +89,13 @@ func NormalizeOutcomeAutonomy(cfg model.OutcomeAutonomyConfig) model.OutcomeAuto
 	return cfg
 }
 
+// OutcomeAutonomyOn says whether realized outcomes close the loop. An autonomous
+// domain has it on unless it is switched off; every other domain has to ask.
 func OutcomeAutonomyOn(d model.Domain) bool {
-	return d.OutcomeAutonomy.Enabled
+	if d.OutcomeAutonomy.Disabled {
+		return false
+	}
+	return d.OutcomeAutonomy.Enabled || agentsDecide(d)
 }
 
 func trustRecordID(domainID, findingType string) string {
@@ -322,8 +328,7 @@ func (s *Service) ScoreOutcomeRecord(d model.Domain, in OutcomeInput, out model.
 		if pre == nil || post == nil || direction == nil {
 			return model.OutcomeScore{}, nil
 		}
-		result, held, value := scoreActionMetrics(pre, post, cfg.RollbackDegrade, *direction)
-		score.ActionResult, score.Held, score.Score = result, held, value
+		measureAction(&score, in, cfg, *direction)
 	case in.FindingID != "" || (in.FindingType != "" && !strings.HasPrefix(in.FindingType, "forecast")):
 		score.Kind = model.OutcomeKindFinding
 		result := classifyFindingResult(out.Actual)
@@ -402,47 +407,6 @@ func predModelName(pred model.LivePrediction) string {
 	return ""
 }
 
-func scoreActionMetrics(pre, post *float64, degrade float64, higherIsBetter bool) (string, bool, float64) {
-	if pre == nil || post == nil {
-		return "", false, 0
-	}
-	delta := *post - *pre
-	if !higherIsBetter {
-		delta = *pre - *post
-	}
-	scale := absFloat(*pre)
-	if scale < 1 {
-		scale = 1
-	}
-	rel := delta / scale
-	if rel >= degrade {
-		return model.ActionImproved, true, 1
-	}
-	if rel <= -degrade {
-		return model.ActionDegraded, false, 0
-	}
-	return model.ActionUnchanged, true, 0.6
-}
-
-func (s *Service) CloseOutcomeAfterRecord(d model.Domain, in OutcomeInput, out model.LiveOutcome, pred model.LivePrediction, matched bool) {
-	if !OutcomeAutonomyOn(d) || out.Censored || out.Unmatched && in.FindingID == "" && in.ActionID == "" {
-		return
-	}
-	score, err := s.ScoreOutcomeRecord(d, in, out, pred, matched)
-	if err != nil {
-		return
-	}
-	if score.ID == "" || (score.Kind == model.OutcomeKindAction && score.ActionResult == "") {
-		return
-	}
-	_, _ = s.ApplyTrustFromScores(d, score.FindingType)
-	if score.Kind == model.OutcomeKindAction && score.ActionResult == model.ActionDegraded && score.ActionID != "" {
-		_ = s.RollbackDegradedAction(d, score, out)
-	}
-	_ = s.FeedOutcomePolicy(d)
-	_ = s.PauseHarmfulOutcomeRules(d, score)
-}
-
 func (s *Service) ApplyTrustFromScores(d model.Domain, findingType string) (model.FindingTypeTrust, error) {
 	cfg := NormalizeOutcomeAutonomy(d.OutcomeAutonomy)
 	scores, err := s.ListOutcomeScores(d.ID, findingType)
@@ -475,12 +439,32 @@ func (s *Service) ApplyTrustFromScores(d model.Domain, findingType string) (mode
 	if want != model.TrustLevelDemoted && rec.Level == model.TrustLevelDemoted && rec.RecentMean >= cfg.PromoteScore && rec.ScoredOutcomes >= cfg.MinScoredOutcomes {
 		want = model.TrustLevelCanary
 	}
-	rec.BlastRadiusCap, rec.CostCapUSD = capsForLevel(cfg, want)
-	if rec.LiveActions >= rec.BlastRadiusCap || rec.SpentUSD >= rec.CostCapUSD {
-		rec.ExpansionHalted = true
-		rec.BlastRadiusCap, rec.CostCapUSD = capsForLevel(cfg, rec.Level)
+	// The caps of the new level apply only once the promotion has gone through.
+	rec.BlastRadiusCap, rec.CostCapUSD = capsForLevel(cfg, from)
+	if err := s.RefreshExpansionHalt(d, &rec); err != nil {
+		return rec, err
 	}
 	promote := trustRank(want) > trustRank(from)
+	if why := guardrailsAgainst(recent); promote && why != "" {
+		rec.PendingLevel = ""
+		if err := s.SaveTrust(rec); err != nil {
+			return rec, err
+		}
+		return rec, s.AppendOutcomeAudit(model.OutcomeAuditEntry{
+			DomainID: d.ID, Kind: "trust_blocked", FindingType: findingType, TrustFrom: from, TrustTo: want,
+			Detail: map[string]any{"reason": why},
+		})
+	}
+	if promote && rec.ExpansionHalted {
+		rec.PendingLevel = want
+		if err := s.SaveTrust(rec); err != nil {
+			return rec, err
+		}
+		return rec, s.AppendOutcomeAudit(model.OutcomeAuditEntry{
+			DomainID: d.ID, Kind: "trust_blocked", FindingType: findingType, TrustFrom: from, TrustTo: want,
+			Detail: map[string]any{"reason": "expansion is halted while the current caps are used up", "live": rec.LiveActions, "spent": rec.SpentUSD},
+		})
+	}
 	if promote && !agentsDecide(d) {
 		rec.PendingLevel = want
 		if err := s.SaveTrust(rec); err != nil {
@@ -505,6 +489,7 @@ func (s *Service) ApplyTrustFromScores(d model.Domain, findingType string) (mode
 	}
 	rec.Level = want
 	rec.PendingLevel = ""
+	rec.BlastRadiusCap, rec.CostCapUSD = capsForLevel(cfg, want)
 	if err := s.SaveTrust(rec); err != nil {
 		return rec, err
 	}
@@ -521,6 +506,20 @@ func (s *Service) ApplyTrustFromScores(d model.Domain, findingType string) (mode
 		})
 	}
 	return rec, nil
+}
+
+// RefreshExpansionHalt says whether the finding type has used up the caps of its
+// current level. It is measured again each time, because a scored action gives
+// its slot back and spending leaves the window.
+func (s *Service) RefreshExpansionHalt(d model.Domain, rec *model.FindingTypeTrust) error {
+	live, spent, err := s.LiveActionsForType(d.ID, rec.FindingType, "")
+	if err != nil {
+		return err
+	}
+	blast, cost := capsForLevel(NormalizeOutcomeAutonomy(d.OutcomeAutonomy), rec.Level)
+	rec.LiveActions, rec.SpentUSD = live, spent
+	rec.ExpansionHalted = live >= blast || spent >= cost
+	return nil
 }
 
 func trustRank(level string) int {
@@ -572,6 +571,12 @@ func (s *Service) ConfirmFindingTrust(domainID, findingType, actorID string) (mo
 	rec := s.LoadTrust(domainID, findingType)
 	if rec.PendingLevel == "" {
 		return rec, s.Host.Refuse("OutcomeAutonomy", "no pending trust change")
+	}
+	if err := s.RefreshExpansionHalt(d, &rec); err != nil {
+		return rec, err
+	}
+	if rec.ExpansionHalted {
+		return rec, s.Host.Refuse("OutcomeAutonomy", "the current caps are used up; confirm the promotion once its live actions have a result")
 	}
 	from := rec.Level
 	rec.Level = rec.PendingLevel
@@ -656,9 +661,37 @@ func (s *Service) LiveActionsForTypeTx(tx *sql.Tx, domainID, findingType, exclud
 	return n, spent, nil
 }
 
-func (s *Service) GateOutcomeAutonomyExecute(d model.Domain, action model.Action) error {
+func metricDirection(d model.Domain, action model.Action) *bool {
+	if action.HigherIsBetter != nil {
+		return action.HigherIsBetter
+	}
+	return d.OutcomeAutonomy.HigherIsBetter
+}
+
+// runsAsCanary says whether an action is held to the loop's caps. Where the loop
+// is on only because the domain is autonomous and no metric direction is set, an
+// action that a person authorized is that person's decision and not a canary.
+func (s *Service) runsAsCanary(d model.Domain, action model.Action) bool {
 	if !OutcomeAutonomyOn(d) {
+		return false
+	}
+	if d.OutcomeAutonomy.Enabled || metricDirection(d, action) != nil || action.StandingPermissionID != "" {
+		return true
+	}
+	raw, err := s.Store().Get("authorization", action.AuthorizationID)
+	if err != nil || raw == nil {
+		return true
+	}
+	auth, err := decode[model.Authorization](raw)
+	return err != nil || auth.ActorID == "" || auth.StandingPermissionID != "" || strings.HasPrefix(auth.ActorID, "agent:")
+}
+
+func (s *Service) GateOutcomeAutonomyExecute(d model.Domain, action model.Action) error {
+	if !s.runsAsCanary(d, action) {
 		return nil
+	}
+	if metricDirection(d, action) == nil {
+		return s.Host.Refuse("Execute", "outcome autonomy needs higher_is_better before an action can run")
 	}
 	cfg := NormalizeOutcomeAutonomy(d.OutcomeAutonomy)
 	tgt := s.Host.TargetFor(action.Target)
@@ -672,6 +705,9 @@ func (s *Service) GateOutcomeAutonomyExecute(d model.Domain, action model.Action
 		return s.Host.Refuse("Execute", "outcome autonomy executes only actions with a defined rollback")
 	}
 	findingType := s.FindingTypeForAction(d, action)
+	if err := s.refuseWhileRollbackIsOpen(nil, d.ID, findingType); err != nil {
+		return err
+	}
 	trust := s.LoadTrust(d.ID, findingType)
 	live, spent, err := s.LiveActionsForType(d.ID, findingType, action.ID)
 	if err != nil {
@@ -719,7 +755,7 @@ func (s *Service) GateOutcomeAutonomyExecute(d model.Domain, action model.Action
 }
 
 func (s *Service) ReserveOutcomeAutonomySlotTx(tx *sql.Tx, d model.Domain, action model.Action) error {
-	if !OutcomeAutonomyOn(d) {
+	if !s.runsAsCanary(d, action) {
 		return nil
 	}
 	cfg := NormalizeOutcomeAutonomy(d.OutcomeAutonomy)
@@ -731,6 +767,9 @@ func (s *Service) ReserveOutcomeAutonomySlotTx(tx *sql.Tx, d model.Domain, actio
 		return err
 	}
 	if _, err := s.Store().GetTxForUpdate(tx, "outcome_canary_lock", lockID); err != nil {
+		return err
+	}
+	if err := s.refuseWhileRollbackIsOpen(tx, d.ID, findingType); err != nil {
 		return err
 	}
 	trust := s.LoadTrust(d.ID, findingType)
@@ -838,51 +877,6 @@ func (s *Service) AttachFindingToAction(d model.Domain, action *model.Action) {
 	}
 }
 
-func (s *Service) RollbackDegradedAction(d model.Domain, score model.OutcomeScore, out model.LiveOutcome) error {
-	action, err := s.Host.GetAction(score.ActionID)
-	if err != nil {
-		return err
-	}
-	if action.DomainID != d.ID {
-		return s.Host.Refuse("OutcomeAutonomy", "cannot reverse an action from another domain")
-	}
-	if action.State != model.ActionConfirmed {
-		return nil
-	}
-	rb := model.OutcomeRollback{
-		ID: ids.New("orb"), DomainID: d.ID, ActionID: action.ID, OutcomeID: out.ID, ScoreID: score.ID,
-		Reason: "post-action metric degraded beyond the configured threshold", CreatedAt: s.Clock().NowISO(),
-	}
-	undone, undoErr := s.Host.ReverseDelivery(action.ID, model.OutcomeLoopActor, rb.Reason)
-	switch {
-	case undoErr == nil && undone.State == model.ActionUndone:
-		rb.Status = model.RollbackSucceeded
-		rb.Proof = "automatic rollback restored the prior state"
-	case undone.State == model.ActionUnknown:
-		rb.Status = model.RollbackUnknown
-		rb.Proof = first(undone.UndoReason, "rollback outcome is unknown")
-	default:
-		rb.Status = model.RollbackFailed
-		if undoErr != nil {
-			rb.Proof = undoErr.Error()
-		} else {
-			rb.Proof = "rollback did not apply"
-		}
-	}
-	if err := s.Host.Save("outcome_rollback", rb.ID, rb); err != nil {
-		return err
-	}
-	_ = s.AppendOutcomeAudit(model.OutcomeAuditEntry{
-		DomainID: d.ID, Kind: "rollback", FindingType: score.FindingType, FindingID: score.FindingID,
-		ActionID: action.ID, OutcomeID: out.ID, ScoreID: score.ID, RollbackID: rb.ID,
-		Detail: map[string]any{"status": rb.Status, "proof": rb.Proof, "reason": rb.Reason},
-	})
-	if rb.Status != model.RollbackSucceeded {
-		return s.Host.Refuse("OutcomeAutonomy", "automatic rollback "+rb.Status+": "+rb.Proof)
-	}
-	return nil
-}
-
 func (s *Service) LoadPolicy(d model.Domain) model.OutcomePolicy {
 	raw, _ := s.Store().Get("outcome_policy", d.ID)
 	if raw != nil {
@@ -896,171 +890,6 @@ func (s *Service) LoadPolicy(d model.Domain) model.OutcomePolicy {
 	}
 }
 
-func (s *Service) FeedOutcomePolicy(d model.Domain) error {
-	cfg := NormalizeOutcomeAutonomy(d.OutcomeAutonomy)
-	scores, err := s.ListOutcomeScores(d.ID, "")
-	if err != nil {
-		return err
-	}
-	if len(scores) < cfg.CalibrationMinSamples {
-		return nil
-	}
-	current := s.LoadPolicy(d)
-	candidate := current
-	forecasts := forecastScores(scores)
-	train, holdout := splitOutcomeHoldout(forecasts)
-	if scale, ok := calibrationScaleFromScores(train); ok {
-		candidate.CalibrationScale = scale
-	}
-	var forecastSum, n float64
-	modelMeans := map[string][]float64{}
-	for _, item := range forecasts {
-		forecastSum += item.Score
-		n++
-		if item.ModelName != "" {
-			modelMeans[item.ModelName] = append(modelMeans[item.ModelName], item.Score)
-		}
-	}
-	if n > 0 {
-		mean := forecastSum / n
-		if mean < current.VerificationMinScore {
-			candidate.VerificationMinScore = current.VerificationMinScore + 0.05
-			if candidate.VerificationMinScore > 0.95 {
-				candidate.VerificationMinScore = 0.95
-			}
-		} else if mean >= cfg.PromoteScore && current.VerificationMinScore > cfg.VerificationMinScore {
-			candidate.VerificationMinScore = current.VerificationMinScore - 0.02
-		}
-	}
-	bestModel, bestMean := "", -1.0
-	if knownForecastModel(current.SelectedModel) != "" {
-		bestModel = current.SelectedModel
-	}
-	for name, vals := range modelMeans {
-		if knownForecastModel(name) == "" || len(vals) < cfg.CalibrationMinSamples {
-			continue
-		}
-		m := 0.0
-		for _, v := range vals {
-			m += v
-		}
-		m /= float64(len(vals))
-		if m > bestMean {
-			bestModel, bestMean = name, m
-		}
-	}
-	if bestModel != "" {
-		candidate.SelectedModel = bestModel
-	}
-	eval := holdout
-	if len(eval) == 0 {
-		eval = forecasts
-	}
-	if policyHoldoutScore(d, eval, candidate) < policyHoldoutScore(d, eval, current) {
-		current.LastDiscardedChange = "candidate calibration, model, or verification threshold worsened holdout error"
-		current.UpdatedAt = s.Clock().NowISO()
-		if err := s.Host.Save("outcome_policy", current.ID, current); err != nil {
-			return err
-		}
-		return s.AppendOutcomeAudit(model.OutcomeAuditEntry{
-			DomainID: d.ID, Kind: "policy_discarded",
-			Detail: map[string]any{"reason": current.LastDiscardedChange, "candidate_scale": candidate.CalibrationScale, "candidate_model": candidate.SelectedModel, "candidate_verification": candidate.VerificationMinScore},
-		})
-	}
-	candidate.LastRetainedChange = "outcomes updated calibration, model selection, and verification"
-	candidate.LastDiscardedChange = current.LastDiscardedChange
-	candidate.LoopSpentUSD = current.LoopSpentUSD
-	candidate.UpdatedAt = s.Clock().NowISO()
-	if err := s.Host.Save("outcome_policy", candidate.ID, candidate); err != nil {
-		return err
-	}
-	return s.AppendOutcomeAudit(model.OutcomeAuditEntry{
-		DomainID: d.ID, Kind: "policy_retained",
-		Detail: map[string]any{"scale": candidate.CalibrationScale, "model": candidate.SelectedModel, "verification_min_score": candidate.VerificationMinScore},
-	})
-}
-
-func forecastScores(scores []model.OutcomeScore) []model.OutcomeScore {
-	out := make([]model.OutcomeScore, 0, len(scores))
-	for _, item := range scores {
-		if item.Kind == model.OutcomeKindForecast {
-			out = append(out, item)
-		}
-	}
-	return out
-}
-
-func splitOutcomeHoldout(scores []model.OutcomeScore) (train, holdout []model.OutcomeScore) {
-	if len(scores) < 4 {
-		return scores, scores
-	}
-	cut := len(scores) / 2
-	return scores[:cut], scores[cut:]
-}
-
-func calibrationScaleFromScores(scores []model.OutcomeScore) (float64, bool) {
-	var sumActual, sumPredicted float64
-	n := 0
-	for _, item := range scores {
-		predicted, pok := rawScorePrediction(item)
-		actual, aok := learning.ParseScoreNumber(item.Metrics["actual"])
-		if !pok || !aok || predicted == 0 {
-			continue
-		}
-		sumActual += actual
-		sumPredicted += predicted
-		n++
-	}
-	if n == 0 || sumPredicted == 0 {
-		return 1, false
-	}
-	scale := sumActual / sumPredicted
-	if scale < 0.5 {
-		scale = 0.5
-	}
-	if scale > 1.5 {
-		scale = 1.5
-	}
-	return scale, true
-}
-
-func policyHoldoutScore(d model.Domain, scores []model.OutcomeScore, policy model.OutcomePolicy) float64 {
-	if len(scores) == 0 {
-		return 0
-	}
-	spec := learning.ResolveScoreSpec(d, "")
-	if spec.Mode != learning.ScoreModeNumeric {
-		spec.Mode = learning.ScoreModeNumeric
-		spec.Metric = learning.MetricSMAPE
-	}
-	var sum float64
-	n := 0
-	for _, item := range scores {
-		predicted, pok := rawScorePrediction(item)
-		actual, aok := learning.ParseScoreNumber(item.Metrics["actual"])
-		if !pok || !aok {
-			sum += item.Score
-			n++
-			continue
-		}
-		scaled := predicted * policy.CalibrationScale
-		if policy.CalibrationScale == 0 {
-			scaled = predicted
-		}
-		got := learning.ScoreNumeric(scaled, actual, spec)
-		adjusted := got.Score
-		if item.ModelName != "" && policy.SelectedModel != "" && item.ModelName != policy.SelectedModel {
-			adjusted *= 0.99
-		}
-		sum += adjusted
-		n++
-	}
-	if n == 0 {
-		return 0
-	}
-	return sum / float64(n)
-}
-
 func (s *Service) PauseHarmfulOutcomeRules(d model.Domain, score model.OutcomeScore) error {
 	if score.ActionResult != model.ActionDegraded || score.ActionID == "" {
 		return nil
@@ -1069,20 +898,28 @@ func (s *Service) PauseHarmfulOutcomeRules(d model.Domain, score model.OutcomeSc
 	if err != nil {
 		return err
 	}
+	var failed []error
 	for _, lessonID := range action.LessonIDs {
 		lesson, err := s.Host.GetLesson(lessonID)
-		if err != nil || lesson.State != model.LessonActive {
+		if err != nil {
+			failed = append(failed, err)
 			continue
 		}
-		if _, err := s.PauseLessonAs(lesson.ID, model.OutcomeLoopActor, "realized outcomes showed this rule made the target metric worse"); err != nil {
+		if lesson.State != model.LessonActive {
 			continue
 		}
-		_ = s.AppendOutcomeAudit(model.OutcomeAuditEntry{
+		if _, err := s.pauseLessonLocked(lesson.ID, model.OutcomeLoopActor, "realized outcomes showed this rule made the target metric worse"); err != nil {
+			failed = append(failed, err)
+			continue
+		}
+		if err := s.AppendOutcomeAudit(model.OutcomeAuditEntry{
 			DomainID: d.ID, Kind: "rule_paused", ActionID: action.ID, ScoreID: score.ID,
 			Detail: map[string]any{"lesson_id": lesson.ID, "governance_mode": domainGovernanceMode(d)},
-		})
+		}); err != nil {
+			failed = append(failed, err)
+		}
 	}
-	return nil
+	return errors.Join(failed...)
 }
 
 // CloseOutcomeLoop scores unmatched realized work already stored, then updates trust, policy, and rollbacks.
@@ -1095,8 +932,9 @@ func (s *Service) CloseOutcomeLoop(domainID string) (model.OutcomeLoopReport, er
 	if !OutcomeAutonomyOn(d) {
 		return report, s.Host.Refuse("OutcomeAutonomy", "outcome autonomy is not enabled")
 	}
+	report.RolledBack, report.RollbackFail, report.Errors = s.RetryRollbacks(d)
 	if _, err := s.CollectActionOutcomes(d); err != nil {
-		return report, err
+		report.Errors = append(report.Errors, s.noteLoopError(d, "collect", model.OutcomeScore{}, err))
 	}
 	outcomes, err := s.ListOutcomes(domainID)
 	if err != nil {
@@ -1127,48 +965,61 @@ func (s *Service) CloseOutcomeLoop(domainID string) (model.OutcomeLoopReport, er
 		}
 		report.Scored++
 		before := s.LoadTrust(domainID, score.FindingType)
-		after, _ := s.ApplyTrustFromScores(d, score.FindingType)
+		failed := s.closeScore(d, score, out)
+		report.Errors = append(report.Errors, failed...)
+		after := s.LoadTrust(domainID, score.FindingType)
 		if trustRank(after.Level) > trustRank(before.Level) {
 			report.Promoted++
 		}
 		if after.Level == model.TrustLevelDemoted && before.Level != model.TrustLevelDemoted {
 			report.Demoted++
 		}
-		if score.Kind == model.OutcomeKindAction && score.ActionResult == model.ActionDegraded && score.ActionID != "" {
-			if err := s.RollbackDegradedAction(d, score, out); err != nil {
-				report.RollbackFail++
-			} else {
+		if score.ActionResult == model.ActionDegraded && score.ActionID != "" {
+			if rb, ok, _ := s.rollbackFor(d.ID, score.ActionID); ok && rb.Status == model.RollbackSucceeded {
 				report.RolledBack++
+			} else if ok {
+				report.RollbackFail++
 			}
 		}
-		_ = s.PauseHarmfulOutcomeRules(d, score)
 	}
-	_ = s.FeedOutcomePolicy(d)
+	if err := s.FeedOutcomePolicy(d); err != nil {
+		report.Errors = append(report.Errors, s.noteLoopError(d, "policy", model.OutcomeScore{}, err))
+	}
 	trust, _ := s.ListTrust(domainID)
 	report.Trust = trust
 	report.Policy = s.LoadPolicy(d)
+	if report.Alerts, err = s.OpenOutcomeAlerts(domainID); err != nil {
+		return report, err
+	}
 	report.AuditOK = s.Store().VerifyOutcomeAudit(domainID) == nil
 	return report, nil
 }
 
-// CloseAllOutcomeLoops runs the closed loop for every enabled domain.
+// CloseAllOutcomeLoops runs the closed loop for every domain that has it on. A
+// rollback that is still open is retried even where the loop was switched off,
+// and a domain that fails does not stop the others.
 func (s *Service) CloseAllOutcomeLoops() ([]model.OutcomeLoopReport, error) {
 	domains, err := s.Host.ListDomains()
 	if err != nil {
 		return nil, err
 	}
 	var out []model.OutcomeLoopReport
+	var failed []error
 	for _, d := range domains {
 		if !OutcomeAutonomyOn(d) {
+			if _, _, errs := s.RetryRollbacks(d); len(errs) > 0 {
+				failed = append(failed, fmt.Errorf("domain %s: %s", d.ID, strings.Join(errs, "; ")))
+			}
 			continue
 		}
 		report, loopErr := s.CloseOutcomeLoop(d.ID)
 		if loopErr != nil {
-			return out, loopErr
+			failed = append(failed, fmt.Errorf("domain %s: %w", d.ID, loopErr))
+			continue
 		}
 		out = append(out, report)
 	}
-	return out, nil
+	return out, errors.Join(failed...)
 }
 
 // ListFindingTypeTrust returns per-type trust for a domain.
@@ -1186,8 +1037,12 @@ func (s *Service) OutcomeAutonomyStatus(domainID string) (model.OutcomeLoopRepor
 	if err != nil {
 		return model.OutcomeLoopReport{}, err
 	}
+	alerts, err := s.OpenOutcomeAlerts(domainID)
+	if err != nil {
+		return model.OutcomeLoopReport{}, err
+	}
 	return model.OutcomeLoopReport{
-		DomainID: domainID, Trust: trust, Policy: s.LoadPolicy(d),
+		DomainID: domainID, Trust: trust, Policy: s.LoadPolicy(d), Alerts: alerts,
 		AuditOK: s.Store().VerifyOutcomeAudit(domainID) == nil,
 	}, nil
 }
@@ -1205,6 +1060,7 @@ func outcomeInputFromLive(out model.LiveOutcome) OutcomeInput {
 		DomainID: out.DomainID, CaseID: out.CaseID, PredictionID: out.PredictionID, TargetField: out.TargetField,
 		Actual: out.Actual, FindingID: out.FindingID, FindingType: out.FindingType, FindingClaim: out.FindingClaim,
 		ActionID: out.ActionID, PreMetric: out.PreMetric, PostMetric: out.PostMetric, HigherIsBetter: out.HigherIsBetter,
+		ControlPre: out.ControlPre, ControlPost: out.ControlPost, Counterfactual: out.Counterfactual, Guardrails: out.Guardrails,
 		ModelName: out.ModelName, VerificationIDs: append([]string{}, out.VerificationIDs...),
 	}
 }
@@ -1247,13 +1103,20 @@ func (s *Service) CollectActionOutcomes(d model.Domain) (int, error) {
 		if !ok {
 			continue
 		}
-		direction := action.HigherIsBetter
+		direction := metricDirection(d, action)
 		if direction == nil {
-			direction = cfg.HigherIsBetter
+			continue
+		}
+		controlPost, guardrails, ok := readComparisons(cfg, action, state)
+		if !ok {
+			// A control group or guardrail that cannot be read now is unknown, so the
+			// action stays unscored until the next pass.
+			continue
 		}
 		_, recErr := s.RecordOutcome("", OutcomeInput{
 			DomainID: d.ID, CaseID: action.CaseID, ActionID: action.ID, Actual: post,
 			PreMetric: action.PreMetric, PostMetric: &post, HigherIsBetter: direction,
+			ControlPre: action.PreControl, ControlPost: controlPost, Guardrails: guardrails,
 			FindingID: action.FindingID, FindingType: action.FindingType,
 			IdempotencyKey: "action-outcome:" + action.ID,
 		})
@@ -1296,6 +1159,18 @@ func (s *Service) RecordActionBaseline(d model.Domain, action *model.Action) {
 	}
 	if n, ok := metricFromState(state, first(action.MetricField, cfg.MetricField)); ok {
 		action.PreMetric = &n
+	}
+	action.PreControl, action.PreGuardrails = nil, nil
+	if n, ok := learning.ParseScoreNumber(state[cfg.ControlField]); ok && cfg.ControlField != "" {
+		action.PreControl = &n
+	}
+	for _, rail := range cfg.Guardrails {
+		if n, ok := learning.ParseScoreNumber(state[rail.Field]); ok {
+			if action.PreGuardrails == nil {
+				action.PreGuardrails = map[string]float64{}
+			}
+			action.PreGuardrails[rail.Field] = n
+		}
 	}
 }
 
@@ -1480,6 +1355,14 @@ func (s *Service) RequireMeasurableAction(d model.Domain, action model.Action) e
 	}
 	if action.PreMetric == nil {
 		return s.Host.Refuse("Execute", "outcome autonomy needs a readable "+cfg.MetricField+" metric before an action can run")
+	}
+	if cfg.ControlField != "" && action.PreControl == nil {
+		return s.Host.Refuse("Execute", "outcome autonomy needs a readable control group metric "+cfg.ControlField+" before an action can run")
+	}
+	for _, rail := range cfg.Guardrails {
+		if _, ok := action.PreGuardrails[rail.Field]; !ok {
+			return s.Host.Refuse("Execute", "outcome autonomy needs a readable guardrail metric "+rail.Field+" before an action can run")
+		}
 	}
 	return nil
 }

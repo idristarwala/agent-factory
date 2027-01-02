@@ -49,14 +49,16 @@ type Factory struct {
 	build *steward.Budget
 	Store *store.Store
 	// WithoutSkills loads domains without their SKILL.md, for skill ablation runs.
-	WithoutSkills      bool
-	Provider           providers.Provider
-	Roles              providers.RoleSet
-	Clock              clock.Clock
-	RNG                *mathrand.Rand
-	Sources            map[string]source.Source
-	CustomSources      map[string]source.Source
-	Declaratives       map[string]*source.Declarative
+	WithoutSkills bool
+	Provider      providers.Provider
+	Roles         providers.RoleSet
+	Clock         clock.Clock
+	RNG           *mathrand.Rand
+	Sources       map[string]source.Source
+	CustomSources map[string]source.Source
+	Declaratives  map[string]*source.Declarative
+	// borrowed marks declarative sources another Factory owns and closes.
+	borrowed           map[*source.Declarative]bool
 	Targets            map[string]target.Target
 	People             map[string]model.Person
 	Domains            map[string]LoadedDomain

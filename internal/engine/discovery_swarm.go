@@ -529,7 +529,7 @@ func (f *Factory) confirmSwarmPatternVerdicts(ctx context.Context, d model.Domai
 		}
 		if verdict == "confirmed" {
 			subject := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)
-			f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdout, Vocab: d.PatternVocab, SliceKeys: keys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: cand.Measure, Effect: holdCand.Effect, LevelShift: cand.LevelShift || holdCand.BeforeLevel != holdCand.AfterLevel, EventOver: cand.EventOver, SQLSchema: cand.SQLSchema, BeforeLevel: holdCand.BeforeLevel, AfterLevel: holdCand.AfterLevel})
+			f.rememberReplicationHoldout(run.DomainID, subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdout, Vocab: d.PatternVocab, SliceKeys: keys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: cand.Measure, Effect: holdCand.Effect, LevelShift: cand.LevelShift || holdCand.BeforeLevel != holdCand.AfterLevel, EventOver: cand.EventOver, SQLSchema: cand.SQLSchema, BeforeLevel: holdCand.BeforeLevel, AfterLevel: holdCand.AfterLevel})
 			gate, gateErr := f.RunReplicationGate(run.DomainID, "pattern", subject, 1, true)
 			item["replication"] = gate
 			if gateErr != nil || !gate.Passed {
@@ -541,7 +541,7 @@ func (f *Factory) confirmSwarmPatternVerdicts(ctx context.Context, d model.Domai
 			} else {
 				pattern := PatternValidation{
 					ID: ids.New("pat"), DomainID: run.DomainID, Statement: cand.Mechanism + " " + fmt.Sprint(cand.Slice),
-					Slice: fmt.Sprint(cand.Slice), Verdict: "supports", Reason: reason,
+					Slice: sliceText(cand.Slice), Verdict: "supports", Reason: reason,
 					Holdout: map[string]any{"supported": holdOK, "investigation_id": run.ID},
 					RawP:    cand.PValue, AdjustedP: adjusted[i], Correction: method,
 					HypothesisCount: family, DiscoveryRunID: run.ID, CreatedAt: f.Clock.NowISO(),

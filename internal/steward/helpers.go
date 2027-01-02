@@ -247,8 +247,26 @@ func splitPastCases(cases []Case) (practice, heldOut []Case) {
 	return ExtendSplit(nil, nil, cases)
 }
 
-// ExtendSplit adds cases to an earlier split.
+// ExtendSplit adds cases to an earlier split under the default rule.
 func ExtendSplit(practice, heldOut, cases []Case) ([]Case, []Case) {
+	out := split{practice: practice, heldOut: heldOut}.add(cases, SplitRule{})
+	return out.practice, out.heldOut
+}
+
+// minCasesToHoldBack is how many past cases it takes before any is held back.
+const minCasesToHoldBack = 6
+
+func wantHeldOut(total int) int {
+	if total < minCasesToHoldBack {
+		return 0
+	}
+	return total / 3
+}
+
+// splitByInput is the split for cases without times or entities. Repeated inputs
+// share a side, the order of the hashed inputs decides the rest, and a case that
+// has a side keeps it. want is how many inputs to hold back, or -1 for a third.
+func splitByInput(practice, heldOut, cases []Case, want int) ([]Case, []Case) {
 	practice, heldOut = append([]Case{}, practice...), append([]Case{}, heldOut...)
 	onPractice, onHeldOut := map[string]bool{}, map[string]bool{}
 	seen, distinct := map[string]bool{}, map[string]bool{}
@@ -278,9 +296,9 @@ func ExtendSplit(practice, heldOut, cases []Case) ([]Case, []Case) {
 		distinct[fmt.Sprint(group[0].Expected)] = true
 	}
 	sort.Strings(keys)
-	total, want := len(onPractice)+len(onHeldOut)+len(keys), 0
-	if total >= 6 {
-		want = total / 3
+	total := len(onPractice) + len(onHeldOut) + len(keys)
+	if want < 0 {
+		want = wantHeldOut(total)
 	}
 	open, held := len(distinct)*2 > total, len(onHeldOut)
 	for _, key := range keys {

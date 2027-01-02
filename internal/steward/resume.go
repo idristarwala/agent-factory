@@ -22,6 +22,7 @@ type buildCheckpoint struct {
 	Input        BuildSwarmInput     `json:"input"`
 	Practice     []Case              `json:"practice,omitempty"`
 	HeldOut      []Case              `json:"held_out,omitempty"`
+	Aside        []Case              `json:"aside,omitempty"`
 	Trial        []Case              `json:"trial,omitempty"`
 	Unseen       []int               `json:"unseen,omitempty"`
 	BestDraft    *Draft              `json:"best_draft,omitempty"`
@@ -128,9 +129,10 @@ func (b *Builder) prepareResume(id, actorID string, opt ResumeOptions) (*run, er
 	if err != nil {
 		return nil, b.host.Refuse("BuildSwarm", err.Error())
 	}
-	practice, heldOut := checkpoint.Practice, checkpoint.HeldOut
+	practice, heldOut, aside := checkpoint.Practice, checkpoint.HeldOut, checkpoint.Aside
 	if len(practice) == 0 && len(heldOut) == 0 {
-		practice, heldOut = splitPastCases(in.Cases)
+		sides := split{}.add(in.Cases, in.splitRule())
+		practice, heldOut, aside = sides.practice, sides.heldOut, sides.aside
 	}
 	steward := b.host.StewardProvider()
 	if steward.Name() == "offline" {
@@ -152,7 +154,7 @@ func (b *Builder) prepareResume(id, actorID string, opt ResumeOptions) (*run, er
 	build.Single, build.Team = nil, nil
 	build.CanResume = true
 	run := &run{
-		host: b.host, steward: steward, in: in, practice: practice, heldOut: heldOut,
+		host: b.host, steward: steward, in: in, practice: practice, heldOut: heldOut, aside: aside,
 		unseen: checkpoint.Unseen, maySpend: in.limitUSD(), answers: answers, fields: fields,
 		build: build, trial: checkpoint.Trial, caseUSD: checkpoint.CaseUSD, feedback: checkpoint.Feedback,
 		priorSpent: spent, charged: checkpoint.ChargedUSD, resuming: true,
@@ -162,7 +164,7 @@ func (b *Builder) prepareResume(id, actorID string, opt ResumeOptions) (*run, er
 		contradicted: checkpoint.Contradicted,
 	}
 	if run.unseen == nil {
-		run.unseen = HideCases(practice, nil, 0)
+		run.unseen = hideCases(practice, nil, 0, in.splitRule())
 	}
 	if checkpoint.BestDraft != nil {
 		def, err := b.host.StewardDomain(in, *checkpoint.BestDraft, answers, fields)
@@ -196,7 +198,7 @@ func (r *run) saveCheckpoint() {
 	done := r.build.Status == model.SwarmBuildReady && r.build.Single != nil
 	checkpoint := buildCheckpoint{
 		Done: done, RulesRead: r.rulesRead, DesignDone: r.designDone,
-		Input: r.in, Practice: r.practice, HeldOut: r.heldOut, Trial: r.trial,
+		Input: r.in, Practice: r.practice, HeldOut: r.heldOut, Aside: r.aside, Trial: r.trial,
 		Unseen: append([]int{}, r.unseen...), Feedback: r.feedback,
 		Rules: r.rules, Waiting: r.waiting, Checks: r.checks,
 		Asked: r.asked, Skipped: r.skipped, Compared: r.compared, Contradicted: r.contradicted,

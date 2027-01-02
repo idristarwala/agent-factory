@@ -91,10 +91,6 @@ func CheckBuildTokenLimit(tokens int) error {
 	return steward.CheckBuildTokenLimit(tokens)
 }
 
-func hideCases(practice []LabeledCase, hidden []int, from int) []int {
-	return steward.HideCases(practice, hidden, from)
-}
-
 func addScores(parts ...model.SwarmScore) model.SwarmScore { return steward.AddScores(parts...) }
 
 func pastAnswerMatches(d model.Domain, got, want any) bool {

@@ -61,9 +61,6 @@ func reasoningObserved(provider providers.Provider, resp providers.Response) boo
 }
 func canonicalReport(row map[string]any) map[string]any { return runtime.CanonicalReport(row) }
 
-func hideCases(practice []steward.Case, hidden []int, from int) []int {
-	return steward.HideCases(practice, hidden, from)
-}
 func paidByBuild(ctx context.Context, provider providers.Provider, kind string) providers.Provider {
 	return steward.PaidByBuild(ctx, provider, kind)
 }
@@ -575,10 +572,6 @@ func excludedMissingEvidence(items []map[string]any) []map[string]any {
 }
 
 func caseInput(item steward.Case) map[string]any { return steward.CaseInput(item) }
-
-func extendSplit(practice, heldOut, cases []steward.Case) ([]steward.Case, []steward.Case) {
-	return steward.ExtendSplit(practice, heldOut, cases)
-}
 
 func providerImages(list []model.ImageEvidence) []providers.ImagePart {
 	out := make([]providers.ImagePart, 0, len(list))

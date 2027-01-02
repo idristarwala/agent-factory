@@ -253,6 +253,17 @@ func validateOutcomeAutonomy(d *Domain) error {
 		return nil
 	}
 	cfg := d.OutcomeAutonomy
+	if cfg.Enabled && cfg.Disabled {
+		return fmt.Errorf("outcome_autonomy cannot be both enabled and disabled")
+	}
+	for _, rail := range cfg.Guardrails {
+		if strings.TrimSpace(rail.Field) == "" || rail.HigherIsBetter == nil {
+			return fmt.Errorf("each outcome_autonomy guardrail needs a field and higher_is_better")
+		}
+		if rail.MaxDegrade < 0 {
+			return fmt.Errorf("outcome_autonomy guardrail max_degrade must be zero or positive")
+		}
+	}
 	if cfg.MinScoredOutcomes < 0 || cfg.DriftWindow < 0 || cfg.CanaryBlastRadius < 0 || cfg.ExpandedBlastRadius < 0 || cfg.CalibrationMinSamples < 0 {
 		return fmt.Errorf("outcome_autonomy counts must be zero or positive")
 	}

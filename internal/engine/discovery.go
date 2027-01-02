@@ -1303,25 +1303,34 @@ func (f *Factory) matchRecords(d model.Domain, policy model.DiscoveryPolicy) []l
 		if err != nil {
 			continue
 		}
-		truth, ok := f.groundTruth(c, AssessOptions{HeldOut: true, IncludeProposed: true})
-		before, after := 0.0, 0.0
-		if c.Metadata != nil {
-			before = asFloat(c.Metadata["before"])
-			after = asFloat(c.Metadata["after"])
-		}
-		outcome := after - before
-		if before == 0 && after == 0 && ok {
-			if learning.AnswersEqual(truth, "complete") || learning.AnswersEqual(truth, true) {
-				outcome = 1
-			}
-		}
-		out = append(out, learning.MatchRecord{
-			ID: c.ID, TenantID: tenant, Slice: learning.SliceFromRecord(c.Input, c.Metadata, policy.SliceKey),
-			Dimensions: learning.DimensionsFromRecord(c.Input, c.Metadata, policy.MatchDimensions),
-			Before:     before, After: after, Outcome: outcome,
-		})
+		rec, _ := f.matchRecord(c, policy, AssessOptions{HeldOut: true, IncludeProposed: true})
+		rec.TenantID = tenant
+		out = append(out, rec)
 	}
 	return out
+}
+
+// matchRecord reads one case's measured outcome. It is false when the case has
+// neither a settled answer nor a before and after value.
+func (f *Factory) matchRecord(c model.Case, policy model.DiscoveryPolicy, opts AssessOptions) (learning.MatchRecord, bool) {
+	truth, ok := f.groundTruth(c, opts)
+	before, after := 0.0, 0.0
+	if c.Metadata != nil {
+		before = asFloat(c.Metadata["before"])
+		after = asFloat(c.Metadata["after"])
+	}
+	measured := before != 0 || after != 0
+	outcome := after - before
+	if !measured && ok {
+		if learning.AnswersEqual(truth, "complete") || learning.AnswersEqual(truth, true) {
+			outcome = 1
+		}
+	}
+	return learning.MatchRecord{
+		ID: c.ID, Slice: learning.SliceFromRecord(c.Input, c.Metadata, policy.SliceKey),
+		Dimensions: learning.DimensionsFromRecord(c.Input, c.Metadata, policy.MatchDimensions),
+		Before:     before, After: after, Outcome: outcome,
+	}, ok || measured
 }
 
 func (f *Factory) duplicateIndex(domainID string) map[string]string {

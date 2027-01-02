@@ -544,8 +544,9 @@ func (f *Factory) syncSettledMemory(d model.Domain) error {
 		}
 		antis, _ := f.Store.ListAntiPrecedents(d.ID)
 		var related []model.AntiPrecedent
+		antiHidden := f.memoryPathHidden(d.ID, antiPrecedentPath(c.ID))
 		for _, anti := range antis {
-			if anti.CaseID == c.ID {
+			if anti.CaseID == c.ID && !antiHidden {
 				related = append(related, anti)
 			}
 		}

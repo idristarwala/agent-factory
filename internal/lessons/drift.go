@@ -586,9 +586,14 @@ func (s *Service) MaybeTripPermissionBreaker(domainID, standingID string) error 
 }
 
 func (s *Service) PauseLessonAutomatic(lessonID, reason string) (map[string]any, error) {
+	return s.pauseLessonLocked(lessonID, circuitActor, reason)
+}
+
+// pauseLessonLocked is PauseLessonAs for callers that do not hold ruleMu.
+func (s *Service) pauseLessonLocked(lessonID, actor, reason string) (map[string]any, error) {
 	s.RuleMu().Lock()
 	defer s.RuleMu().Unlock()
-	return s.PauseLessonAs(lessonID, circuitActor, reason)
+	return s.PauseLessonAs(lessonID, actor, reason)
 }
 
 // pauseLessonAs needs ruleMu.

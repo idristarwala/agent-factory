@@ -59,6 +59,13 @@ func (d *Declarative) Close() error {
 	return first
 }
 
+// OpenConnections is how many database connections the source holds open.
+func (d *Declarative) OpenConnections() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.dbs)
+}
+
 func (d *Declarative) Lookup(caseID string, members []string, fact string) Lookup {
 	return d.LookupRequest(Request{CaseID: caseID, Members: members, Fact: fact})
 }

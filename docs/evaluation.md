@@ -80,7 +80,7 @@ Store-inventory exceptions are derived by `benchmarks/exception-sensing/inventor
 
 The perpetual-inventory generator is `python3 benchmarks/exception-sensing/perpetual/generate.py --offline` and `python3 benchmarks/exception-sensing/perpetual/score.py --offline`. Agent ids do not name the scenario. Scoring takes predictions keyed by id, checks duplicate links, and reports false discoveries over everything flagged.
 
-Live outcomes are ingested with `POST /api/outcomes`. When a domain enables `outcome_autonomy`, those outcomes also score findings and actions, set per-type trust, apply learned calibration, and roll back degrading changes. Pass `higher_is_better` or set it on the domain before an action outcome can be scored. `GET /api/outcome-autonomy` and `agent-factory outcome-loop` show the closed loop.
+Live outcomes are ingested with `POST /api/outcomes`. In an `autonomous` domain, or one that enables `outcome_autonomy`, those outcomes also score findings and actions, set per-type trust, apply learned calibration, and roll back degrading changes. Pass `higher_is_better` or set it on the domain before an action outcome can be scored. `control_pre` and `control_post`, or `counterfactual`, separate the action's effect from a season, and `guardrails` lists metrics that must not get worse. `GET /api/outcome-autonomy` and `agent-factory outcome-loop` show the closed loop.
 
 - [Latest scorecard](../benchmarks/PROVEIT_SCORECARD.md)
 - [Methodology](../benchmarks/proveit/METHODOLOGY.md): metrics, intervals, and holdout rules

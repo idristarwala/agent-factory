@@ -26,7 +26,7 @@ func (f *Factory) settledCases(domainID string, seen []string) ([]LabeledCase, [
 		if err != nil {
 			return nil, nil, err
 		}
-		item := LabeledCase{ID: c.ID, Input: c.Input, Expected: truth}
+		item := LabeledCase{ID: c.ID, Input: c.Input, Metadata: c.Metadata, Expected: truth}
 		for _, fact := range facts {
 			item.Evidence = append(item.Evidence, InlineEvidence{Name: fact.Name, Status: fact.Status, Value: fact.Value, Source: fact.Source, Sensitivity: fact.Sensitivity})
 		}
