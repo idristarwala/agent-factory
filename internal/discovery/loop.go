@@ -474,7 +474,7 @@ func (x *exploration) finish(ctx context.Context, scanned []Pattern, runErr erro
 	for _, hit := range scanned {
 		named := false
 		for _, mine := range x.supported {
-			named = named || !hit.LevelShift && !mine.LevelShift && hit.Measure == mine.Measure && sameSlice(hit.Slice, mine.Slice)
+			named = named || !hit.LevelShift && !mine.LevelShift && hit.Measure == mine.Measure && sameRows(hit.Slice, mine.Slice, x.records)
 		}
 		if !named {
 			combined = append(combined, hit)
@@ -589,6 +589,20 @@ func (x *exploration) prompt(ctx context.Context, turn int) (providers.Response,
 		return providers.Response{}, err
 	}
 	return x.loop.completeDiscoveryTurn(ctx, provider, req, x.req.Budget)
+}
+
+// sameRows reports whether two slices name the same rows. One may carry a column
+// that the other leaves out because it follows from the rest.
+func sameRows(a, b map[string]any, records []map[string]any) bool {
+	if !sliceContains(a, b) && !sliceContains(b, a) {
+		return false
+	}
+	for _, rec := range records {
+		if SliceMatches(a, rec) != SliceMatches(b, rec) {
+			return false
+		}
+	}
+	return true
 }
 
 func stampPlanSpend(plan *DiscoveryQueryPlan, req Request, traces []HypothesisTrace) {
