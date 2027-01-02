@@ -145,6 +145,7 @@ func (r *Runner) PostBoardMessage(caseID string, in BoardPostInput) (model.CaseB
 	}
 	return r.postBoard(c, d, newPost{
 		id: id, authorID: in.ActorID, role: first(in.AuthorRole, "operator"), kind: kind, body: body, mentions: in.Mentions, refs: in.EvidenceRefs, usage: in.TokenUsage, wake: true,
+		by: &model.Provenance{AuthorKind: model.AuthorPerson, TaintLevel: model.TaintClean},
 	}, false)
 }
 
@@ -153,6 +154,7 @@ type newPost struct {
 	id, authorID, role, kind, body string
 	mentions, refs                 []string
 	usage                          model.TokenUsage
+	by                             *model.Provenance
 	// wake queues work for the case when the post names an agent of its team.
 	wake bool
 }
@@ -200,6 +202,7 @@ func (r *Runner) appendBoard(c model.Case, d model.Domain, in newPost, dryRun bo
 		ID: first(in.id, ids.New("brd")), CaseID: c.ID, AuthorID: in.authorID, AuthorRole: in.role,
 		Mentions: ParseMentions(in.body, in.mentions), EvidenceRefs: append([]string{}, in.refs...),
 		Kind: in.kind, Body: redact.Text(in.body), TokenUsage: in.usage, CreatedAt: r.host.Clock().NowISO(),
+		Provenance: in.by,
 	}
 	if dryRun {
 		msg.Seq = state.Rounds + 1

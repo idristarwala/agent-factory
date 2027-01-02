@@ -405,6 +405,9 @@ swarm_policy:
   critic_similarity: 0.85
   max_discovery_cost_usd: 2.0
   subscriptions: [patterns.validated]
+  publish_topics: [stock.patterns.validated]
+  peer_discovery: true
+  escalation_roles: [verifier]
 adversarial_verifier:
   enabled: true
   provider: anthropic
@@ -428,7 +431,9 @@ specialists:
     after: [matcher]
 ```
 
-An agent with `after` starts when those agents have reported, and reads the reports on the board first. Agents without it start together. `max_replies` is how many rounds of answers the team may give to questions its agents ask each other; `0`, the default, turns questions off. `subscriptions` lists the topics this domain receives from other domains. `patterns.validated` carries every pattern that an investigation confirmed, and proposals in this domain then see it as `shared_patterns`.
+An agent with `after` starts when those agents have reported, and reads the reports on the board first. Agents without it start together. `max_replies` is how many rounds of answers the team may give to questions its agents ask each other; `0`, the default, turns questions off. `subscriptions` lists the topics this domain receives from other domains. `patterns.validated` carries every pattern that an investigation confirmed, and proposals in this domain then see it as `shared_patterns`. `publish_topics` lists more topics that get this domain's confirmed patterns. Topics belong to one tenant.
+
+An agent that answers a question may use only the tools that it and the agent that asked both have. List `verifier` or `arbiter` in `escalation_roles` to let a specialist with that role keep its own tools. `peer_discovery: true` gives the `collab_discover_agents` tool to every agent without its own `tools` list, so it can find agents of other domains. An agent with a list gets it by naming it there.
 
 Idle specialists park until `@mentioned` or handed off. The operator UI Case Board, Roster, and Graph tabs read `GET /api/cases/{id}/board`.
 

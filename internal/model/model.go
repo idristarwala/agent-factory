@@ -891,6 +891,8 @@ type ToolTrace struct {
 	Usage *TokenUsage `json:"usage,omitempty"`
 	// Untrusted marks a result that holds text from an outside tool.
 	Untrusted bool `json:"untrusted,omitempty"`
+	// InjectionSuspected marks a result that the injection guardrail acted on.
+	InjectionSuspected bool `json:"injection_suspected,omitempty"`
 }
 
 type TurnRecord struct {
@@ -1329,6 +1331,15 @@ type SpecialistRun struct {
 	ReadThrough int64  `json:"read_through,omitempty"`
 	StartedAt   string `json:"started_at"`
 	FinishedAt  string `json:"finished_at,omitempty"`
+	// Model wrote the report with the OfferedTools, after reading the messages in
+	// ReadFrom. TaintLevel is the worst of everything it read.
+	Model        string   `json:"model,omitempty"`
+	OfferedTools []string `json:"offered_tools,omitempty"`
+	ReadFrom     []string `json:"read_from,omitempty"`
+	TaintLevel   string   `json:"taint_level,omitempty"`
+	TaintSources []string `json:"taint_sources,omitempty"`
+	// PostID is the board post that carries the report.
+	PostID string `json:"post_id,omitempty"`
 }
 
 // TeamQuestion is a question one agent asks another on the case board.
@@ -1336,6 +1347,9 @@ type TeamQuestion struct {
 	From     string `json:"from"`
 	To       string `json:"to"`
 	Question string `json:"question"`
+	// PostID and Provenance are those of the board post that asks it.
+	PostID     string      `json:"post_id,omitempty"`
+	Provenance *Provenance `json:"provenance,omitempty"`
 }
 
 // SpecialistTrace is the per-case coordinator record for a specialist team.
@@ -1797,6 +1811,9 @@ type CaseBoardMessage struct {
 	Body         string     `json:"body"`
 	TokenUsage   TokenUsage `json:"token_usage"`
 	CreatedAt    string     `json:"created_at"`
+	// Provenance is what the factory recorded about the author. Posts from before
+	// it was recorded have none.
+	Provenance *Provenance `json:"provenance,omitempty"`
 }
 
 // SwarmPolicy holds case-board round and token caps plus discovery-swarm controls.
@@ -1816,9 +1833,18 @@ type SwarmPolicy struct {
 	BusinessObjective    string  `json:"business_objective,omitempty" yaml:"business_objective"`
 	MaxDiscoveryCostUSD  float64 `json:"max_discovery_cost_usd,omitempty" yaml:"max_discovery_cost_usd"`
 	PartitionLeaseTTLSec int     `json:"partition_lease_ttl_sec,omitempty" yaml:"partition_lease_ttl_sec"`
-	// Subscriptions are the cross-domain topics whose messages reach this domain,
+	// Subscriptions are the topics of the tenant whose messages reach this domain,
 	// for example patterns.validated.
 	Subscriptions []string `json:"subscriptions,omitempty" yaml:"subscriptions"`
+	// PublishTopics are more topics that get this domain's validated patterns,
+	// besides patterns.validated.
+	PublishTopics []string `json:"publish_topics,omitempty" yaml:"publish_topics"`
+	// PeerDiscovery lets every agent of the domain look up other agents of the
+	// tenant. An agent that names collab_discover_agents in its tools may always.
+	PeerDiscovery bool `json:"peer_discovery,omitempty" yaml:"peer_discovery"`
+	// EscalationRoles are the roles, verifier or arbiter, that keep their own tools
+	// when an agent with fewer tools asks them something.
+	EscalationRoles []string `json:"escalation_roles,omitempty" yaml:"escalation_roles"`
 }
 
 // AdversarialVerifier configures the optional Propose-to-Decide verifier loop.

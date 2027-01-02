@@ -228,6 +228,7 @@ func (r *Runner) LoopTools(d model.Domain, rt *CapabilityRuntime) ([]RegisteredT
 	}
 	tools = append(tools, r.host.InvestigationBuiltinTools(d)...)
 	tools = append(tools, r.host.WebSearchTools(d)...)
+	tools = append(tools, discoverAgentsTool(d, nil)...)
 	return tools, nil
 }
 
@@ -476,6 +477,9 @@ func (r *Runner) runToolLoop(ctx context.Context, c model.Case, d model.Domain, 
 			if !contains(c.TaintSources, "mcp:"+call.Function.Name) {
 				c.TaintSources = append(c.TaintSources, "mcp:"+call.Function.Name)
 			}
+			if source := injectionSource + toolSource(call.Function.Name); trace.InjectionSuspected && !contains(c.TaintSources, source) {
+				c.TaintSources = append(c.TaintSources, source)
+			}
 			_ = r.host.Save("case", c.ID, c)
 			_ = r.PersistConversation(c.ID, messages, append(c.ToolTraces, traces...), c.Turns, c.TurnCount, addUsage(c.TokenUsage, usage))
 			r.NoteToolObservation(c, trace)
@@ -662,7 +666,7 @@ func (r *Runner) executeToolCall(ctx context.Context, c model.Case, d model.Doma
 		guarded, verdict := r.ApplyToolResultGuardrail(ctx, c, d, call.Function.Name, trace.Result)
 		switch {
 		case verdict.Triggered:
-			trace.Result = guarded
+			trace.Result, trace.InjectionSuspected = guarded, true
 			if verdict.Blocked {
 				trace.IsError = true
 			}
@@ -851,6 +855,9 @@ func (r *Runner) runOwnTool(ctx context.Context, c model.Case, d model.Domain, t
 			kind = model.DeferredKindHumanApproval
 		}
 		return map[string]any{"deferred": true, "kind": kind, "reason": args["reason"], "prompt": args["prompt"]}, false, nil, nil
+	case name == toolDiscoverAgents:
+		found, err := r.discoverAgents(args)
+		return found, false, nil, err
 	case name == toolWebSearch:
 		text, spent, err := r.host.SearchWeb(ctx, c, d, asString(args["query"]))
 		if spent.Calls > 0 {

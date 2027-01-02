@@ -414,18 +414,3 @@ func citedCaseIDsFromModel(parsed map[string]any, candidates []model.MemoryCitat
 }
 
 func toolSource(name string) string { return "mcp:" + name }
-
-func taintFromWeb(c model.Case, runs []model.SpecialistRun) model.Case {
-	for _, run := range runs {
-		for _, trace := range run.ToolTraces {
-			if trace.ToolName != toolWebSearch || trace.IsError {
-				continue
-			}
-			c.Tainted = true
-			if !contains(c.TaintSources, toolSource(toolWebSearch)) {
-				c.TaintSources = append(c.TaintSources, toolSource(toolWebSearch))
-			}
-		}
-	}
-	return c
-}

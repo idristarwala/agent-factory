@@ -39,6 +39,8 @@ type CheckpointEntry struct {
 	Payload      map[string]any `json:"payload,omitempty"`
 	Offset       string         `json:"offset"`
 	Seq          int64          `json:"seq"`
+	// Provenance is that of the message. A checkpoint never makes it look cleaner.
+	Provenance *model.Provenance `json:"provenance,omitempty"`
 }
 
 // StreamCheckpoint is the state of a stream after ThroughSeq. Code builds it from
@@ -100,6 +102,17 @@ func (cp *StreamCheckpoint) Entries() []CheckpointEntry {
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
 	return out
+}
+
+// taint is the worst of the entries.
+func (cp *StreamCheckpoint) taint() string {
+	worst := model.TaintClean
+	for _, entry := range cp.Entries() {
+		if entry.Provenance != nil {
+			worst = model.MaxTaint(worst, entry.Provenance.TaintLevel)
+		}
+	}
+	return worst
 }
 
 func (cp *StreamCheckpoint) size() int {
@@ -184,7 +197,7 @@ func (b *Bus) checkpointAsOf(streamID, asOf string) (*StreamCheckpoint, error) {
 			}
 			return nil, nil
 		}
-		msg, ok := decodeAgentMessage(*raw)
+		msg, ok := b.open(*raw)
 		if !ok || msg.Checkpoint == nil {
 			return nil, fmt.Errorf("checkpoint %d of stream %s cannot be read", seq, streamID)
 		}
@@ -226,7 +239,10 @@ func (b *Bus) CompactCheckpoint(ctx context.Context, streamID, modelSummary stri
 			cp.ModelSummaryLabel = ModelSummaryLabel
 		}
 		at := clock.Format(clock.Real{}.Now())
-		raw, err := json.Marshal(AgentMessage{Envelope: envelopeVersion, Kind: KindCheckpoint, Checkpoint: cp, CreatedAt: at, Body: "checkpoint through " + cp.ThroughOffset})
+		raw, err := b.seal(streamID, &AgentMessage{
+			Kind: KindCheckpoint, Checkpoint: cp, CreatedAt: at, Body: "checkpoint through " + cp.ThroughOffset,
+			Provenance: &model.Provenance{AuthorKind: model.AuthorAgent, TaintLevel: cp.taint()},
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -260,7 +276,7 @@ func (b *Bus) fold(streamID string, prev *StreamCheckpoint, asOf string) (*Strea
 		}
 		for _, item := range page {
 			cp.ThroughSeq, cp.ThroughOffset = item.Seq, item.Offset
-			msg, ok := decodeAgentMessage(item)
+			msg, ok := b.open(item)
 			if !ok || msg.Kind == KindCheckpoint {
 				continue
 			}
@@ -278,6 +294,7 @@ func (cp *StreamCheckpoint) add(msg AgentMessage) {
 	entry := CheckpointEntry{
 		ID: msg.ID, Key: msg.Key, Kind: msg.Kind, Status: msg.Status, CaseID: msg.CaseID, AuthorID: msg.AuthorID, AuthorRole: msg.AuthorRole,
 		Mentions: msg.Mentions, EvidenceRefs: msg.EvidenceRefs, Body: msg.Body, Payload: msg.Payload, Offset: msg.Offset, Seq: msg.Seq,
+		Provenance: msg.Provenance,
 	}
 	closed := isClosed(msg.Status)
 	switch msg.Kind {

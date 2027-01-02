@@ -2,12 +2,15 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +41,7 @@ type Store struct {
 	listenWG     *sync.WaitGroup
 	tenant       string
 	tenantBound  bool
+	signing      *signingKey
 }
 
 // FieldFilter is one JSON field equality used by list queries.
@@ -120,7 +124,7 @@ func openStore(dsn string, migrate bool) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, dialect: dialect, dsn: listenDSN, hub: newNotifyHub(), mu: &sync.Mutex{}, listenWG: &sync.WaitGroup{}}
+	s := &Store{db: db, dialect: dialect, dsn: listenDSN, hub: newNotifyHub(), mu: &sync.Mutex{}, listenWG: &sync.WaitGroup{}, signing: &signingKey{}}
 	if dialect == SQLite {
 		db.SetMaxOpenConns(1)
 		if err := s.retryBusy(func() error {
@@ -1218,8 +1222,8 @@ func (s *Store) GetMeta(key string) (string, error) {
 	if !found {
 		return "", nil
 	}
-	if key == "auth_session_secret" {
-		opened, openErr := secrets.OpenAAD(value, "meta:auth_session_secret:value")
+	if slices.Contains(sealedMeta, key) {
+		opened, openErr := secrets.OpenAAD(value, metaAAD(key))
 		if openErr != nil {
 			return "", openErr
 		}
@@ -1231,9 +1235,63 @@ func (s *Store) GetMeta(key string) (string, error) {
 	return value, nil
 }
 
+const streamSigningKey = "stream_signing_key"
+
+// sealedMeta are the meta values that are encrypted when there is a master key.
+var sealedMeta = []string{"auth_session_secret", streamSigningKey}
+
+func metaAAD(key string) string { return "meta:" + key + ":value" }
+
+// signingKey is shared by every tenant's view of one database.
+type signingKey struct {
+	mu  sync.Mutex
+	key []byte
+}
+
+// StreamSigningKey returns the key that signs messages between agents, and makes
+// one on first use.
+func (s *Store) StreamSigningKey() ([]byte, error) {
+	s.signing.mu.Lock()
+	defer s.signing.mu.Unlock()
+	if s.signing.key != nil {
+		return s.signing.key, nil
+	}
+	stored, err := s.GetMeta(streamSigningKey)
+	if err != nil {
+		return nil, err
+	}
+	if stored == "" {
+		fresh := make([]byte, 32)
+		if _, err := rand.Read(fresh); err != nil {
+			return nil, err
+		}
+		sealed, err := secrets.SealAAD(hex.EncodeToString(fresh), metaAAD(streamSigningKey))
+		if err != nil {
+			return nil, err
+		}
+		// Another process may have made one first. Then everybody uses that one.
+		err = s.retryBusy(func() error {
+			_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING`), streamSigningKey, sealed)
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		if stored, err = s.GetMeta(streamSigningKey); err != nil {
+			return nil, err
+		}
+	}
+	key, err := hex.DecodeString(stored)
+	if err != nil || len(key) != 32 {
+		return nil, fmt.Errorf("the stream signing key is damaged")
+	}
+	s.signing.key = key
+	return key, nil
+}
+
 func (s *Store) SetMeta(key, value string) error {
-	if key == "auth_session_secret" {
-		sealed, err := secrets.SealAAD(value, "meta:auth_session_secret:value")
+	if slices.Contains(sealedMeta, key) {
+		sealed, err := secrets.SealAAD(value, metaAAD(key))
 		if err != nil {
 			return err
 		}

@@ -34,6 +34,14 @@ func (f *Factory) sharePatterns(run model.InvestigationRun) {
 	ctx, span := f.startSharing(run)
 	defer span.End()
 	shared := 0
+	ids := []string{streams.DomainStreamID(run.DomainID), bus.TopicStreamID(topicValidatedPatterns)}
+	if d, err := f.getDomain(run.DomainID); err == nil {
+		for _, topic := range d.SwarmPolicy.PublishTopics {
+			if topic != topicValidatedPatterns {
+				ids = append(ids, bus.TopicStreamID(topic))
+			}
+		}
+	}
 	for _, item := range run.ConfirmedPatterns {
 		if item["confirmed"] != true {
 			continue
@@ -51,7 +59,7 @@ func (f *Factory) sharePatterns(run model.InvestigationRun) {
 			Body: fmt.Sprintf("%v in %v", payload["mechanism"], payload["slice"]), Payload: payload,
 			EvidenceRefs: []string{run.ID}, CreatedAt: f.Clock.NowISO(),
 		}
-		for _, id := range []string{streams.DomainStreamID(run.DomainID), streams.CrossDomainStreamID(topicValidatedPatterns)} {
+		for _, id := range ids {
 			if _, err := bus.Publish(ctx, id, msg); err != nil {
 				slog.Warn("pattern not shared", "stream", id, "investigation_id", run.ID, "err", err)
 				continue
@@ -73,7 +81,7 @@ func hypothesisKey(domainID string, payload map[string]any) string {
 	return domainID + ":" + HypothesisFingerprint(asMap(payload["slice"]), fmt.Sprint(payload["mechanism"]), fmt.Sprint(payload["measure"]), "")
 }
 
-// deliverSubscriptions copies new messages on the cross-domain topics to the
+// deliverSubscriptions copies new messages on the topics to the
 // stream of each domain that subscribes to them. A message that arrives twice
 // keeps its key, so it counts once.
 func (f *Factory) deliverSubscriptions(ctx context.Context) error {
@@ -88,7 +96,7 @@ func (f *Factory) deliverSubscriptions(ctx context.Context) error {
 	var failed []error
 	for _, d := range domains {
 		for _, topic := range d.SwarmPolicy.Subscriptions {
-			id := streams.CrossDomainStreamID(topic)
+			id := bus.TopicStreamID(topic)
 			if _, err := bus.Local.Ensure(ctx, id, streams.DefaultContentType); err != nil {
 				failed = append(failed, err)
 				continue
@@ -108,12 +116,18 @@ func (f *Factory) deliver(ctx context.Context, bus *streams.Bus, d model.Domain,
 	if page.Checkpoint != nil {
 		for _, entry := range page.Checkpoint.Patterns {
 			from, _ := entry.Payload["from_domain"].(string)
-			msgs = append(msgs, streams.AgentMessage{ID: entry.ID, Kind: entry.Kind, Key: entry.Key, DomainID: from, AuthorRole: entry.AuthorRole, EvidenceRefs: entry.EvidenceRefs, Body: entry.Body, Payload: entry.Payload})
+			msgs = append(msgs, streams.AgentMessage{ID: entry.ID, Kind: entry.Kind, Key: entry.Key, DomainID: from, AuthorRole: entry.AuthorRole, EvidenceRefs: entry.EvidenceRefs, Body: entry.Body, Payload: entry.Payload, Provenance: entry.Provenance})
 		}
 	}
 	for _, msg := range append(msgs, page.Messages...) {
 		if msg.DomainID == d.ID {
 			continue
+		}
+		// The copy says what it was copied from, and stays as tainted as that.
+		if msg.Provenance != nil && msg.ID != "" {
+			by := *msg.Provenance
+			by.ParentMessageIDs = append(append([]string{}, by.ParentMessageIDs...), msg.ID)
+			msg.Provenance = &by
 		}
 		// It counts as known here from now on, which is what a backtest needs.
 		msg.CreatedAt = f.Clock.NowISO()
@@ -133,7 +147,7 @@ func (f *Factory) maintainStreams() error {
 		return nil
 	}
 	failed := []error{f.deliverSubscriptions(ctx)}
-	due, err := f.Store.StreamsToCompact(compactBacklog, streamCasePrefix, streamDomainPrefix, streams.CrossDomainPrefix)
+	due, err := f.Store.StreamsToCompact(compactBacklog, streamCasePrefix, streamDomainPrefix, streams.TopicPrefix)
 	failed = append(failed, err)
 	for _, id := range due {
 		_, err := bus.CompactCheckpoint(ctx, id, "")

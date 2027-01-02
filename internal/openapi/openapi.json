@@ -766,6 +766,9 @@
                 "duration_ms": {
                   "type": "integer"
                 },
+                "injection_suspected": {
+                  "type": "boolean"
+                },
                 "is_error": {
                   "type": "boolean"
                 },
@@ -2687,6 +2690,12 @@
               "discovery_rounds": {
                 "type": "integer"
               },
+              "escalation_roles": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "finding_context_limit": {
                 "type": "integer"
               },
@@ -2707,6 +2716,15 @@
               },
               "partition_lease_ttl_sec": {
                 "type": "integer"
+              },
+              "peer_discovery": {
+                "type": "boolean"
+              },
+              "publish_topics": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "share_findings": {
                 "type": "boolean"

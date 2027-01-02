@@ -803,15 +803,17 @@ func (s *Store) RotateSecrets() (int, error) {
 		}
 		n++
 	}
-	meta, err := s.GetMeta("auth_session_secret")
-	if err != nil {
-		return n, err
-	}
-	if meta != "" {
-		if err := s.SetMeta("auth_session_secret", meta); err != nil {
+	for _, key := range sealedMeta {
+		meta, err := s.GetMeta(key)
+		if err != nil {
 			return n, err
 		}
-		n++
+		if meta != "" {
+			if err := s.SetMeta(key, meta); err != nil {
+				return n, err
+			}
+			n++
+		}
 	}
 	rotated, err := s.rotateConnectorSecrets()
 	if err != nil {

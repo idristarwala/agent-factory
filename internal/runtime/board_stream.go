@@ -11,6 +11,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/redact"
 	"github.com/idristarwala/agent-factory/internal/streams"
+	"github.com/idristarwala/agent-factory/internal/untrusted"
 )
 
 const (
@@ -23,11 +24,6 @@ const (
 
 func boardConsumer(spec model.SpecialistTemplate) string {
 	return "agent:" + first(spec.ID, spec.Role)
-}
-
-func (r *Runner) sharesFindings(c model.Case) bool {
-	d, err := r.host.GetDomain(c.DomainID)
-	return err == nil && d.SwarmPolicy.ShareFindings
 }
 
 // boardRelevant reports whether one agent should see a post. Without shared
@@ -68,15 +64,15 @@ func (r *Runner) reportKey(msg model.CaseBoardMessage) string {
 
 // readBoardStream returns the posts one agent should see, and the last message it
 // covers. A trial run works as if the case were new, so it sees none.
-func (r *Runner) readBoardStream(ctx context.Context, c model.Case, spec model.SpecialistTemplate, dryRun bool) (string, int64) {
+func (r *Runner) readBoardStream(ctx context.Context, c model.Case, spec model.SpecialistTemplate, dryRun bool) boardRead {
 	if dryRun {
-		return "", 0
+		return boardRead{read: reading{taint: model.TaintClean}}
 	}
-	text, through, err := r.BoardContextFor(ctx, c, spec, r.boardCutoff(ctx, c))
+	got, err := r.boardContextFor(ctx, c, spec, r.boardCutoff(ctx, c))
 	if err != nil {
 		slog.Warn("case board not read", "case_id", c.ID, "agent", first(spec.ID, spec.Role), "err", err)
 	}
-	return text, through
+	return got
 }
 
 // boardCutoff is the backtest cutoff for a case that is older than it. A case the
@@ -94,25 +90,49 @@ func (r *Runner) boardCutoff(ctx context.Context, c model.Case) string {
 	return cutoff
 }
 
-// BoardContextFor renders the board for one agent: the newest checkpoint, the posts
+// boardRead is what one agent reads from a board. through is the last message that
+// it covers.
+type boardRead struct {
+	text    string
+	through int64
+	read    reading
+}
+
+// boardContextFor renders the board for one agent: the newest checkpoint, the posts
 // after it, and which of them are new to the agent.
-func (r *Runner) BoardContextFor(ctx context.Context, c model.Case, spec model.SpecialistTemplate, asOf string) (string, int64, error) {
+// Posts of people stand apart from those of agents, which are fenced as data.
+func (r *Runner) boardContextFor(ctx context.Context, c model.Case, spec model.SpecialistTemplate, asOf string) (boardRead, error) {
+	out := boardRead{read: reading{taint: model.TaintClean}}
 	got, err := r.bus().ReadForConsumer(ctx, streams.CaseStreamID(c.ID), boardConsumer(spec), streams.ReadOptions{ContextBudgetBytes: boardBudget, AsOf: asOf, Replay: true})
 	if errors.Is(err, streams.ErrNoStream) {
-		return "", 0, nil // Nobody has posted yet.
+		return out, nil // Nobody has posted yet.
 	}
 	if err != nil {
-		return "", 0, err
+		return out, err
 	}
 	posts := boardPosts(got)
-	share := r.sharesFindings(c)
-	var old, fresh []string
+	d, err := r.host.GetDomain(c.DomainID)
+	if err != nil {
+		return out, err
+	}
+	stream := "stream:" + streams.CaseStreamID(c.ID)
+	var people, old, fresh []string
 	for _, post := range posts {
-		if !boardRelevant(post.msg, spec, share) {
+		if !boardRelevant(post.msg, spec, d.SwarmPolicy.ShareFindings) {
 			continue
 		}
-		line := post.msg.AuthorRole + " " + post.msg.Kind + ": " + post.msg.Body
-		if got.CommittedSeq > 0 && post.seq > got.CommittedSeq {
+		by := post.by()
+		out.read.add(by.TaintLevel, stream, post.msg.ID)
+		line := post.msg.AuthorRole + " " + post.msg.Kind + ": " + r.screenPeer(ctx, c, d, post.msg.AuthorID, post.msg.Body, by)
+		isNew := got.CommittedSeq > 0 && post.seq > got.CommittedSeq
+		if by.AuthorKind == model.AuthorPerson {
+			if isNew {
+				line += " (new since your last turn)"
+			}
+			people = append(people, line)
+			continue
+		}
+		if isNew {
 			fresh = append(fresh, line)
 		} else {
 			old = append(old, line)
@@ -121,12 +141,31 @@ func (r *Runner) BoardContextFor(ctx context.Context, c model.Case, spec model.S
 	if len(fresh) > 0 {
 		old = append(append(old, "New since your last turn:"), fresh...)
 	}
-	return strings.Join(old, "\n"), got.NextSeq, nil
+	parts := people
+	if len(people) > 0 {
+		parts = append([]string{"From people who may decide this case:"}, people...)
+	}
+	if text := untrusted.FencePeers(strings.Join(old, "\n")); text != "" {
+		parts = append(parts, text)
+	}
+	if got.Checkpoint != nil && got.Checkpoint.ModelSummary != "" {
+		parts = append(parts, untrusted.FencePeers("Summary that a model wrote: "+got.Checkpoint.ModelSummary))
+	}
+	out.text, out.through = strings.Join(parts, "\n"), got.NextSeq
+	return out, nil
 }
 
 type boardPost struct {
 	seq int64
 	msg model.CaseBoardMessage
+}
+
+// by is the provenance of the post. One without any is not vouched for.
+func (p boardPost) by() *model.Provenance {
+	if p.msg.Provenance != nil {
+		return p.msg.Provenance
+	}
+	return &model.Provenance{AuthorKind: model.AuthorUnverified, TaintLevel: model.TaintUntrusted}
 }
 
 // boardPosts joins the checkpoint and the messages after it in stream order.
@@ -138,11 +177,11 @@ func boardPosts(got streams.ConsumerReadResult) []boardPost {
 			continue
 		}
 		seen[msg.Seq] = true
-		posts = append(posts, boardPost{msg.Seq, model.CaseBoardMessage{AuthorID: msg.AuthorID, AuthorRole: msg.AuthorRole, Kind: msg.Kind, Body: msg.Body, Mentions: msg.Mentions}})
+		posts = append(posts, boardPost{msg.Seq, model.CaseBoardMessage{ID: msg.ID, Provenance: msg.Provenance, AuthorID: msg.AuthorID, AuthorRole: msg.AuthorRole, Kind: msg.Kind, Body: msg.Body, Mentions: msg.Mentions}})
 	}
 	for _, entry := range got.Checkpoint.Entries() {
 		if !seen[entry.Seq] {
-			posts = append(posts, boardPost{entry.Seq, model.CaseBoardMessage{AuthorID: entry.AuthorID, AuthorRole: entry.AuthorRole, Kind: entry.Kind, Body: entry.Body, Mentions: entry.Mentions}})
+			posts = append(posts, boardPost{entry.Seq, model.CaseBoardMessage{ID: entry.ID, Provenance: entry.Provenance, AuthorID: entry.AuthorID, AuthorRole: entry.AuthorRole, Kind: entry.Kind, Body: entry.Body, Mentions: entry.Mentions}})
 		}
 	}
 	sort.SliceStable(posts, func(i, j int) bool { return posts[i].seq < posts[j].seq })
@@ -183,7 +222,7 @@ func (r *Runner) unreadMentions(ctx context.Context, c model.Case, spec model.Sp
 		if post.seq <= got.CommittedSeq || post.msg.AuthorID == id || !mentions(named, spec) {
 			continue
 		}
-		asks = append(asks, model.TeamQuestion{From: first(post.msg.AuthorID, post.msg.AuthorRole), To: id, Question: clip(post.msg.Body, maxQuestionLength)})
+		asks = append(asks, model.TeamQuestion{From: first(post.msg.AuthorID, post.msg.AuthorRole), To: id, Question: clip(post.msg.Body, maxQuestionLength), PostID: post.msg.ID, Provenance: post.by()})
 	}
 	return asks
 }
@@ -210,7 +249,11 @@ func (r *Runner) sharedPatterns(ctx context.Context, d model.Domain) []map[strin
 	}
 	latest := map[string]map[string]any{}
 	var order []string
-	add := func(key, body string, payload map[string]any) {
+	add := func(key, body string, payload map[string]any, by *model.Provenance) {
+		// A pattern is measured, so one that reads like an attack is no loss.
+		if by == nil || by.AuthorKind == model.AuthorUnverified || by.TaintLevel == model.TaintSuspected {
+			return
+		}
 		if latest[key] != nil {
 			for i, old := range order {
 				if old == key {
@@ -227,12 +270,12 @@ func (r *Runner) sharedPatterns(ctx context.Context, d model.Domain) []map[strin
 	}
 	if got.Checkpoint != nil {
 		for _, entry := range got.Checkpoint.Patterns {
-			add(entry.Key, entry.Body, entry.Payload)
+			add(entry.Key, entry.Body, entry.Payload, entry.Provenance)
 		}
 	}
 	for _, msg := range got.Messages {
 		if msg.Kind == streams.KindPatternShared {
-			add(msg.Key, msg.Body, msg.Payload)
+			add(msg.Key, msg.Body, msg.Payload, msg.Provenance)
 		}
 	}
 	if len(order) > maxShared {

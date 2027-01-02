@@ -100,6 +100,10 @@ func (s *Server) createStream(w http.ResponseWriter, r *http.Request, id string)
 		contentType = streams.DefaultContentType
 	}
 	closed := strings.EqualFold(r.Header.Get("Stream-Closed"), "true")
+	if err := streams.RefuseForged(body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
 	rec, created, err := s.fac(r).StreamsBackend().Create(r.Context(), id, contentType, closed, body)
 	if err != nil {
 		if strings.Contains(err.Error(), "mismatch") {
@@ -132,6 +136,10 @@ func (s *Server) appendStream(w http.ResponseWriter, r *http.Request, id string)
 	opts.Close = strings.EqualFold(r.Header.Get("Stream-Closed"), "true")
 	if len(body) == 0 && !opts.Close {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "empty body"})
+		return
+	}
+	if err := streams.RefuseForged(body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
 	if len(body) > 0 {

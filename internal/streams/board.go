@@ -3,7 +3,6 @@ package streams
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -26,13 +25,18 @@ func (b *Bus) Post(ctx context.Context, post model.CaseBoardMessage, domainID, k
 	}
 	streamID := CaseStreamID(post.CaseID)
 	msg := AgentMessage{
-		Envelope: envelopeVersion, ID: post.ID, Kind: post.Kind, Key: key, CaseID: post.CaseID, DomainID: domainID,
+		ID: post.ID, Kind: post.Kind, Key: key, CaseID: post.CaseID, DomainID: domainID,
 		AuthorID: post.AuthorID, AuthorRole: post.AuthorRole, Mentions: post.Mentions, EvidenceRefs: post.EvidenceRefs,
 		Body: post.Body, TokenUsage: &post.TokenUsage, CreatedAt: post.CreatedAt, Trace: obs.Traceparent(ctx),
+		Provenance: post.Provenance,
+	}
+	// The append below holds the database, so the key has to be at hand before it.
+	if _, err := b.Local.Store.StreamSigningKey(); err != nil {
+		return saved, false, err
 	}
 	stored, duplicate, err := b.Local.Store.AppendBoardPost(streamID, store.BoardPost{
 		MessageID: post.ID, At: post.CreatedAt, With: with,
-		Body: func(boardSeq int) ([]byte, error) { msg.BoardSeq = boardSeq; return json.Marshal(msg) },
+		Body: func(boardSeq int) ([]byte, error) { msg.BoardSeq = boardSeq; return b.seal(streamID, &msg) },
 	})
 	if err != nil {
 		return saved, false, err
@@ -40,7 +44,7 @@ func (b *Bus) Post(ctx context.Context, post model.CaseBoardMessage, domainID, k
 	if !duplicate {
 		b.mirror(ctx, streamID, []byte(stored.Body), post.CreatedAt)
 	}
-	saved, err = boardMessage(post.CaseID, stored)
+	saved, err = b.boardMessage(post.CaseID, stored)
 	return saved, duplicate, err
 }
 
@@ -55,7 +59,7 @@ func (b *Bus) Board(caseID string, after int) ([]model.CaseBoardMessage, error) 
 	}
 	out := make([]model.CaseBoardMessage, 0, len(stored))
 	for _, item := range stored {
-		msg, err := boardMessage(caseID, item)
+		msg, err := b.boardMessage(caseID, item)
 		if err != nil {
 			return nil, err
 		}
@@ -73,18 +77,19 @@ func (b *Bus) FindPost(caseID, id string) (*model.CaseBoardMessage, error) {
 	if err != nil || stored == nil {
 		return nil, err
 	}
-	msg, err := boardMessage(caseID, *stored)
+	msg, err := b.boardMessage(caseID, *stored)
 	return &msg, err
 }
 
-func boardMessage(caseID string, item model.StreamMessage) (model.CaseBoardMessage, error) {
-	msg, ok := decodeAgentMessage(item)
+func (b *Bus) boardMessage(caseID string, item model.StreamMessage) (model.CaseBoardMessage, error) {
+	msg, ok := b.open(item)
 	if !ok {
 		return model.CaseBoardMessage{}, fmt.Errorf("message %d of case %s is not a board post", item.Seq, caseID)
 	}
 	out := model.CaseBoardMessage{
 		ID: msg.ID, CaseID: caseID, Seq: msg.BoardSeq, AuthorID: msg.AuthorID, AuthorRole: msg.AuthorRole, Kind: msg.Kind, Body: msg.Body,
 		Mentions: append([]string{}, msg.Mentions...), EvidenceRefs: append([]string{}, msg.EvidenceRefs...), CreatedAt: msg.CreatedAt,
+		Provenance: msg.Provenance,
 	}
 	if msg.TokenUsage != nil {
 		out.TokenUsage = *msg.TokenUsage

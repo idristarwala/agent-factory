@@ -185,7 +185,7 @@ func (s *Store) ListStreamMessages(streamID string, afterSeq int64, limit int) (
 }
 
 func (s *Store) AppendStream(streamID string, body []byte, prod model.StreamAppend) (model.StreamAppendResult, error) {
-	if err := RefuseSealed(streamID, body); err != nil {
+	if err := s.refuseTopic(streamID, body); err != nil {
 		return model.StreamAppendResult{}, err
 	}
 	var result model.StreamAppendResult

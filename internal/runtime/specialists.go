@@ -20,6 +20,8 @@ import (
 type SpecialistCall struct {
 	DryRun bool
 	Ctx    context.Context
+	// briefs holds what the team passes to an agent besides the case, by agent id.
+	briefs map[string]brief
 }
 
 func (c SpecialistCall) context() context.Context {
@@ -250,7 +252,7 @@ func (r *Runner) RunSpecialistsBounded(c model.Case, d model.Domain, req provide
 		}
 		if !call.DryRun {
 			mention := "@" + first(spec.ID, spec.Role)
-			if _, err := r.AppendBoard(c, d, "coordinator", "coordinator", model.BoardKindHandoff, "handoff "+mention+" scoped brief", []string{first(spec.ID, spec.Role)}, nil, model.TokenUsage{}, false); err != nil {
+			if _, err := r.AppendBoard(c, d, coordinatorID, coordinatorID, model.BoardKindHandoff, "handoff "+mention+" scoped brief", []string{first(spec.ID, spec.Role)}, nil, model.TokenUsage{}, false); err != nil {
 				budget.releaseReserve()
 				budget.mu.Lock()
 				budget.exhausted = true
@@ -302,7 +304,8 @@ func (r *Runner) RunSpecialistsBounded(c model.Case, d model.Domain, req provide
 				return
 			}
 			if !call.DryRun {
-				_, _ = r.AppendBoard(c, d, first(spec.ID, spec.Role), first(spec.Role, spec.ID), model.BoardKindFinding, fmt.Sprintf("%s finding: %v", first(spec.Role, spec.ID), RunContribution(run)), nil, nil, run.Usage, false)
+				post, _ := r.postBoard(c, d, reportPost(spec, run, model.BoardKindFinding, fmt.Sprintf("%s finding: %v", first(spec.Role, spec.ID), RunContribution(run))), false)
+				run.PostID = post.ID
 				r.commitBoard(ctx, c, spec, run)
 				_ = r.ParkSpecialist(c, d, spec, false)
 				r.RecordRosterUsage(c, spec, run.Usage, "idle", "parked", false)
@@ -456,7 +459,7 @@ func (r *Runner) SaveSpecialistTrace(c model.Case, trace model.SpecialistTrace) 
 	if err != nil {
 		return err
 	}
-	fresh = taintFromWeb(fresh, trace.Runs)
+	fresh = taintFromRuns(fresh, trace.Runs)
 	fresh.SpecialistTraceID = trace.ID
 	fresh.TeamMode = model.TeamSpecialists
 	fresh.UpdatedAt = r.host.Clock().NowISO()
@@ -520,16 +523,16 @@ func (r *Runner) addSpecialists(c model.Case, d model.Domain, req providers.Requ
 	}
 	reports := make([]map[string]any, 0, len(runs))
 	for _, run := range runs {
-		report := map[string]any{"role": run.Role, "status": run.Status, "report": RunContribution(run)}
+		report := map[string]any{"role": run.Role, "status": run.Status, "report": r.screenPeer(call.context(), c, d, run.Agent, ToolResultText(RunContribution(run)), writtenBy(run))}
 		if run.Status != "completed" && run.Detail != "" {
 			report["why"] = run.Detail
 		}
 		reports = append(reports, report)
 	}
 	review := r.CoordinatorRequest(d, req, call)
-	ask := redact.Text("The team has reported. Add agents only for a gap or a contradiction that would change the answer, and only new roles. Return an empty specialists array when the reports are enough. Reports: " + fmt.Sprint(reports))
+	ask := redact.Text("The team has reported. Add agents only for a gap or a contradiction that would change the answer, and only new roles. Return an empty specialists array when the reports are enough.") + "\nReports:\n" + untrusted.FencePeers(redact.Text(fmt.Sprint(reports)))
 	if talking {
-		ask += redact.Text(" When two reports disagree, or a report skipped something the answer depends on, ask the agent that can settle it in questions. Otherwise leave questions empty.")
+		ask += redact.Text("\nWhen two reports disagree, or a report skipped something the answer depends on, ask the agent that can settle it in questions. Otherwise leave questions empty.")
 		review.JSONSchema = withQuestions(review.JSONSchema)
 	}
 	review.Instructions += "\n" + ask
@@ -545,7 +548,7 @@ func (r *Runner) addSpecialists(c model.Case, d model.Domain, req providers.Requ
 	if err != nil || resp.Parsed == nil {
 		return nil, nil
 	}
-	asks := questionsFrom("coordinator", resp.Parsed)
+	asks := questionsFrom(coordinatorID, resp.Parsed, writtenByCoordinator(providers.ModelOf(steward), runs))
 	if room <= 0 {
 		return nil, asks
 	}
@@ -679,6 +682,8 @@ func (r *Runner) runSpecialist(c model.Case, d model.Domain, req providers.Reque
 	worker := r.host.ProviderFor(first(spec.ModelTier, "worker"))
 	if worker.Name() == "offline" || (len(d.OfflineRules) > 0 && worker.Name() == "offline") {
 		answer, reasons := r.OfflineSpecialistAnswer(d, spec, facts, lessons)
+		read := readCase(c, facts)
+		run.TaintLevel, run.TaintSources = read.taint, read.sources
 		run.Answer = answer
 		run.Reasons = reasons
 		run.Turns = 1
@@ -698,13 +703,23 @@ func (r *Runner) runSpecialist(c model.Case, d model.Domain, req providers.Reque
 	}
 	scoped := append(filterSpecialistTools(tools, spec.Tools), r.host.NamedForecastTools(d, spec.Tools)...)
 	scoped = append(scoped, r.host.NamedInvestigationTools(d, spec.Tools)...)
+	scoped = append(scoped, discoverAgentsTool(d, spec.Tools)...)
+	told := call.briefs[run.Agent]
+	scoped = told.scope(scoped)
 	specialistReq := req
 	specialistReq.Purpose = "specialist"
-	boardCtx, through := r.readBoard(call.context(), c, spec, call.DryRun)
-	run.ReadThrough = through
+	board := r.readBoard(call.context(), c, spec, call.DryRun)
+	run.ReadThrough = board.through
+	read := readCase(c, facts)
+	read.join(told.read)
+	read.join(board.read)
+	run.Model = providers.ModelOf(worker)
+	for _, tool := range scoped {
+		run.OfferedTools = append(run.OfferedTools, tool.Name)
+	}
 	specialistReq.Instructions = redact.Text(req.Instructions + "\n" + scopedBrief(spec))
-	if boardCtx != "" {
-		specialistReq.Instructions += "\nRelevant case board:\n" + boardCtx
+	if board.text != "" {
+		specialistReq.Instructions += "\nRelevant case board:\n" + board.text
 	}
 	specialistReq.Tools = ToolDefs(scoped)
 	if spec.Reports == model.ReportsFinding {
@@ -773,6 +788,7 @@ func (r *Runner) runSpecialist(c model.Case, d model.Domain, req providers.Reque
 			trace := r.ExecuteToolCall(turnCtx, c, d, scoped, toolCall, turns, r.ApplicableLessonsFrom(c, d, facts), nil)
 			r.refuseDeferred(c, &trace)
 			traces = append(traces, trace)
+			read.readTool(trace)
 			if trace.Usage != nil {
 				spent := toProviderUsage(*trace.Usage)
 				usage = addProviderUsage(usage, spent)
@@ -789,12 +805,13 @@ func (r *Runner) runSpecialist(c model.Case, d model.Domain, req providers.Reque
 		run.Status = "budget_exhausted"
 		run.Detail = "max_turns_per_specialist"
 	}
+	run.TaintLevel, run.TaintSources, run.ReadFrom = read.taint, read.sources, read.parents
 	if parsed != nil {
 		run.Answer = parsed["answer"]
 		if spec.Reports == model.ReportsFinding {
 			run.Answer = nil
 			run.Finding = asString(parsed["finding"])
-			run.Asks = questionsFrom(first(spec.ID, spec.Role), parsed)
+			run.Asks = questionsFrom(first(spec.ID, spec.Role), parsed, writtenBy(run))
 		}
 		run.Reasons = stringSlice(parsed["reasons"])
 	}
@@ -917,7 +934,7 @@ func (r *Runner) synthesizeSpecialists(c model.Case, d model.Domain, req provide
 		}
 	}
 	if merged, mergeErr := mergeOwnedAnswers(usable, d.Specialists); mergeErr != nil {
-		_, _ = r.AppendBoard(c, d, "coordinator", "coordinator", model.BoardKindChallenge, "ownership conflict: "+mergeErr.Error(), nil, nil, model.TokenUsage{}, call.DryRun)
+		_, _ = r.AppendBoard(c, d, coordinatorID, coordinatorID, model.BoardKindChallenge, "ownership conflict: "+mergeErr.Error(), nil, nil, model.TokenUsage{}, call.DryRun)
 		return nil, providers.Usage{}, r.host.Refuse("Propose", "ownership conflict: "+mergeErr.Error())
 	} else if merged != nil {
 		budget.addUsage(localWork, 0)
@@ -972,15 +989,21 @@ func (r *Runner) synthesizeSpecialists(c model.Case, d model.Domain, req provide
 	synthReq.Purpose = "synthesize"
 	docs := make([]map[string]any, 0, len(usable))
 	for _, run := range usable {
-		doc := map[string]any{"role": run.Role, "reasons": run.Reasons}
+		by := writtenBy(run)
+		screened := func(text string) string { return r.screenPeer(call.context(), c, d, run.Agent, text, by) }
+		reasons := make([]string, len(run.Reasons))
+		for i, reason := range run.Reasons {
+			reasons[i] = screened(reason)
+		}
+		doc := map[string]any{"role": run.Role, "reasons": reasons}
 		if run.Finding != "" {
-			doc["finding"] = run.Finding
+			doc["finding"] = screened(run.Finding)
 		} else {
 			doc["answer"] = run.Answer
 		}
 		docs = append(docs, doc)
 	}
-	synthReq.Instructions = redact.Text(req.Instructions + "\nSynthesize the specialist outputs into one final proposal. Specialist outputs: " + fmt.Sprint(docs))
+	synthReq.Instructions = redact.Text(req.Instructions+"\nSynthesize the specialist outputs into one final proposal. Specialist outputs:\n") + untrusted.FencePeers(redact.Text(fmt.Sprint(docs)))
 	worker := r.host.ProviderFor("worker")
 	resp, err := worker.Complete(call.context(), synthReq)
 	r.host.RecordModelCall(d.ID, "synthesizer", worker, resp)

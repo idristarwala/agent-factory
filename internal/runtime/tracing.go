@@ -166,6 +166,7 @@ func (r *Runner) RunSpecialist(c model.Case, d model.Domain, req providers.Reque
 	span.Set("agent_factory.tool_calls", len(run.ToolTraces))
 	span.Set("agent_factory.cost_usd", run.Cost)
 	span.Set("agent_factory.stop_reason", run.Status)
+	span.Set("agent_factory.taint", run.TaintLevel)
 	if run.Status == "failed" {
 		span.Fail("agent_failed", run.Detail)
 	}
@@ -267,7 +268,13 @@ func (r *Runner) ResolveDeferred(id, actorID string, result model.DeferredToolRe
 
 // AppendBoard posts one message to the case board.
 func (r *Runner) AppendBoard(c model.Case, d model.Domain, authorID, role, kind, body string, mentions, refs []string, usage model.TokenUsage, dryRun bool) (model.CaseBoardMessage, error) {
-	return r.postBoard(c, d, newPost{authorID: authorID, role: role, kind: kind, body: body, mentions: mentions, refs: refs, usage: usage}, dryRun)
+	// What the factory writes about a case is as tainted as the case.
+	read := readCase(c, nil)
+	by := &model.Provenance{AuthorKind: model.AuthorAgent, TaintLevel: read.taint, TaintSources: read.sources}
+	if authorID == coordinatorID {
+		by.AuthorKind = model.AuthorCoordinator
+	}
+	return r.postBoard(c, d, newPost{authorID: authorID, role: role, kind: kind, body: body, mentions: mentions, refs: refs, usage: usage, by: by}, dryRun)
 }
 
 func (r *Runner) postBoard(c model.Case, d model.Domain, in newPost, dryRun bool) (model.CaseBoardMessage, error) {
@@ -280,12 +287,13 @@ func (r *Runner) postBoard(c model.Case, d model.Domain, in newPost, dryRun bool
 }
 
 // readBoard reads the board messages that one agent should see.
-// through is the last message it covers, for commitBoard once the agent has acted.
-func (r *Runner) readBoard(ctx context.Context, c model.Case, spec model.SpecialistTemplate, dryRun bool) (text string, through int64) {
+// It says which message is the last it covers, for commitBoard once the agent has acted.
+func (r *Runner) readBoard(ctx context.Context, c model.Case, spec model.SpecialistTemplate, dryRun bool) (got boardRead) {
 	ctx, span := obs.Start(ctx, "board.consume", obs.WithKind(obs.KindConsumer), obs.WithAttrs("agent_factory.agent.role", spec.Role))
 	defer span.End()
-	text, through = r.readBoardStream(ctx, c, spec, dryRun)
-	span.Set("agent_factory.board.bytes", len(text))
-	span.Set("agent_factory.board.through", through)
-	return text, through
+	got = r.readBoardStream(ctx, c, spec, dryRun)
+	span.Set("agent_factory.board.bytes", len(got.text))
+	span.Set("agent_factory.board.through", got.through)
+	span.Set("agent_factory.taint", got.read.taint)
+	return got
 }

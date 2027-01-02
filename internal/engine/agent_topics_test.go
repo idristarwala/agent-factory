@@ -109,7 +109,7 @@ func TestConfirmedPatternsReachTheDomainsThatSubscribe(t *testing.T) {
 	}
 
 	// A domain that subscribes later starts from the topic's checkpoint.
-	if _, err := f.StreamBus().CompactCheckpoint(context.Background(), streams.CrossDomainStreamID(topicValidatedPatterns), ""); err != nil {
+	if _, err := f.StreamBus().CompactCheckpoint(context.Background(), f.StreamBus().TopicStreamID(topicValidatedPatterns), ""); err != nil {
 		t.Fatal(err)
 	}
 	late := topicDomain(t, f, topicValidatedPatterns)

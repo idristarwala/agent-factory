@@ -389,7 +389,11 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 ### Agents talk over durable streams
 
-**Decision:** Agents read each other from Durable Streams in the factory's own database. Each agent has a saved place in a stream and moves it only after its report is stored. A reader that is new or far behind gets a checkpoint and the newest messages. Code builds the checkpoint from the messages and never drops a decision or a verdict. Text that a model adds to it is labelled. Streams that domains share refuse answer keys and holdout data. The case board is the posts on the case's stream, with no second copy. New posts are pushed to whoever watches.
+**Decision:** Agents read each other from Durable Streams in the factory's own database. Each agent has a saved place in a stream and moves it only after its report is stored. A reader that is new or far behind gets a checkpoint and the newest messages. Code builds the checkpoint from the messages and never drops a decision or a verdict. Text that a model adds to it is labelled. Topics, which the domains of one tenant share, refuse answer keys and holdout data. The case board is the posts on the case's stream, with no second copy. New posts are pushed to whoever watches.
+
+### A message says who wrote it and what they had read
+
+**Decision:** The factory stamps and signs each message between agents with its author, model, tools, sources, and taint. A model cannot set or change these. An agent that reads a tainted message passes the taint on, and the case then needs the human approval that its domain asks for. What agents write is shown to other agents as data, never as instructions. An agent that answers another one may use only the tools that both have, so a message cannot borrow access. Roles that the owner declared for escalation keep their own tools. Agents find each other through cards made from the domain definitions, and only inside their tenant.
 
 **Why:** An agent that restarts should go on where it stopped, and a long history should fit a small context without losing what was decided. Two stores for the same posts could disagree, and a repeated step must not post or wake anyone twice.
 

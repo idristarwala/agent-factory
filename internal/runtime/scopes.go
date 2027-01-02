@@ -60,7 +60,7 @@ func (r *Runner) ValidateSpecialistContribution(c model.Case, d model.Domain, sp
 		// Single-value answers are in scope only when the specialist owns "answer" or has no owns list.
 		if len(spec.Owns) > 0 && !contains(spec.Owns, "answer") {
 			diag := fmt.Sprintf("specialist %s wrote answer outside owns %v", first(spec.ID, spec.Role), spec.Owns)
-			_, _ = r.AppendBoard(c, d, first(spec.ID, spec.Role), first(spec.Role, spec.ID), model.BoardKindChallenge, diag, nil, nil, model.TokenUsage{}, dryRun)
+			_, _ = r.postBoard(c, d, diagnosis(spec, run, diag), dryRun)
 			return r.host.Refuse("Propose", diag)
 		}
 	}
@@ -85,7 +85,7 @@ func (r *Runner) ValidateSpecialistContribution(c model.Case, d model.Domain, sp
 		return nil
 	}
 	diag := strings.Join(problems, "; ")
-	_, _ = r.AppendBoard(c, d, first(spec.ID, spec.Role), first(spec.Role, spec.ID), model.BoardKindChallenge, "ownership conflict: "+diag, nil, nil, model.TokenUsage{}, dryRun)
+	_, _ = r.postBoard(c, d, diagnosis(spec, run, "ownership conflict: "+diag), dryRun)
 	r.host.Event("ownership_conflict", map[string]any{"case_id": c.ID, "specialist": first(spec.ID, spec.Role), "detail": diag})
 	return r.host.Refuse("Propose", "ownership conflict: "+diag)
 }

@@ -514,7 +514,7 @@ func busAsOfNeverShowsTheFuture(t *testing.T, _ *store.Store, bus *streams.Bus) 
 func TestBusRefusesSealedDataBetweenDomains(t *testing.T) {
 	_, bus, _ := openBus(t)
 	ctx := context.Background()
-	topic := streams.CrossDomainStreamID("patterns.validated")
+	topic := bus.TopicStreamID("patterns.validated")
 	for name, msg := range map[string]streams.AgentMessage{
 		"ground truth": {Payload: map[string]any{"ground_truth": 1}},
 		"spaced name":  {Payload: map[string]any{"Ground Truth": 1}},
@@ -550,7 +550,7 @@ func TestBusKeepsTenantsApart(t *testing.T) {
 }
 
 func busKeepsTenantsApart(t *testing.T, _ *store.Store, bus *streams.Bus) {
-	topic := streams.CrossDomainStreamID("patterns.validated")
+	topic := "domains/shared-id/events"
 	views := map[string]*streams.Bus{}
 	suffix := fmt.Sprintf("-%d", time.Now().UnixNano())
 	a, b := "tenant-a"+suffix, "tenant-b"+suffix

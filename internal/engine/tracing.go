@@ -207,7 +207,7 @@ func (f *Factory) startSharing(run model.InvestigationRun) (context.Context, *ob
 		obs.WithAttrs("agent_factory.patterns", len(run.ConfirmedPatterns), "agent_factory.investigation.id", run.ID))
 }
 
-// startDelivery starts the span that brings cross-domain messages to one domain.
+// startDelivery starts the span that brings messages of topics to one domain.
 // It links to the steps that published them.
 func (f *Factory) startDelivery(ctx context.Context, domainID string, page streams.ConsumerReadResult) (context.Context, *obs.Span) {
 	ctx, span := obs.Start(obs.WithDomain(ctx, domainID), "patterns.deliver", obs.WithKind(obs.KindConsumer), obs.WithAttrs("agent_factory.patterns", len(page.Messages)))

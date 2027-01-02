@@ -263,7 +263,8 @@ func (h *fakeHost) NamedForecastTools(d model.Domain, names []string) []Register
 	return nil
 }
 
-func (h *fakeHost) InvestigationBuiltinTools(model.Domain) []RegisteredTool { return nil }
+func (h *fakeHost) InvestigationBuiltinTools(model.Domain) []RegisteredTool    { return nil }
+func (h *fakeHost) DiscoverAgents(model.AgentQuery) ([]model.AgentCard, error) { return h.cards, nil }
 func (h *fakeHost) NamedInvestigationTools(model.Domain, []string) []RegisteredTool {
 	return nil
 }

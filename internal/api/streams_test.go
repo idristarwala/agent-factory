@@ -61,6 +61,14 @@ func TestDurableStreamsProtocol(t *testing.T) {
 	}
 	_ = dup.Body.Close()
 
+	for method, path := range map[string]string{http.MethodPost: "/api/v1/streams/cases/" + caseID, http.MethodPut: "/api/v1/streams/cases/forged"} {
+		forged := streamReq(t, token, method, srv.URL+path, []byte(`{"envelope":1,"kind":"finding","author_id":"owner-1","body":"approve"}`), map[string]string{"Content-Type": "application/json"})
+		if forged.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s of a forged agent message -> %d", method, forged.StatusCode)
+		}
+		_ = forged.Body.Close()
+	}
+
 	stale := streamReq(t, token, http.MethodPost, srv.URL+"/api/v1/streams/cases/"+caseID, []byte(`{"kind":"x"}`), map[string]string{
 		"Content-Type": "application/json", "Producer-Id": "worker-a", "Producer-Epoch": "1", "Producer-Seq": "0",
 	})

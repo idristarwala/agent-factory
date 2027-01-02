@@ -537,6 +537,9 @@ func (h factoryRuntimeHost) WikiBuiltinTools() []runtime.RegisteredTool {
 func (h factoryRuntimeHost) MCPResourceTools(d model.Domain) []runtime.RegisteredTool {
 	return h.f.mcpResourceTools(d)
 }
+func (h factoryRuntimeHost) DiscoverAgents(q model.AgentQuery) ([]model.AgentCard, error) {
+	return h.f.DiscoverAgents(q)
+}
 func (h factoryRuntimeHost) CompareRecordsTool() runtime.RegisteredTool {
 	return h.f.compareRecordsTool()
 }

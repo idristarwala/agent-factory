@@ -15,7 +15,7 @@ func (r *Runner) BeginSwarmCase(c model.Case, d model.Domain, specs []model.Spec
 		state.Roster = append(state.Roster, r.RosterEntry(spec))
 	}
 	_ = r.SaveSwarmState(c, state, false)
-	_, _ = r.AppendBoard(c, d, "coordinator", "coordinator", model.BoardKindHandoff,
+	_, _ = r.AppendBoard(c, d, coordinatorID, coordinatorID, model.BoardKindHandoff,
 		"case brief: "+d.Goal, nil, nil, model.TokenUsage{}, false)
 }
 

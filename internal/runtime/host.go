@@ -200,6 +200,8 @@ type Host interface {
 	Person(id string) (model.Person, error)
 	ListKind(kind string) ([]map[string]any, error)
 	GetInvestigation(id string) (model.InvestigationRun, error)
+	// DiscoverAgents returns the cards of matching agents of the host's tenant.
+	DiscoverAgents(q model.AgentQuery) ([]model.AgentCard, error)
 	// Bus carries messages between agents. It is nil when the host has no store.
 	Bus() *streams.Bus
 	AppendStreamJSON(streamID string, payload map[string]any)

@@ -11,6 +11,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/streams"
+	"github.com/idristarwala/agent-factory/internal/untrusted"
 )
 
 var (
@@ -47,22 +48,27 @@ func TestAnAgentReadsTheBoardFromItsOwnPlace(t *testing.T) {
 	postAs(t, r, d, c, "coordinator", model.BoardKindHandoff, "handoff @reader")
 	postAs(t, r, d, c, "checker", model.BoardKindFinding, "a teammate's own view")
 	ctx := context.Background()
-	text, through := r.readBoard(ctx, c, busReader, false)
-	if text != "coordinator handoff: handoff @reader" || through != 2 {
-		t.Fatalf("first read %q through %d", text, through)
+	read := r.readBoard(ctx, c, busReader, false)
+	if read.text != untrusted.FencePeers("coordinator handoff: handoff @reader") || read.through != 2 {
+		t.Fatalf("first read %q through %d", read.text, read.through)
 	}
+	through := read.through
 	r.commitBoard(ctx, c, busReader, model.SpecialistRun{Status: "failed", ReadThrough: through})
-	postAs(t, r, d, c, "owner-1", model.BoardKindSteer, "look at the west")
-	if text, _ = r.readBoard(ctx, c, busReader, false); strings.Contains(text, "New since") {
+	postAs(t, r, d, c, "coordinator", model.BoardKindHandoff, "look at the west")
+	if _, err := r.PostBoardMessage(c.ID, BoardPostInput{ActorID: "owner-1", Body: "and at the south"}); err != nil {
+		t.Fatal(err)
+	}
+	if text := r.readBoard(ctx, c, busReader, false).text; strings.Contains(strings.ToLower(text), "new since") {
 		t.Fatalf("a failed run counted as read: %q", text)
 	}
 	r.commitBoard(ctx, c, busReader, model.SpecialistRun{Status: "completed", ReadThrough: through})
-	text, _ = r.readBoard(ctx, c, busReader, false)
-	if text != "coordinator handoff: handoff @reader\nNew since your last turn:\nowner-1 steer: look at the west" {
+	want := "From people who may decide this case:\noperator steer: and at the south (new since your last turn)\n" +
+		untrusted.FencePeers("coordinator handoff: handoff @reader\nNew since your last turn:\ncoordinator handoff: look at the west")
+	if text := r.readBoard(ctx, c, busReader, false).text; text != want {
 		t.Fatalf("second read %q", text)
 	}
-	if text, through = r.readBoard(ctx, c, busReader, true); text != "" || through != 0 {
-		t.Fatalf("a trial run read the live board: %q", text)
+	if trial := r.readBoard(ctx, c, busReader, true); trial.text != "" || trial.through != 0 {
+		t.Fatalf("a trial run read the live board: %+v", trial)
 	}
 }
 
@@ -73,12 +79,12 @@ func TestABacktestDoesNotReadLaterPosts(t *testing.T) {
 	now := host.Clock().Now()
 	host.cutoff = clock.Format(now.Add(-time.Hour))
 	c.CreatedAt = clock.Format(now.Add(-2 * time.Hour))
-	if text, _ := r.readBoard(context.Background(), c, busReader, false); text != "" {
+	if text := r.readBoard(context.Background(), c, busReader, false).text; text != "" {
 		t.Fatalf("a backtest read a later post: %q", text)
 	}
 	// A case that the backtest made itself holds nothing from the future.
 	c.CreatedAt = clock.Format(now)
-	if text, _ := r.readBoard(context.Background(), c, busReader, false); !strings.Contains(text, "the answer is 7") {
+	if text := r.readBoard(context.Background(), c, busReader, false).text; !strings.Contains(text, "the answer is 7") {
 		t.Fatalf("the backtest's own case: %q", text)
 	}
 }

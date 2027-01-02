@@ -14,6 +14,7 @@ import (
 type fakeHost struct {
 	bus               *streams.Bus
 	cutoff            string
+	cards             []model.AgentCard
 	mu                sync.Mutex
 	now               time.Time
 	work              map[string]map[string]any

@@ -71,7 +71,7 @@ var allowedImports = map[string]string{
 	"source":      "egress model obs untrusted",
 	"steward":     "canonical clock domains errs ids images learning model obs providers redact",
 	"store":       "answerkey canonical clock egress errs ids model obs redact secrets",
-	"streams":     "clock model obs store",
+	"streams":     "checks clock model obs store",
 	"supply":      "",
 	"target":      "",
 	"timeseries":  "changepoint",

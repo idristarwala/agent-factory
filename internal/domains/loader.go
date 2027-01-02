@@ -600,9 +600,16 @@ func validateWave2(d *Domain) error {
 	if d.SwarmPolicy.MaxBoardRounds < 0 || d.SwarmPolicy.MaxReplies < 0 || d.SwarmPolicy.MaxCaseTokens < 0 {
 		return fmt.Errorf("swarm_policy caps must be zero or positive")
 	}
-	for _, topic := range d.SwarmPolicy.Subscriptions {
-		if !topicRE.MatchString(topic) {
-			return fmt.Errorf("swarm_policy.subscriptions: %q is not a topic name; use letters, digits, dots, dashes and underscores", topic)
+	for field, topics := range map[string][]string{"subscriptions": d.SwarmPolicy.Subscriptions, "publish_topics": d.SwarmPolicy.PublishTopics} {
+		for _, topic := range topics {
+			if !topicRE.MatchString(topic) {
+				return fmt.Errorf("swarm_policy.%s: %q is not a topic name; use letters, digits, dots, dashes and underscores", field, topic)
+			}
+		}
+	}
+	for _, role := range d.SwarmPolicy.EscalationRoles {
+		if role != "verifier" && role != "arbiter" {
+			return fmt.Errorf("swarm_policy.escalation_roles: %q may not be one; use verifier or arbiter", role)
 		}
 	}
 	if d.AdversarialVerifier.MaxVerifierRounds < 0 {

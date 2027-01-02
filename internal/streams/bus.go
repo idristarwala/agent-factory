@@ -30,7 +30,7 @@ const (
 	KindPatternShared = "pattern_shared"
 	KindCheckpoint    = "checkpoint"
 
-	CrossDomainPrefix = store.CrossDomainPrefix
+	TopicPrefix = store.TopicPrefix
 	// ModelSummaryLabel marks text that a model wrote, unlike the rest of a checkpoint.
 	ModelSummaryLabel = "model_summary"
 
@@ -46,7 +46,16 @@ func CaseStreamID(caseID string) string { return "cases/" + strings.TrimSpace(ca
 func DomainStreamID(domainID string) string {
 	return "domains/" + strings.TrimSpace(domainID) + "/events"
 }
-func CrossDomainStreamID(topic string) string { return CrossDomainPrefix + strings.TrimSpace(topic) }
+
+// InboxStreamID names the stream of messages to one agent.
+func InboxStreamID(domainID, agentID string) string {
+	return "agents/" + strings.TrimSpace(domainID) + "/" + strings.TrimSpace(agentID) + "/inbox"
+}
+
+// TopicStreamID names a topic of the bus's tenant.
+func (b *Bus) TopicStreamID(topic string) string {
+	return store.TopicStreamID(b.Local.Store.CurrentTenant(), topic)
+}
 
 // AgentMessage is one message between agents.
 type AgentMessage struct {
@@ -69,6 +78,9 @@ type AgentMessage struct {
 	Payload      map[string]any    `json:"payload,omitempty"`
 	Checkpoint   *StreamCheckpoint `json:"checkpoint,omitempty"`
 	CreatedAt    string            `json:"created_at,omitempty"`
+	// Provenance is stamped by the bus. A publisher sets only the kind of author,
+	// its model and tools, what it read and how tainted that was.
+	Provenance *model.Provenance `json:"provenance,omitempty"`
 	// Trace is the W3C traceparent of the step that wrote it. Agents never see it.
 	Trace  string `json:"trace,omitempty"`
 	Seq    int64  `json:"-"`
@@ -141,8 +153,8 @@ func (b *Bus) ready() bool { return b != nil && b.Local != nil && b.Local.Store 
 var errNoBus = errors.New("the agent message bus has no store")
 
 // Publish appends one message. Publishing the same ID on a stream again changes
-// nothing, so a step that is repeated after a crash is safe. The store refuses answer keys and held-out data on
-// streams that domains share.
+// nothing, so a step that is repeated after a crash is safe. The store
+// refuses answer keys and held-out data on topics.
 func (b *Bus) Publish(ctx context.Context, streamID string, msg AgentMessage) (model.StreamAppendResult, error) {
 	if !b.ready() {
 		return model.StreamAppendResult{}, errNoBus
@@ -154,12 +166,12 @@ func (b *Bus) Publish(ctx context.Context, streamID string, msg AgentMessage) (m
 	if msg.Kind == KindCheckpoint {
 		return model.StreamAppendResult{}, fmt.Errorf("only CompactCheckpoint writes checkpoints")
 	}
-	msg.Envelope, msg.Checkpoint = envelopeVersion, nil
+	msg.Checkpoint = nil
 	if msg.CreatedAt == "" {
 		msg.CreatedAt = clock.Format(clock.Real{}.Now())
 	}
 	msg.Trace = obs.Traceparent(ctx)
-	raw, err := json.Marshal(msg)
+	raw, err := b.seal(streamID, &msg)
 	if err != nil {
 		return model.StreamAppendResult{}, err
 	}
@@ -276,7 +288,7 @@ func (b *Bus) ReadForConsumer(ctx context.Context, streamID, consumerID string, 
 	}
 	for _, item := range raw {
 		res.NextSeq = max(res.NextSeq, item.Seq)
-		if msg, ok := decodeAgentMessage(item); ok && msg.Kind != KindCheckpoint {
+		if msg, ok := b.open(item); ok && msg.Kind != KindCheckpoint {
 			res.Messages = append(res.Messages, msg)
 		}
 	}
@@ -340,7 +352,7 @@ func (b *Bus) tail(streamID string, after, from int64, opts ReadOptions, budget 
 		}
 		for _, item := range chunk {
 			last, before = max(last, item.Seq), item.Seq
-			msg, ok := decodeAgentMessage(item)
+			msg, ok := b.open(item)
 			if !ok || msg.Kind == KindCheckpoint {
 				continue
 			}

@@ -487,7 +487,7 @@ func intFrom(v any) int {
 
 func isBuiltinTool(name string) bool {
 	switch name {
-	case toolSearchCapabilities, toolLoadCapability, toolUnloadCapability, toolReadArtifact, toolRecallObservation, toolRecordSurvival, toolMemory, toolMemorySearch, toolCompareRecords, toolWikiIngest, toolWikiGetSrc, toolWikiPut, toolWikiGet, toolWikiList, toolWikiLint, toolWikiAnswer, toolDecomposeSeries, toolScoreAnomalies, toolSliceDrilldown, toolCorrelateLogs, toolDetectChangepoint, toolScoreSubsequence, toolLocalizeRCA, toolDiscoverCausal, toolEstimateCausal:
+	case toolDiscoverAgents, toolSearchCapabilities, toolLoadCapability, toolUnloadCapability, toolReadArtifact, toolRecallObservation, toolRecordSurvival, toolMemory, toolMemorySearch, toolCompareRecords, toolWikiIngest, toolWikiGetSrc, toolWikiPut, toolWikiGet, toolWikiList, toolWikiLint, toolWikiAnswer, toolDecomposeSeries, toolScoreAnomalies, toolSliceDrilldown, toolCorrelateLogs, toolDetectChangepoint, toolScoreSubsequence, toolLocalizeRCA, toolDiscoverCausal, toolEstimateCausal:
 		return true
 	default:
 		return false

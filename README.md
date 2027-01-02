@@ -14,6 +14,7 @@ Give it a goal and past cases with known answers, and the steward (`internal/ste
 
 - **Learns from corrections.** Plain-language feedback becomes a rule with a clear scope. Each rule is tested on held-out cases, and its owner sees every decision it would change before it goes live. Feedback, lessons, replay, drift, and outcomes live in `internal/lessons`.
 - **People stay in charge.** Outside changes go through preview, approval, a single-use authorization, and a confirmed receipt. Neither feedback nor model output can widen an agent's permissions.
+- **Agents find and help each other.** Each agent has a card with its skills, tools, and limits, and looks up others of the same tenant. Every message is signed and says what its author had read. An agent that answers another one may use only the tools that both have.
 - **Explains every answer.** Evidence, checks, decisions, and rules are recorded, so an explanation is read from the record and never invented by a model.
 - **Works in any field.** A domain is a folder of YAML, JSON Schema, and Markdown. No engine code changes.
 - **Uses the models you choose.** OpenAI, Anthropic, Gemini, xAI, and any OpenAI-compatible gateway, with a separate model for each role if you want one.

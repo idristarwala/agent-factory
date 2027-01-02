@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -21,8 +22,9 @@ const (
 	streamCheckpointKind = "stream_checkpoint"
 	streamArchiveKind    = "stream_archive"
 
-	// CrossDomainPrefix starts the id of every stream that domains share.
-	CrossDomainPrefix = "cross-domain/"
+	// TopicPrefix starts the id of every stream that the domains of a tenant share.
+	// The tenant comes next, then the topic.
+	TopicPrefix = "topics/"
 
 	defaultConsumerIdle = 7 * 24 * time.Hour
 )
@@ -30,18 +32,36 @@ const (
 // ErrCheckpointMoved means another writer added a checkpoint first.
 var ErrCheckpointMoved = errors.New("another checkpoint was written first")
 
+// TopicStreamID names the stream of a topic. Tenants cannot share one.
+func TopicStreamID(tenant, topic string) string {
+	if tenant == "" {
+		tenant = "default"
+	}
+	return TopicPrefix + url.PathEscape(tenant) + "/" + strings.TrimSpace(topic)
+}
+
+// refuseTopic refuses a message to a topic of another tenant, and one that topics
+// may not carry.
+func (s *Store) refuseTopic(streamID string, body []byte) error {
+	id := strings.TrimLeft(streamID, "/")
+	if strings.HasPrefix(id, TopicPrefix) && !strings.HasPrefix(id, TopicStreamID(s.currentTenantID(), "")) {
+		return fmt.Errorf("topic %s belongs to another tenant", streamID)
+	}
+	return RefuseSealed(streamID, body)
+}
+
 // RefuseSealed refuses a message that would carry an answer key or held-out data
 // to another domain. It reads the stored bytes, so no Go type can hide a field.
 func RefuseSealed(streamID string, body []byte) error {
-	if !strings.HasPrefix(strings.TrimLeft(streamID, "/"), CrossDomainPrefix) || len(body) == 0 {
+	if !strings.HasPrefix(strings.TrimLeft(streamID, "/"), TopicPrefix) || len(body) == 0 {
 		return nil
 	}
 	name, err := answerkey.Find(body)
 	if err != nil {
-		return fmt.Errorf("cross-domain message refused: it is not JSON: %w", err)
+		return fmt.Errorf("topic message refused: it is not JSON: %w", err)
 	}
 	if name != "" {
-		return fmt.Errorf("cross-domain message refused: field %q may hold an answer or held-out data", name)
+		return fmt.Errorf("topic message refused: field %q may hold an answer or held-out data", name)
 	}
 	return nil
 }
@@ -220,7 +240,7 @@ func streamArchiveID(streamID string, page int) string {
 // on. It returns ErrCheckpointMoved when that is no longer the newest one, so two
 // compactors cannot drop each other's entries.
 func (s *Store) AppendStreamCheckpoint(streamID string, prevSeq, throughSeq int64, body []byte, pages []model.StreamArchivePage, at string) (model.StreamAppendResult, error) {
-	if err := RefuseSealed(streamID, body); err != nil {
+	if err := s.refuseTopic(streamID, body); err != nil {
 		return model.StreamAppendResult{}, err
 	}
 	var result model.StreamAppendResult
