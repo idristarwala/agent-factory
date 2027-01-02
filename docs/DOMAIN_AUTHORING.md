@@ -360,7 +360,7 @@ Agents get a `web_search` tool that uses the search of the worker model's provid
 - **Privacy:** the question goes to the provider and its search engine. Agents are told to leave out names and private details, and secrets are removed.
 - **Google's terms:** they limit how long results may be stored, forbid learning from them, and require the search suggestions to be shown with an answer. The review screens show them, and the API returns them in `web_suggestions`. With every provider, the factory does not learn from a case that searched the web: it never becomes a rule, a precedent, a memory, or a practice case, and rules are tested with web search off. What a person says about the answer can still become a rule. Read the [Gemini API terms](https://ai.google.dev/gemini-api/terms) before you turn this on.
 
-Web pages are untrusted, so a case that used them is marked `tainted`. Point-in-time backtests cannot search the web.
+Web pages are untrusted, so a case that used them is marked `tainted`. Point-in-time backtests cannot search the web. When `taint_policy.require_approval` is set, a tainted case waits for a person: a standing permission cannot decide it, and Execute refuses unless the stored decision was made by a person.
 
 ## Practice mode and specialist teams
 

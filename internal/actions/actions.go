@@ -246,7 +246,7 @@ func (s *Service) Execute(actionID string, content map[string]any) (model.Receip
 	if err := s.Host.RefusePinOverwrite(c, d, dec.ConfirmedAnswer, nil, true); err != nil {
 		return model.Receipt{}, err
 	}
-	if c.Tainted && d.TaintPolicy.RequireApproval && dec.ID == "" {
+	if c.Tainted && d.TaintPolicy.RequireApproval && dec.ActorKind != "person" {
 		return model.Receipt{}, s.Host.Refuse("Execute", "tainted run requires a recorded human approval")
 	}
 	if d.Arbiter.ColdVerifier && dec.ActorKind == "standing_permission" {
