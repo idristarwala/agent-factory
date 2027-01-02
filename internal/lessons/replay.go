@@ -3,6 +3,7 @@ package lessons
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -372,6 +373,11 @@ func (s *Service) ReplayHeldOut(ctx context.Context, lesson model.Lesson, opts A
 		report.Usage = addUsageToProvider(report.Usage, result.usage)
 		progress.CostUSD = report.CostUSD
 		if result.stopped {
+			if report.EarlyStopped && ctx.Err() == nil {
+				// The cases already scored settle the result, so the ones that
+				// were cut short do not make it inconclusive.
+				continue
+			}
 			report.Stopped = true
 			if report.StopReason == "" {
 				report.StopReason = result.reason
@@ -614,10 +620,11 @@ func (s *Service) ReplayAnswerUsage(ctx context.Context, c model.Case, d model.D
 			lastErr = s.Host.Refuse("Assess", "replay produced an incomplete answer")
 			continue
 		}
-		answer := resp.Parsed["answer"]
-		answer, _ = s.ApplyLessonList(c.ID, facts, answer, applicable)
+		proposed := resp.Parsed["answer"]
+		answer, _ := s.ApplyLessonList(c.ID, facts, proposed, applicable)
 		if domainHasFields(d) && fmt.Sprint(answer) != "cannot_answer" {
 			resp.Parsed["answer"] = answer
+			resp.Parsed["fields"] = withLessonValues(resp.Parsed["fields"], proposed, answer)
 			_, values, parseErr := parseFieldProposals(d, resp.Parsed, stringSlice(resp.Parsed["cited_evidence"]))
 			if parseErr != nil {
 				lastErr = s.Host.Refuse("Assess", parseErr.Error())
@@ -631,6 +638,28 @@ func (s *Service) ReplayAnswerUsage(ctx context.Context, c model.Case, d model.D
 		lastErr = s.Host.Refuse("Assess", "replay produced an incomplete answer")
 	}
 	return nil, usage, lastErr
+}
+
+// withLessonValues carries what the lessons changed in the answer over to the
+// field list. The field list is what gets scored, so without this a lesson
+// that changes a field would be compared with itself.
+func withLessonValues(fields, before, after any) any {
+	docs := fieldDocMaps(fields)
+	old, _ := asStructuredMap(before)
+	now, ok := asStructuredMap(after)
+	if len(docs) == 0 || !ok {
+		return fields
+	}
+	out := make([]any, 0, len(docs))
+	for _, doc := range docs {
+		name := strings.TrimSpace(fmt.Sprint(doc["name"]))
+		if value, exists := now[name]; exists && !answersEqual(old[name], value) {
+			doc = maps.Clone(doc)
+			doc["value"] = value
+		}
+		out = append(out, doc)
+	}
+	return out
 }
 
 func (s *Service) RecoverTruncatedReplay(d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, resp providers.Response) (providers.Response, providers.Usage, error) {
