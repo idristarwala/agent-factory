@@ -9,6 +9,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/decide"
 	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
 
@@ -147,19 +148,43 @@ func (f *Factory) decide() *decide.Service {
 }
 
 func (f *Factory) Check(proposalID string, skip map[string]bool) ([]model.CheckResult, error) {
-	return f.decide().Check(proposalID, skip)
+	return traced(f, f.caseOfProposal(proposalID), "case.check", func(span *obs.Span) ([]model.CheckResult, error) {
+		out, err := f.decide().Check(proposalID, skip)
+		if err == nil {
+			traceChecks(span, out)
+		}
+		return out, err
+	})
 }
 func (f *Factory) MeasureChecker(name string, knownWrong []model.Proposal) map[string]any {
 	return f.decide().MeasureChecker(name, knownWrong)
 }
 func (f *Factory) Decide(proposalID, actorID, verdict, comment, standingID string) (model.Decision, error) {
-	return f.decide().Decide(proposalID, actorID, verdict, comment, standingID)
+	return traced(f, f.caseOfProposal(proposalID), "case.decide", func(span *obs.Span) (model.Decision, error) {
+		out, err := f.decide().Decide(proposalID, actorID, verdict, comment, standingID)
+		if err == nil {
+			traceDecision(span, out, standingID)
+		}
+		return out, err
+	})
 }
 func (f *Factory) DecideFields(proposalID, actorID, verdict, comment, standingID string, fieldDecisions []model.FieldDecision) (model.Decision, error) {
-	return f.decide().DecideFields(proposalID, actorID, verdict, comment, standingID, fieldDecisions)
+	return traced(f, f.caseOfProposal(proposalID), "case.decide", func(span *obs.Span) (model.Decision, error) {
+		out, err := f.decide().DecideFields(proposalID, actorID, verdict, comment, standingID, fieldDecisions)
+		if err == nil {
+			traceDecision(span, out, standingID)
+		}
+		return out, err
+	})
 }
 func (f *Factory) DecidePinned(proposalID, actorID, verdict, comment, standingID string, fieldDecisions []model.FieldDecision, pin bool, pinReason string) (model.Decision, error) {
-	return f.decide().DecidePinned(proposalID, actorID, verdict, comment, standingID, fieldDecisions, pin, pinReason)
+	return traced(f, f.caseOfProposal(proposalID), "case.decide", func(span *obs.Span) (model.Decision, error) {
+		out, err := f.decide().DecidePinned(proposalID, actorID, verdict, comment, standingID, fieldDecisions, pin, pinReason)
+		if err == nil {
+			traceDecision(span, out, standingID)
+		}
+		return out, err
+	})
 }
 func (f *Factory) beginHumanReview(c model.Case) model.Case {
 	return f.decide().BeginHumanReview(c)
@@ -214,13 +239,25 @@ func (f *Factory) attachProposalToOpenSet(c model.Case, prop model.Proposal) err
 	return f.decide().AttachProposalToOpenSet(c, prop)
 }
 func (f *Factory) DecideProposalSet(setID, actorID, verdict, comment string, expectedVersion int) (model.ProposalSet, error) {
-	return f.decide().DecideProposalSet(setID, actorID, verdict, comment, expectedVersion)
+	return traced(f, "", "proposal_set.decide", func(span *obs.Span) (model.ProposalSet, error) {
+		out, err := f.decide().DecideProposalSet(setID, actorID, verdict, comment, expectedVersion)
+		if err == nil {
+			span.Set("agent_factory.decision.verdict", verdict)
+		}
+		return out, err
+	})
 }
 func (f *Factory) attachAdmitCriteria(c *model.Case, d model.Domain, requested *model.DoneCriteria) error {
 	return f.decide().AttachAdmitCriteria(c, d, requested)
 }
 func (f *Factory) EvaluateCaseDone(caseID string) (model.DoneEvaluation, error) {
-	return f.decide().EvaluateCaseDone(caseID)
+	return traced(f, caseID, "case.evaluate_done", func(span *obs.Span) (model.DoneEvaluation, error) {
+		out, err := f.decide().EvaluateCaseDone(caseID)
+		if err == nil {
+			traceDone(span, out)
+		}
+		return out, err
+	})
 }
 func (f *Factory) gateCaseCompletion(c model.Case) (model.Case, bool, error) {
 	return f.decide().GateCaseCompletion(c)

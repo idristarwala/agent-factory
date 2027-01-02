@@ -358,3 +358,5 @@ func parcels() []Case {
 }
 
 const fakeDesign = `{"id":"sort-parcels","case_definition":"parcel","skill":"Parcels of 15 or more are big.","allowed_answers":["small","big"],"tools":[],"agents":[{"id":"size-check","role":"size-check","prompt":"Read the size.","tools":[],"after":[]}],"assumptions":[],"questions":[],"change":""}`
+
+func (h *fakeHost) TraceContext() context.Context { return context.Background() }

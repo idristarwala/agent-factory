@@ -11,6 +11,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/codemode"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	_ "modernc.org/sqlite"
 )
@@ -475,7 +476,7 @@ func (s *Service) labelTriageItem(d model.Domain, cascade *model.TriageCascade, 
 			"properties": map[string]any{"label": map[string]any{"type": "string"}},
 		},
 	}
-	resp, err := provider.Complete(context.Background(), req)
+	resp, err := provider.Complete(obs.WithDomain(s.caseContext(""), d.ID), req)
 	if err != nil {
 		return "", 0, err
 	}

@@ -434,10 +434,6 @@ func checkContext(prop model.Proposal, c model.Case, facts []model.Evidence) che
 	return checks.Context{Answer: prop.Answer, Fields: fieldMapFromProposal(prop), Input: input, Evidence: evidence, Facts: predFacts}
 }
 
-func liveContext() context.Context {
-	return context.Background()
-}
-
 func applyNumericLessonAdjustments(answer any, lessons []model.Lesson, applied []string) (any, []map[string]any) {
 	appliedSet := map[string]bool{}
 	for _, id := range applied {

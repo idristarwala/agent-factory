@@ -30,7 +30,18 @@ func (l *Loop) RunDiscoverySpecialist(ctx context.Context, d model.Domain, req R
 	if req.Budget == nil {
 		req.Budget = NewBudget(req.MaxCostUSD, req.MaxTokens, firstUnitCosts(req.UnitCosts, d.UnitCosts))
 	}
-	return l.runDiscoveryHypothesisLoop(ctx, d, req, records, partition)
+	ctx, span := obs.Start(ctx, "invoke_agent discovery", obs.WithAttrs(
+		"gen_ai.operation.name", "invoke_agent", "gen_ai.agent.name", "discovery", "agent_factory.partition", partition))
+	plan, found, err := l.runDiscoveryHypothesisLoop(ctx, d, req, records, partition)
+	span.Set("agent_factory.turns", plan.Turns)
+	span.Set("agent_factory.discovery.path", plan.Path)
+	if plan.Fallback != "" {
+		span.Set("agent_factory.discovery.fallback", plan.Fallback)
+	}
+	span.Set("agent_factory.findings.count", len(found))
+	span.FailErr(err)
+	span.End()
+	return plan, found, err
 }
 
 func firstUnitCosts(asked, domain map[string]float64) map[string]float64 {
@@ -844,14 +855,14 @@ func restorediscoverySQLAliases(row map[string]any, aliases map[string]string) {
 	}
 }
 
-func (l *Loop) ReplicateDiscoveryHoldout(plan DiscoveryQueryPlan, cand Pattern, holdout []map[string]any, d model.Domain, req Request) (bool, Pattern, error) {
+func (l *Loop) ReplicateDiscoveryHoldout(ctx context.Context, plan DiscoveryQueryPlan, cand Pattern, holdout []map[string]any, d model.Domain, req Request) (bool, Pattern, error) {
 	if len(holdout) == 0 {
 		return false, cand, nil
 	}
 	if !PlanHasQuery(plan) {
 		return HoldoutSupportsSlice(cand, holdout), cand, nil
 	}
-	found, err := l.ExecuteDiscoveryPlan(context.Background(), plan, d, req, holdout)
+	found, err := l.ExecuteDiscoveryPlan(ctx, plan, d, req, holdout)
 	if err != nil {
 		return false, cand, err
 	}

@@ -1,7 +1,6 @@
 package lessons
 
 import (
-	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
@@ -322,7 +322,7 @@ func (s *Service) StewardDraft(gap model.Gap, d model.Domain, kind string) (stri
 		}
 		return fallbackLesson, nil
 	}
-	resp, err := steward.Complete(context.Background(), providers.Request{
+	resp, err := steward.Complete(obs.WithDomain(s.Host.CallContext(""), d.ID), providers.Request{
 		Purpose: "diagnose", Instructions: s.Host.WithRolePrompt(d.ID, "steward", "Draft either a lesson statement or a declarative check from this gap. Do not widen authority."),
 		Snapshot: map[string]any{"gap": gap, "domain_id": d.ID, "kind": kind, "goal": d.Goal},
 	})

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/idristarwala/agent-factory/internal/obs"
 )
@@ -93,10 +94,13 @@ func (p *httpProvider) streamWithLearning(ctx context.Context, req Request, onTo
 }
 
 func (p *httpProvider) streamUnguarded(ctx context.Context, req Request, onToken TokenHandler) (Response, error) {
-	ctx, span := obs.Start(ctx, "llm.stream")
-	span.Set("llm.provider", p.kind)
-	span.Set("llm.model", p.model)
-	defer span.End()
+	ctx, call := p.startCall(ctx, req, true)
+	resp, err := p.streamCall(ctx, req, onToken)
+	call.finish(resp, err)
+	return resp, err
+}
+
+func (p *httpProvider) streamCall(ctx context.Context, req Request, onToken TokenHandler) (Response, error) {
 	normalized, err := normalizeRequest(req, p.SupportsAssistantPrefill())
 	if err != nil {
 		return Response{}, err
@@ -157,6 +161,7 @@ func (p *httpProvider) streamWithRetry(ctx context.Context, req Request, prompt 
 		if emitted || ctx.Err() != nil || attempt >= attempts-1 || !(retryableStatus(refusal.status) || transientReadError(err)) {
 			return Response{}, err
 		}
+		noteRetry(ctx, err)
 		if waitErr := p.sleep(ctx, backoffDuration(attempt, refusal.status, refusal.retryAfter)); waitErr != nil {
 			return Response{}, &ProviderError{Kind: ErrTimeout, Message: waitErr.Error()}
 		}
@@ -187,6 +192,7 @@ func (p *httpProvider) streamOnce(ctx context.Context, req Request, prompt strin
 	}
 	obs.InjectRequest(httpReq)
 	httpReq.Header.Set("Accept", "text/event-stream")
+	sent := time.Now()
 	resp, err := p.clientFor(req).Do(httpReq)
 	if err != nil {
 		kind := ErrProvider
@@ -206,7 +212,7 @@ func (p *httpProvider) streamOnce(ctx context.Context, req Request, prompt strin
 		}
 		return Response{}, streamRefusal{status: resp.StatusCode, retryAfter: resp.Header.Get("Retry-After")}, p.statusError(resp.StatusCode, raw)
 	}
-	text, usage, finish, toolCalls, err := readSSETokens(p.wire(req), &cappedReader{r: resp.Body, left: maxStreamBody}, onToken)
+	text, usage, finish, toolCalls, err := readSSETokens(p.wire(req), watchStream(ctx, &cappedReader{r: resp.Body, left: maxStreamBody}, sent), onToken)
 	if err != nil {
 		return Response{}, streamRefusal{}, &ProviderError{Kind: ErrInvalid, Message: err.Error()}
 	}

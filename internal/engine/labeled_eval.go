@@ -12,6 +12,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/source"
 	"github.com/idristarwala/agent-factory/internal/steward"
@@ -61,7 +62,7 @@ func LoadLabeledCases(path string) ([]LabeledCase, error) {
 	return cases, scanner.Err()
 }
 
-func (f *Factory) EvaluateLabeledCases(domainID, actorID, casesPath, mode string, cases []LabeledCase) (model.EvalRun, error) {
+func (f *Factory) EvaluateLabeledCases(domainID, actorID, casesPath, mode string, cases []LabeledCase) (run model.EvalRun, err error) {
 	if actorID != "" {
 		if _, err := f.requirePolicyActor(actorID, "Evaluate"); err != nil {
 			// Domain authors running locally may omit a stored actor; HTTP always supplies one.
@@ -96,7 +97,10 @@ func (f *Factory) EvaluateLabeledCases(domainID, actorID, casesPath, mode string
 		return model.EvalRun{}, err
 	}
 	defer cleanup()
-	run, err := scratch.evaluateLabeledOnFactory(d, casesPath, mode, cases)
+	ctx, span := obs.StartStep(obs.WithDomain(f.gradedContext(), d.ID), "eval.run", obs.WithAttrs("agent_factory.eval.mode", mode, "agent_factory.eval.cases", len(cases)))
+	defer func() { endStep(span, err) }()
+	scratch.traceCtx, scratch.throwaway = ctx, true
+	run, err = scratch.evaluateLabeledOnFactory(d, casesPath, mode, cases)
 	if err != nil {
 		return model.EvalRun{}, err
 	}
@@ -108,6 +112,8 @@ func (f *Factory) EvaluateLabeledCases(domainID, actorID, casesPath, mode string
 		run.Scorecard = map[string]any{}
 	}
 	run.Scorecard["evaluator_hash"] = lock.Hash
+	run.Scorecard["trace_id"] = span.Trace()
+	traceEvalRun(span, run)
 	if rate, ok := run.Scorecard["exact_match_rate"].(float64); ok {
 		// The cases ran once, whatever the replication policy asks of other runs.
 		run.Scorecard["replication"] = map[string]any{"n": 1, "mean": rate, "worst": rate, "status": "not_run"}
@@ -250,7 +256,7 @@ func (f *Factory) evaluateLabeledOnFactory(d model.Domain, casesPath, mode strin
 		if len(evidence) == 0 {
 			evidence = item.Observations
 		}
-		admitted, err := f.AdmitCase(AdmitOptions{
+		admitted, err := f.admitLinked(f.traceCtx, "evaluation", AdmitOptions{
 			DomainID: d.ID, ItemID: itemID, AutoAdvance: &auto, Input: item.Input,
 			Metadata: map[string]any{"eval_run_id": runID, "eval": true}, Evidence: evidence,
 			Images: item.Images, Unattended: true,
@@ -322,6 +328,7 @@ func (f *Factory) evaluateLabeledOnFactory(d model.Domain, casesPath, mode strin
 		row["proposed"] = prop.Answer
 		row["exact_match"] = matched
 		row["score"] = score
+		row["trace_id"] = admitted.TraceID
 		scored := domainWithNumbers(d, cases)
 		if near, _ := closeness(scored, asNumberAnswer(scored, prop.Answer), asNumberAnswer(scored, item.Expected)); len(numberFields(scored)) > 0 {
 			row["closeness"] = near
@@ -330,6 +337,7 @@ func (f *Factory) evaluateLabeledOnFactory(d model.Domain, casesPath, mode strin
 		row["checks_total"] = len(checks)
 		row["latency_seconds"] = elapsed
 		row["cited_case_ids"] = prop.CitedCaseIDs
+		f.traceCaseScore(runID, row)
 		if !matched {
 			row["diff"] = map[string]any{"expected": item.Expected, "proposed": prop.Answer}
 		}

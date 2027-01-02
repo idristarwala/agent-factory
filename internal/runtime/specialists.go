@@ -338,7 +338,7 @@ func (r *Runner) ProposeWithSpecialists(c model.Case, d model.Domain, req provid
 	return r.ProposeWithSpecialistsCall(c, d, req, facts, lessons, SpecialistCall{})
 }
 
-func (r *Runner) ProposeWithSpecialistsCall(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, call SpecialistCall) (providers.Response, error) {
+func (r *Runner) proposeWithSpecialistsCall(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, call SpecialistCall) (providers.Response, error) {
 	policy := casePolicy(d)
 	ctx := call.context()
 	if policy.MaxWallTimeSeconds > 0 {
@@ -459,7 +459,7 @@ func (r *Runner) SaveSpecialistTrace(c model.Case, trace model.SpecialistTrace) 
 	return r.host.Save("case", fresh.ID, fresh)
 }
 
-func (r *Runner) PlanSpecialists(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, budget *SpecialistBudget, call SpecialistCall) []model.SpecialistTemplate {
+func (r *Runner) planSpecialists(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, budget *SpecialistBudget, call SpecialistCall) []model.SpecialistTemplate {
 	templates := append([]model.SpecialistTemplate{}, d.Specialists...)
 	steward := r.host.ProviderFor(providers.RoleSteward)
 	if steward.Name() != "offline" && budget.canSpawnSafe() {
@@ -507,7 +507,7 @@ func WithLostRuns(outputs, runs []model.SpecialistRun) []model.SpecialistRun {
 
 // addSpecialists shows the coordinator what the team reported and returns the
 // new agents it wants for this case. Agents that already ran are not repeated.
-func (r *Runner) AddSpecialists(c model.Case, d model.Domain, req providers.Request, planned []model.SpecialistTemplate, runs []model.SpecialistRun, budget *SpecialistBudget, call SpecialistCall) ([]model.SpecialistTemplate, []model.TeamQuestion) {
+func (r *Runner) addSpecialists(c model.Case, d model.Domain, req providers.Request, planned []model.SpecialistTemplate, runs []model.SpecialistRun, budget *SpecialistBudget, call SpecialistCall) ([]model.SpecialistTemplate, []model.TeamQuestion) {
 	steward := r.host.ProviderFor(providers.RoleSteward)
 	room := budget.Policy.MaxSpecialists - len(planned)
 	talking := d.SwarmPolicy.MaxReplies > 0
@@ -660,7 +660,7 @@ func mergeSpecialists(base, extra []model.SpecialistTemplate) []model.Specialist
 	return out
 }
 
-func (r *Runner) RunSpecialist(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, spec model.SpecialistTemplate, policy model.SpecialistPolicy, budget *SpecialistBudget, call SpecialistCall) model.SpecialistRun {
+func (r *Runner) runSpecialist(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, spec model.SpecialistTemplate, policy model.SpecialistPolicy, budget *SpecialistBudget, call SpecialistCall) model.SpecialistRun {
 	started := r.host.Clock().NowISO()
 	run := model.SpecialistRun{
 		ID: ids.New("spr"), Agent: first(spec.ID, spec.Role), Role: first(spec.Role, spec.ID), Prompt: spec.Prompt, Tools: append([]string{}, spec.Tools...),
@@ -696,7 +696,7 @@ func (r *Runner) RunSpecialist(c model.Case, d model.Domain, req providers.Reque
 	scoped = append(scoped, r.host.NamedInvestigationTools(d, spec.Tools)...)
 	specialistReq := req
 	specialistReq.Purpose = "specialist"
-	boardCtx := r.BoardContextFor(c, spec)
+	boardCtx := r.readBoard(call.context(), c, spec)
 	specialistReq.Instructions = redact.Text(req.Instructions + "\n" + scopedBrief(spec))
 	if boardCtx != "" {
 		specialistReq.Instructions += "\nRelevant case board:\n" + boardCtx
@@ -732,13 +732,15 @@ func (r *Runner) RunSpecialist(c model.Case, d model.Domain, req providers.Reque
 			specialistReq.Tools = nil
 			specialistReq.Messages = append(specialistReq.Messages, providers.Message{Role: "user", Content: "This is your last turn. Do not call tools. Report now from the results you have, in the JSON format you were asked for."})
 		}
-		resp, err := worker.Complete(call.context(), specialistReq)
+		turnCtx, endTurn := specialistTurn(call.context(), run.Role, turns)
+		resp, err := worker.Complete(turnCtx, specialistReq)
 		r.host.RecordModelCall(d.ID, "specialist", worker, resp)
 		usage = addProviderUsage(usage, resp.Usage)
 		budget.addUsage(resp.Usage, r.host.UsageCostFor(d, resp.Usage, 0, worker))
 		if err != nil || resp.Failed {
 			run.Status = "failed"
 			run.Detail = first(resp.FailureReason, "specialist model failed")
+			endTurn("model_failed")
 			break
 		}
 		if len(resp.ToolCalls) == 0 {
@@ -748,7 +750,7 @@ func (r *Runner) RunSpecialist(c model.Case, d model.Domain, req providers.Reque
 			}
 			if !reported(spec, parsed) {
 				var used providers.Usage
-				parsed, used = r.AskForReport(call.context(), d, worker, specialistReq, budget)
+				parsed, used = r.AskForReport(turnCtx, d, worker, specialistReq, budget)
 				usage = addProviderUsage(usage, used)
 			}
 			if !reported(spec, parsed) {
@@ -756,11 +758,14 @@ func (r *Runner) RunSpecialist(c model.Case, d model.Domain, req providers.Reque
 				if truncatedAnswer(resp) {
 					run.Detail = "the agent's reply was cut off before it reported"
 				}
+				endTurn("no_report")
+			} else {
+				endTurn("report")
 			}
 			break
 		}
 		for _, toolCall := range resp.ToolCalls {
-			trace := r.ExecuteToolCall(call.context(), c, d, scoped, toolCall, turns, r.ApplicableLessonsFrom(c, d, facts), nil)
+			trace := r.ExecuteToolCall(turnCtx, c, d, scoped, toolCall, turns, r.ApplicableLessonsFrom(c, d, facts), nil)
 			r.refuseDeferred(c, &trace)
 			traces = append(traces, trace)
 			if trace.Usage != nil {
@@ -769,6 +774,7 @@ func (r *Runner) RunSpecialist(c model.Case, d model.Domain, req providers.Reque
 				budget.addUsage(spent, r.host.UsageCostFor(d, spent, 0, r.host.WorkerProvider()))
 			}
 		}
+		endTurn("tool_calls")
 		specialistReq.Messages = append(specialistReq.Messages, providers.Message{Role: "assistant", Content: resp.Text, ToolCalls: resp.ToolCalls})
 		for _, trace := range traces[len(traces)-len(resp.ToolCalls):] {
 			specialistReq.Messages = append(specialistReq.Messages, providers.Message{Role: "tool", Name: trace.ToolName, ToolCallID: trace.ToolCallID, Content: ToolResultText(promptResult(trace))})
@@ -879,7 +885,7 @@ func (r *Runner) ApplicableLessonsFrom(c model.Case, d model.Domain, facts []mod
 	if err != nil {
 		return nil
 	}
-	return r.host.ApplicableLessons(liveContext(), cfg, c.ID, facts)
+	return r.host.ApplicableLessons(r.live(c.ID), cfg, c.ID, facts)
 }
 
 func (r *Runner) OfflineSpecialistAnswer(d model.Domain, spec model.SpecialistTemplate, facts []model.Evidence, lessons []string) (any, []string) {
@@ -898,7 +904,7 @@ func (r *Runner) OfflineSpecialistAnswer(d model.Domain, spec model.SpecialistTe
 	return answer, stringSlice(reasons)
 }
 
-func (r *Runner) SynthesizeSpecialists(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, outputs []model.SpecialistRun, policy model.SpecialistPolicy, budget *SpecialistBudget, call SpecialistCall) (map[string]any, providers.Usage, error) {
+func (r *Runner) synthesizeSpecialists(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, outputs []model.SpecialistRun, policy model.SpecialistPolicy, budget *SpecialistBudget, call SpecialistCall) (map[string]any, providers.Usage, error) {
 	usable := []model.SpecialistRun{}
 	for _, run := range outputs {
 		if (run.Answer != nil || run.Finding != "") && run.Status == "completed" {
@@ -1089,10 +1095,10 @@ func (r *Runner) EvaluateBaselineGate(domainID, actorID string, heldOut []string
 		if !ok {
 			continue
 		}
-		facts, _ := r.host.SnapshotFacts(liveContext(), c.SnapshotID)
-		lessons := r.host.ActiveLessonStatements(liveContext(), cfg, c.ID, facts)
+		facts, _ := r.host.SnapshotFacts(r.live(c.ID), c.SnapshotID)
+		lessons := r.host.ActiveLessonStatements(r.live(c.ID), cfg, c.ID, facts)
 		req := providers.Request{
-			Instructions: withRules(cfg.Instructions, r.host.ApplicableLessons(liveContext(), cfg, c.ID, facts)), Snapshot: map[string]any{"facts": factDocs(facts), "input": c.Input},
+			Instructions: withRules(cfg.Instructions, r.host.ApplicableLessons(r.live(c.ID), cfg, c.ID, facts)), Snapshot: map[string]any{"facts": factDocs(facts), "input": c.Input},
 			Lessons: lessons, AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
 			AnswerFields: answerFieldDocs(d),
 		}

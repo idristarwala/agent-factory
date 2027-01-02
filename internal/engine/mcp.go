@@ -98,7 +98,7 @@ func (f *Factory) ensureMCP(d model.Domain) (*mcpSession, error) {
 	timeout := toolTimeout(d, loaded)
 	dir := first(loaded.Dir, d.DomainDir)
 	sess := &mcpSession{}
-	ctx := context.Background()
+	ctx := f.domainContext(d.ID)
 	for _, server := range servers {
 		transport := server.Transport
 		if transport == "" {
@@ -198,7 +198,7 @@ func (f *Factory) refreshMCPTools(d model.Domain, sess *mcpSession) error {
 	listed := append([][]mcp.Tool{}, sess.listed...)
 	waiting := len(sess.held) > 0
 	f.mcpMu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), toolTimeout(d, f.loadedDomain(d.ID)))
+	ctx, cancel := context.WithTimeout(f.domainContext(d.ID), toolTimeout(d, f.loadedDomain(d.ID)))
 	defer cancel()
 	relisted := false
 	for i, client := range sess.clients {

@@ -1,7 +1,6 @@
 package source
 
 import (
-	"context"
 	"database/sql"
 	"fmt"
 	"net/http"
@@ -134,7 +133,7 @@ func (d *Declarative) lookupSQL(spec Spec, req Request) Lookup {
 	if spec.TimeoutSeconds > 0 {
 		timeout = time.Duration(spec.TimeoutSeconds * float64(time.Second))
 	}
-	page, err := QuerySQL(context.Background(), db, spec.Query, args, SQLReadOptions{
+	page, err := QuerySQL(req.context(), db, spec.Query, args, SQLReadOptions{
 		Timeout: timeout, PageSize: spec.PageSize, MaxRows: spec.MaxRows, MaxBytes: spec.MaxBytes,
 		Cursor: spec.Cursor, CursorKeys: spec.CursorKeys, OrderBy: spec.OrderBy, Paginate: spec.Cursor != "",
 		Dialect: sqlDriver(dsn),
@@ -199,7 +198,7 @@ func (d *Declarative) lookupMCP(spec Spec, req Request) Lookup {
 	if args == nil {
 		args = map[string]any{}
 	}
-	raw, err := d.MCP.CallReadOnly(spec.Server, spec.Tool, args)
+	raw, err := d.MCP.CallReadOnly(req.context(), spec.Server, spec.Tool, args)
 	if err != nil {
 		return failedLookup(spec.Name, provenance)
 	}
@@ -213,7 +212,7 @@ func (d *Declarative) lookupMCPResource(spec Spec, req Request) Lookup {
 		return unknownLookup(spec.Name, provenance)
 	}
 	uri := Render(spec.URI, req)
-	raw, err := reader.ReadResource(spec.Server, uri)
+	raw, err := reader.ReadResource(req.context(), spec.Server, uri)
 	if err != nil {
 		return failedLookup(spec.Name, provenance)
 	}
@@ -230,7 +229,7 @@ func (d *Declarative) lookupMCPPrompt(spec Spec, req Request) Lookup {
 	if args == nil {
 		args = map[string]any{}
 	}
-	raw, err := reader.GetPrompt(spec.Server, spec.Prompt, args)
+	raw, err := reader.GetPrompt(req.context(), spec.Server, spec.Prompt, args)
 	if err != nil {
 		return failedLookup(spec.Name, provenance)
 	}

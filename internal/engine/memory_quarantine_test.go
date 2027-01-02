@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -106,11 +107,11 @@ func TestQuarantinedAntiPrecedentIsNotRetrieved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := f.retrieveDecisionMemory(liveContext(), next, d, facts); len(got) == 0 {
+	if got, _ := f.retrieveDecisionMemory(context.Background(), next, d, facts); len(got) == 0 {
 		t.Fatal("expected the rejection before the quarantine")
 	}
 	quarantineCaseMemory(t, f, d, antiPrecedentPath(old.ID))
-	if got, _ := f.retrieveDecisionMemory(liveContext(), next, d, facts); len(got) != 0 {
+	if got, _ := f.retrieveDecisionMemory(context.Background(), next, d, facts); len(got) != 0 {
 		t.Fatalf("quarantined rejection was returned: %#v", got)
 	}
 	body, _, err := f.readMemoryFile(d, "/memories/precedents/"+old.ID+".md")
@@ -140,7 +141,7 @@ func TestAsOfRunDoesNotSeeLaterAntiPrecedents(t *testing.T) {
 	facts, _ := f.SnapshotFacts(next.SnapshotID)
 	d.DecisionMemory.MinSimilarity = 0.0001
 	anti := 0
-	live, _ := f.retrieveDecisionMemory(liveContext(), next, d, facts)
+	live, _ := f.retrieveDecisionMemory(context.Background(), next, d, facts)
 	for _, cite := range live {
 		if cite.AntiPrecedent {
 			anti++
@@ -149,7 +150,7 @@ func TestAsOfRunDoesNotSeeLaterAntiPrecedents(t *testing.T) {
 	if anti == 0 {
 		t.Fatalf("a live run should see the rejection: %#v", live)
 	}
-	if got, _ := f.retrieveDecisionMemory(WithAsOf(liveContext(), before, ""), next, d, facts); len(got) != 0 {
+	if got, _ := f.retrieveDecisionMemory(WithAsOf(context.Background(), before, ""), next, d, facts); len(got) != 0 {
 		t.Fatalf("an as-of run saw a later case: %#v", got)
 	}
 }

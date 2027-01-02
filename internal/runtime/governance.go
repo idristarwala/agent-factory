@@ -48,10 +48,7 @@ func (r *Runner) PausedTurnError(c model.Case, pending model.DeferredToolRequest
 	}
 }
 
-// HandleDeferredPause parks a tool call that asked to wait. In autonomous mode no
-// person will answer, so the arbiter does. Nothing in the payload counts as its
-// verdict, because the payload comes from the tool or the model.
-func (r *Runner) HandleDeferredPause(ctx context.Context, c model.Case, d model.Domain, runID string, turn int, call providers.ToolCall, payload map[string]any) (model.DeferredToolRequest, map[string]any, bool, error) {
+func (r *Runner) handleDeferredPause(ctx context.Context, c model.Case, d model.Domain, runID string, turn int, call providers.ToolCall, payload map[string]any) (model.DeferredToolRequest, map[string]any, bool, error) {
 	kind := deferredKind(payload)
 	mode := domainGovernanceMode(d)
 	if kind == model.DeferredKindHumanApproval && mode == model.GovernanceAutonomous {

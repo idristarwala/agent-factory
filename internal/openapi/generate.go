@@ -27,6 +27,12 @@ func Generate(routes []Route) ([]byte, error) {
 		Error string `json:"error"`
 	}{}))
 	addStruct(components, "Case", reflect.TypeOf(model.Case{}))
+	if caseDoc, ok := components["Case"].(schemaDoc); ok {
+		// The server adds the link when it reads a case. It is never stored.
+		if properties, ok := caseDoc["properties"].(schemaDoc); ok {
+			properties["trace_url"] = schemaDoc{"type": "string"}
+		}
+	}
 	addStruct(components, "Proposal", reflect.TypeOf(model.Proposal{}))
 	addStruct(components, "Lesson", reflect.TypeOf(model.Lesson{}))
 	addStruct(components, "Person", reflect.TypeOf(model.Person{}))
@@ -89,7 +95,7 @@ func Generate(routes []Route) ([]byte, error) {
 	})
 	components["Investigation"] = objectSchema([]string{"id"}, schemaDoc{
 		"id": schemaDoc{"type": "string"}, "domain_id": schemaDoc{"type": "string"}, "question": schemaDoc{"type": "string"},
-		"status": schemaDoc{"type": "string"}, "created_at": schemaDoc{"type": "string"},
+		"status": schemaDoc{"type": "string"}, "created_at": schemaDoc{"type": "string"}, "trace_id": schemaDoc{"type": "string"},
 		"patterns": schemaDoc{"type": "array", "items": schemaDoc{"type": "object", "additionalProperties": true}},
 		"warning":  schemaDoc{"type": "string"}, "cost_usd": schemaDoc{"type": "number"},
 	})

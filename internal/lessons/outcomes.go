@@ -7,6 +7,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/source"
 )
 
@@ -523,7 +524,7 @@ func (s *Service) PullOutcomes(domainID, actorID string) ([]model.LiveOutcome, e
 			continue
 		}
 		for _, name := range d.OutcomePull.Sources {
-			lookup := s.Host.LookupSourceAsOf(liveContext(), src, source.Request{CaseID: c.ID, Members: c.Members, Fact: name, Input: c.Input, Metadata: c.Metadata})
+			lookup := s.Host.LookupSourceAsOf(obs.Detach(s.Host.CallContext(c.ID)), src, source.Request{CaseID: c.ID, Members: c.Members, Fact: name, Input: c.Input, Metadata: c.Metadata})
 			if lookup.Status != model.EvidencePresent {
 				continue
 			}

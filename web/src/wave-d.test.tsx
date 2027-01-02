@@ -40,6 +40,16 @@ describe("wave D UI contracts", () => {
     expect(screen.getByText("barcode: Found = 123")).toBeTruthy();
   });
 
+  it("links a case to its trace only when a viewer is set", () => {
+    const detail = { id: "case-1", condition: "waiting_for_outside", domain_id: "catalog", trace_id: "0af7651916cd43dd8448eb211c80319c" };
+    const props = { onClose: () => undefined, onTurn: () => undefined, onObserve: () => undefined };
+    const view = render(<CaseDetail detail={detail} {...props} />);
+    expect(screen.getByText(detail.trace_id)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Open trace" })).toBeNull();
+    view.rerender(<CaseDetail detail={{ ...detail, trace_url: `http://localhost:16686/trace/${detail.trace_id}` }} {...props} />);
+    expect(screen.getByRole("link", { name: "Open trace" })).toHaveAttribute("href", `http://localhost:16686/trace/${detail.trace_id}`);
+  });
+
   it("does not offer the invalid preference lesson kind", () => {
     render(
       <LessonCard

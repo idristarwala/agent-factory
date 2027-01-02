@@ -36,15 +36,11 @@ type asOfSnapshot struct {
 	Unverified bool
 }
 
-func liveContext() context.Context {
-	return context.Background()
-}
-
 // WithAsOf returns a child context that carries a point-in-time cutoff.
 // Concurrent live calls that do not inherit this context are unaffected.
 func WithAsOf(ctx context.Context, cutoff, unknownPolicy string) context.Context {
 	if ctx == nil {
-		ctx = liveContext()
+		ctx = context.Background()
 	}
 	if unknownPolicy == "" {
 		unknownPolicy = unknownAvailabilityExclude

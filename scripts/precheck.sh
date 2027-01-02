@@ -174,6 +174,11 @@ binary_quickstart() {
   python3 scripts/check_embedded_ui.py --binary ./agent-factory --dist web/dist
 }
 
+trace_smoke() {
+  python3 scripts/trace_smoke.py --binary ./agent-factory --protocol http/protobuf || return 1
+  python3 scripts/trace_smoke.py --binary ./agent-factory --protocol grpc
+}
+
 stop_serve() {
   if [[ -n "${SERVE_PID:-}" ]]; then
     kill "$SERVE_PID" >/dev/null 2>&1 || true
@@ -438,6 +443,15 @@ run_step "web" web_ci
 # ci-step: binary/./agent-factory quickstart
 # ci-step: binary/embedded UI matches current web build
 run_step "binary-quickstart" binary_quickstart
+
+# ci-step: binary/a case reaches an OpenTelemetry Collector
+if docker info >/dev/null 2>&1; then
+  run_step "trace smoke" trace_smoke
+else
+  echo
+  echo "==> trace smoke skipped: Docker is not running"
+  record "SKIP  trace smoke (Docker is not running)"
+fi
 
 # ci-step: binary/serve smoke
 run_step "serve smoke" serve_smoke

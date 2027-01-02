@@ -141,10 +141,10 @@ func (m *MCP) UndoContext(ctx context.Context, key string, content, prior map[st
 	if m.UndoTool == "" {
 		return SendResult{Applied: Bool(false), Proof: "target does not support undo"}
 	}
-	if err := m.checkTools(); err != nil {
+	if err := m.checkTools(ctx); err != nil {
 		return SendResult{Applied: Bool(false), Proof: err.Error()}
 	}
-	raw, err := m.call(m.UndoTool, map[string]any{"key": key, "content": content, "prior_state": prior})
+	raw, err := m.call(ctx, m.UndoTool, map[string]any{"key": key, "content": content, "prior_state": prior})
 	if err != nil {
 		return SendResult{Proof: "reply lost: " + err.Error(), LostReply: true}
 	}
@@ -167,7 +167,7 @@ func (m *MCP) ReadStateContext(ctx context.Context) (map[string]any, error) {
 	if m.StateTool == "" {
 		return nil, fmt.Errorf("target state tool is not configured")
 	}
-	raw, err := m.call(m.StateTool, map[string]any{})
+	raw, err := m.call(ctx, m.StateTool, map[string]any{})
 	if err != nil {
 		return nil, err
 	}
@@ -183,10 +183,10 @@ func (m *MCP) SendContext(ctx context.Context, key string, content, reliedOn map
 	if prev, ok := m.cache.lookupApplied(tenant, key); ok {
 		return prev
 	}
-	if err := m.checkTools(); err != nil {
+	if err := m.checkTools(ctx); err != nil {
 		return SendResult{Applied: Bool(false), Proof: err.Error()}
 	}
-	raw, err := m.call(m.Tool, map[string]any{"key": key, "content": content, "relied_on": reliedOn})
+	raw, err := m.call(ctx, m.Tool, map[string]any{"key": key, "content": content, "relied_on": reliedOn})
 	if err != nil {
 		return SendResult{Proof: "reply lost: " + err.Error(), LostReply: true}
 	}
@@ -210,7 +210,7 @@ func (m *MCP) LookupContext(ctx context.Context, key string) *SendResult {
 		}
 		return &SendResult{Proof: "not found"}
 	}
-	raw, err := m.call(m.LookupTool, map[string]any{"key": key})
+	raw, err := m.call(ctx, m.LookupTool, map[string]any{"key": key})
 	if err != nil {
 		return &SendResult{Proof: "not found yet"}
 	}
@@ -238,8 +238,8 @@ func (m *MCP) Close() error {
 	return m.client.Close()
 }
 
-func (m *MCP) call(tool string, args map[string]any) (any, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), clientTimeout(m.client))
+func (m *MCP) call(ctx context.Context, tool string, args map[string]any) (any, error) {
+	ctx, cancel := context.WithTimeout(ctx, clientTimeout(m.client))
 	defer cancel()
 	return m.client.CallTool(ctx, tool, args)
 }

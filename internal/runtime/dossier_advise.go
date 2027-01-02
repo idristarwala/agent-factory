@@ -77,14 +77,14 @@ func (r *Runner) NoteTurnFailure(c model.Case, d model.Domain, traces []model.To
 		}
 	}
 	dossier := BuildFailureDossier(d.Goal, fmt.Sprint(promptResult(trace)), errors)
-	advice, err := r.AdviseFromDossier(context.Background(), d, dossier)
+	advice, err := r.AdviseFromDossier(providers.WithCallReason(r.live(c.ID), "repeated_failure"), d, dossier)
 	esc.MarkAdvised()
 	if err != nil {
 		r.host.Event("failure_dossier_failed", map[string]any{"case_id": c.ID, "error": err.Error()})
 		return ""
 	}
 	if d.Escalation.AsymmetricReview {
-		_, _ = r.AsymmetricReview(context.Background(), d, fmt.Sprint(promptResult(trace)))
+		_, _ = r.AsymmetricReview(r.live(c.ID), d, fmt.Sprint(promptResult(trace)))
 	}
 	return advice
 }

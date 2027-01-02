@@ -96,7 +96,7 @@ func (f *Factory) handleCompareRecordsTool(name string, args map[string]any) (an
 
 // StartInvestigation opens a durable dataset investigation. Single-case Propose is unchanged.
 func (f *Factory) StartInvestigation(req InvestigationRequest) (model.InvestigationRun, error) {
-	return f.StartInvestigationContext(context.Background(), req)
+	return f.StartInvestigationContext(f.baseContext(), req)
 }
 
 // StartInvestigationContext opens a durable dataset investigation with the caller's context.
@@ -161,7 +161,7 @@ func (f *Factory) StartInvestigationContext(ctx context.Context, req Investigati
 	}
 	go func() {
 		scoped := f
-		bg := context.Background()
+		bg := f.baseContext()
 		if tenant := f.Store.CurrentTenant(); tenant != "" {
 			bg = store.WithTenant(bg, tenant)
 			scoped = f.WithTenant(bg)
@@ -171,15 +171,19 @@ func (f *Factory) StartInvestigationContext(ctx context.Context, req Investigati
 	return run, nil
 }
 
-func (f *Factory) runInvestigation(ctx context.Context, id string, req InvestigationRequest) (model.InvestigationRun, error) {
+func (f *Factory) runInvestigation(ctx context.Context, id string, req InvestigationRequest) (run model.InvestigationRun, err error) {
+	ctx, span := obs.Start(obs.WithDomain(ctx, req.DomainID), "investigation.run", obs.WithAttrs("agent_factory.investigation.id", id))
 	finished := obs.InvestigationStarted()
-	run, err := f.investigate(ctx, id, req)
-	status := run.Status
-	if err != nil {
-		status = model.InvestigationFailed
-	}
-	finished(status, first(run.StopReason, "max_wall_time"))
-	return run, err
+	defer func() {
+		status := run.Status
+		if err != nil {
+			status = model.InvestigationFailed
+		}
+		finished(status, first(run.StopReason, "max_wall_time"))
+		traceInvestigation(span, run)
+		endStep(span, err)
+	}()
+	return f.investigate(ctx, id, req)
 }
 
 func (f *Factory) investigate(ctx context.Context, id string, req InvestigationRequest) (model.InvestigationRun, error) {
@@ -187,6 +191,7 @@ func (f *Factory) investigate(ctx context.Context, id string, req InvestigationR
 	if err != nil {
 		return run, err
 	}
+	run.TraceID = obs.SpanFrom(ctx).Trace()
 	if run.TenantID != "" {
 		ctx = store.WithTenant(ctx, run.TenantID)
 		f = f.WithTenant(ctx)
@@ -553,9 +558,9 @@ func (f *Factory) rehydrateInvestigations() error {
 		go func(id string, req InvestigationRequest) {
 			scoped := f
 			if run.TenantID != "" {
-				scoped = f.WithTenant(store.WithTenant(context.Background(), run.TenantID))
+				scoped = f.WithTenant(store.WithTenant(f.baseContext(), run.TenantID))
 			}
-			_, _ = scoped.runInvestigation(context.Background(), id, req)
+			_, _ = scoped.runInvestigation(scoped.baseContext(), id, req)
 		}(run.ID, req)
 	}
 	return nil
@@ -1281,8 +1286,8 @@ func (f *Factory) replayPatternScores(d model.Domain, ids []string, statement st
 			continue
 		}
 		for i := 0; i < learning.AssessRepeats; i++ {
-			before, err1 := f.replayAnswer(liveContext(), c, d, cfg, nil)
-			after, err2 := f.replayAnswer(liveContext(), c, d, cfg, &lesson)
+			before, err1 := f.replayAnswer(f.gradedContext(), c, d, cfg, nil)
+			after, err2 := f.replayAnswer(f.gradedContext(), c, d, cfg, &lesson)
 			if err1 != nil || err2 != nil {
 				continue
 			}

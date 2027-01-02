@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -68,7 +67,7 @@ func leaseEnvToken(tenant, provider string) string {
 func (f *Factory) storedLeaseAccessToken(tenant, domain, provider string) (string, error) {
 	view := f
 	if f.Store != nil {
-		view = f.WithTenant(store.WithTenant(context.Background(), tenant))
+		view = f.WithTenant(store.WithTenant(f.baseContext(), tenant))
 	}
 	if view == nil || view.Store == nil {
 		return "", nil
