@@ -52,6 +52,7 @@ internal/streams 86.4
 internal/supply 72.2
 internal/target 93.5
 internal/timeseries 78.7
+internal/untrusted 88.5
 internal/webui 41.6
 internal/worker 82.4
 pkg/factory 74.5
