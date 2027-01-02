@@ -13,6 +13,18 @@
 
 - Streaming model calls retry 429 and 5xx replies with backoff and `Retry-After`, as other calls do, and count them in the metrics. They never retry after the caller has seen a token. Long calls get the longer timeout they ask for, and a streamed reply is limited to 64 MiB. See #957.
 
+### Cases and intake
+
+- A case that waited for intake answers continues by itself once they are confirmed, unless it was admitted with `auto_advance` off. See #921.
+- Reopening a case is refused while another open case holds one of its items, and a refused reopen changes nothing. A case with a refused image is not admitted at all. See #989.
+- As-of runs no longer see evidence that was submitted or retained after the cutoff. See #990.
+- Checks accept `compare: "neq"`, a missing `answer.<field>` counts as missing, and rule scopes on different fields can overlap. See #921.
+
+### Operations
+
+- Each schedule window is claimed once across PostgreSQL nodes, a disabled trigger is never claimed, and concurrent duplicate trigger runs and idempotent results return the stored record. See #992.
+- The source cache and the list of claimed cases no longer grow without limit, and a single tool can be declared `not-yet`. See #958.
+
 ### Evaluation
 
 - The Heizen exception adapter downloads the public zip, checks the recorded sha256, and writes a date-split sample. Agent files hide the scoring labels. Planted repeats use shuffled ids and a paraphrase that also appears on original rows. The offline check reports the two planted supplier patterns against a frequency baseline, planted duplicate reports, and severity and resolution-kind majority baselines. CI uses the committed sample and makes no network or paid calls. See #832.
