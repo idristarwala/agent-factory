@@ -31,6 +31,7 @@
 
 ### CI
 
+- `make precheck` and `scripts/precheck.sh` run the same checks as required CI and print a pass or fail summary. `scripts/check_precheck.py` fails when a required CI step has no precheck equivalent. Serve smoke and quickstart use temporary databases, and `--postgres` creates temporary PostgreSQL databases instead of dropping the one named in `DATABASE_URL`. See #850.
 - Required checks `go`, `postgres`, `web`, `binary-quickstart`, and `agent-docs` now also run on GitHub `merge_group` events. Check names stay the same. The merge-queue rule is not enabled. See #935.
 - Engine tests are packed into CI shards by recorded duration instead of a hash of the test name. A checked-in duration file and `scripts/engine_shard.go` assign every listed test to exactly one shard, including tests that have no recorded time yet. `internal/lessons`, `internal/api`, and `internal/store` run in their own jobs. The required `go` check still waits for every Go job and still enforces the same race, vet, gofmt, and coverage floors. See #762.
 

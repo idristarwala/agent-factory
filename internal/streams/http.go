@@ -41,6 +41,9 @@ func FromEnv() *HTTP {
 	return NewHTTP(base, os.Getenv("AGENT_FACTORY_DURABLE_STREAMS_KEY"))
 }
 
+// maxRemoteBody bounds one page read from a remote stream server.
+const maxRemoteBody = 32 << 20
+
 // remoteTenantPrefix holds every stream that belongs to a named tenant.
 const remoteTenantPrefix = "tenants/"
 
@@ -60,12 +63,12 @@ func (h *HTTP) For(tenant string) *HTTP {
 func (h *HTTP) streamURL(id string) (string, error) {
 	id = strings.TrimPrefix(id, "/")
 	if h.tenant == "" && strings.HasPrefix(id, remoteTenantPrefix) {
-		return "", fmt.Errorf("stream id is reserved")
+		return "", fmt.Errorf("reserved stream id %q", id)
 	}
 	parts := strings.Split(id, "/")
 	for i, part := range parts {
-		if part == "." || part == ".." {
-			return "", fmt.Errorf("stream id is invalid")
+		if part == "" || part == "." || part == ".." {
+			return "", fmt.Errorf("invalid stream id %q", id)
 		}
 		parts[i] = url.PathEscape(part)
 	}
@@ -74,6 +77,17 @@ func (h *HTTP) streamURL(id string) (string, error) {
 		prefix = remoteTenantPrefix + base64.RawURLEncoding.EncodeToString([]byte(h.tenant)) + "/"
 	}
 	return h.BaseURL + "/" + prefix + strings.Join(parts, "/"), nil
+}
+
+func readRemoteBody(r io.Reader) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(r, maxRemoteBody+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxRemoteBody {
+		return nil, fmt.Errorf("stream response exceeded %d bytes", maxRemoteBody)
+	}
+	return raw, nil
 }
 
 func (h *HTTP) do(ctx context.Context, method, rawURL string, body []byte, headers map[string]string) (*http.Response, error) {
@@ -196,19 +210,22 @@ func (h *HTTP) Read(ctx context.Context, id, offset string, _ int) (ReadResult, 
 		return ReadResult{}, err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 300 {
 		return ReadResult{}, fmt.Errorf("read stream: %s", resp.Status)
+	}
+	raw, err := readRemoteBody(resp.Body)
+	if err != nil {
+		return ReadResult{}, fmt.Errorf("read stream: %w", err)
 	}
 	return decodeRemoteRead(id, resp, raw), nil
 }
 
 func (h *HTTP) Wait(ctx context.Context, id, offset string, timeout time.Duration) (ReadResult, error) {
-	target, err := h.streamURL(id)
+	u, err := h.streamURL(id)
 	if err != nil {
 		return ReadResult{}, err
 	}
-	u := target + "?live=long-poll"
+	u += "?live=long-poll"
 	if offset != "" {
 		u += "&offset=" + url.QueryEscape(offset)
 	}
@@ -230,7 +247,13 @@ func (h *HTTP) Wait(ctx context.Context, id, offset string, timeout time.Duratio
 		return ReadResult{}, err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 {
+		return ReadResult{}, fmt.Errorf("wait for stream: %s", resp.Status)
+	}
+	raw, err := readRemoteBody(resp.Body)
+	if err != nil {
+		return ReadResult{}, fmt.Errorf("wait for stream: %w", err)
+	}
 	return decodeRemoteRead(id, resp, raw), nil
 }
 

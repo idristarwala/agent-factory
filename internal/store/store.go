@@ -1131,24 +1131,30 @@ func (s *Store) Lookup(key string) (map[string]any, error) {
 	return existing, err
 }
 
+// Remember stores result for key and returns nil, or returns the result that is
+// already stored.
 func (s *Store) Remember(key string, result map[string]any) (map[string]any, error) {
+	raw, err := canonical.JSON(result)
+	if err != nil {
+		return nil, err
+	}
 	var existing map[string]any
-	err := s.Tx(func(tx *sql.Tx) error {
-		var body string
-		query, args := s.bindTenant(`SELECT result FROM idempotency WHERE key = ?`, []any{key}, "", true)
-		err := tx.QueryRow(s.q(query), args...).Scan(&body)
-		if err == nil {
-			return json.Unmarshal([]byte(body), &existing)
-		}
-		if err != sql.ErrNoRows {
-			return err
-		}
-		raw, err := canonical.JSON(result)
+	err = s.Tx(func(tx *sql.Tx) error {
+		existing = nil
+		res, err := tx.Exec(s.q(`INSERT INTO idempotency(key, result, created_at, tenant_id) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`),
+			key, string(raw), clock.Format(time.Now().UTC()), s.currentTenantID())
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(s.q(`INSERT INTO idempotency(key, result, created_at, tenant_id) VALUES (?, ?, ?, ?)`), key, string(raw), clock.Format(time.Now().UTC()), s.currentTenantID())
-		return err
+		if n, err := res.RowsAffected(); err != nil || n == 1 {
+			return err
+		}
+		var body string
+		query, args := s.bindTenant(`SELECT result FROM idempotency WHERE key = ?`, []any{key}, "", true)
+		if err := tx.QueryRow(s.q(query), args...).Scan(&body); err != nil {
+			return err
+		}
+		return json.Unmarshal([]byte(body), &existing)
 	})
 	return existing, err
 }

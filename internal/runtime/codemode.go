@@ -57,6 +57,7 @@ func (r *Runner) RunCodeMode(ctx context.Context, c model.Case, d model.Domain, 
 			ID: "codemode-" + name, Type: "function",
 			Function: providers.ToolCallFunction{Name: name, Arguments: string(raw)},
 		}, turn, lessons, rt)
+		r.refuseDeferred(c, &trace)
 		if trace.IsError {
 			return nil, fmt.Errorf("%v", trace.Result)
 		}

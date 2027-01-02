@@ -236,7 +236,8 @@ func (s *Server) domainTriggers(w http.ResponseWriter, r *http.Request, domainID
 		case http.MethodPost:
 			var in struct {
 				model.InboundTrigger
-				Secret string `json:"secret"`
+				Secret  string `json:"secret"`
+				Enabled *bool  `json:"enabled"`
 			}
 			if err := readJSON(r, &in); err != nil {
 				writeErr(w, err)
@@ -247,8 +248,9 @@ func (s *Server) domainTriggers(w http.ResponseWriter, r *http.Request, domainID
 			if in.Kind == "" {
 				in.Kind = "schedule"
 			}
-			if !in.Enabled && r.URL.Query().Get("enabled") != "0" {
-				in.Enabled = true
+			in.InboundTrigger.Enabled = r.URL.Query().Get("enabled") != "0"
+			if in.Enabled != nil {
+				in.InboundTrigger.Enabled = *in.Enabled
 			}
 			tr, err := s.fac(r).UpsertTrigger(actor(r).ID, in.InboundTrigger)
 			if err == nil && tr.Kind == "webhook" {
