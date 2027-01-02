@@ -25,7 +25,10 @@ const (
 	// diminishingReturnsTurns is how many turns in a row may test ideas and support
 	// none of them. failedTurnsLimit is the same for turns in which nothing ran.
 	diminishingReturnsTurns = 3
-	failedTurnsLimit        = 4
+	// unseenPatience is how many times longer a run goes on when parts of the data
+	// were never looked at.
+	unseenPatience   = 2
+	failedTurnsLimit = 4
 	// DefaultRunTokens is the limit of one run when the caller sets none.
 	DefaultRunTokens = 1_000_000
 
@@ -75,6 +78,7 @@ type exploration struct {
 	sqlTables  []string
 	sqlAliases map[string]string
 	signals    []DiscoverySignal
+	mechanisms []string
 	scan       []map[string]any
 	seen       []observation
 	ledger     discoveryLedger
@@ -92,6 +96,11 @@ type exploration struct {
 	failures    int
 	// answerRoom is the longest answer limit that was needed so far.
 	answerRoom int
+	// notes is what the agent last wrote down for itself.
+	notes    string
+	coverage *coverage
+	// testing is set once the agent has looked around and writes its ideas as tests.
+	testing bool
 }
 
 // runDiscoveryHypothesisLoop lets the agent look at the data, form ideas, and
@@ -112,15 +121,11 @@ func (l *Loop) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain, r
 	if req.Budget.Enforced() {
 		x.turns = discoveryLoopMaxTurns
 	}
-	// The general scan compares slices without knowing what is normal. What it
-	// reports are leads for the agent, and only the agent can make one a finding.
-	scanned, notes := l.scanDiscoveryTools(d, req, records, x.keys, x.measure)
-	x.scan = notes
-	x.family.add(scanned, records, x.measure)
-	for i := range scanned {
-		scanned[i].Path = discoveryPathToolScan
-		x.ledger.add(ledgerFromPattern(scanned[i], ledgerLead, 0))
-	}
+	// The general scan and the signals compare slices without knowing what is normal.
+	// The agent does not see them, because they pull it toward narrow slices of raw
+	// columns. Only the critic does, and it can only reject a finding, so what they
+	// compared does not count as tried.
+	_, x.scan = l.scanDiscoveryTools(d, req, records, x.keys, x.measure)
 	x.describe()
 
 	err := x.run(ctx)
@@ -129,7 +134,9 @@ func (l *Loop) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain, r
 
 func (x *exploration) describe() {
 	tables := profileDiscoveryTables(x.records, x.domain.PatternVocab.TimeFields)
-	x.signals = scanSignals(tables, x.family)
+	x.signals = scanDiscoverySignals(tables)
+	x.coverage = newCoverage(tables)
+	x.mechanisms = discoveryMechanisms(x.domain, fitsData(x.domain.PatternVocab, x.records))
 	x.dictionary = tableViews(tables)
 	x.sqlTables, x.sqlAliases = sqlTableNames(x.records), discoverySQLAliases(x.records)
 }
@@ -185,21 +192,38 @@ func (x *exploration) run(ctx context.Context) error {
 		default:
 			idle++
 		}
-		open := x.ledger.count(ledgerOpen)
+		open, gaps := x.ledger.count(ledgerOpen), x.coverage.gaps()
+		if did.explored == 0 && len(gaps) == 0 || turn >= x.turns*3/5 {
+			x.testing = true
+		}
+		patience := 1
+		if len(gaps) > 0 {
+			patience = unseenPatience
+		}
 		switch {
 		case failed >= failedTurnsLimit && !x.ran:
 			x.stop(StopNoUsableAnswer, discoveryFallbackReason(x.lastErr))
 			return nil
-		case failed >= failedTurnsLimit || stale >= diminishingReturnsTurns || idle > 1:
+		case idle > patience && open == 0 && !did.repeated:
+			x.stop(StopEvidenceResolved, "")
+			return nil
+		case failed >= failedTurnsLimit || stale >= patience*diminishingReturnsTurns && open == 0 || idle > patience:
 			x.stop(StopDiminishingReturns, "")
 			return nil
 		case did.repeated && len(x.supported) == 0:
 			x.lastErr = errors.New("the ledger already settled everything in that answer: look somewhere else, or return empty lists")
-		case idle > 0 && open == 0:
+		case idle > 0 && open == 0 && len(gaps) == 0:
 			x.stop(StopEvidenceResolved, "")
 			return nil
 		case idle > 0:
-			x.lastErr = fmt.Errorf("%d ideas in the ledger are still open: test them or drop them", open)
+			left := []error{}
+			if open > 0 {
+				left = append(left, fmt.Errorf("%d ideas in the ledger are still open: test them or drop them", open))
+			}
+			if len(gaps) > 0 {
+				left = append(left, fmt.Errorf("you have not looked at %s: look there before you finish", strings.Join(gaps[:min(len(gaps), coverageMaxList)], ", ")))
+			}
+			x.lastErr = errors.Join(left...)
 		}
 	}
 	x.stop(StopMaxTurns, "")
@@ -238,6 +262,8 @@ func (x *exploration) ask(ctx context.Context, turn int) (providers.Response, tu
 // turnOutcome is what one answer led to.
 type turnOutcome struct {
 	tested, fresh, looked, opened, closed int
+	// explored is how many queries the answer wrote to see the data.
+	explored int
 	// repeated is set when the answer only held ideas that are already settled.
 	ran, repeated bool
 	err           error
@@ -263,7 +289,11 @@ func (x *exploration) turn(ctx context.Context, turn int, resp providers.Respons
 	}
 	src := discoveryResponseMap(resp)
 	parsed := parseDiscoveryPlan(resp, DiscoveryQueryPlan{SliceKeys: x.keys, Measure: x.measure, TimeFields: x.domain.PatternVocab.TimeFields})
+	if notes := first(asString(src["notes"]), asString(src["answer"])); notes != "" {
+		x.notes = clipDiscoveryText(notes, maxNotes)
+	}
 	if src != nil {
+		out.explored = len(findingsFromAny(src["explore"]))
 		looked, err := x.look(ctx, turn, src["explore"], parsed)
 		out.looked += looked
 		out.ran = out.ran || looked > 0
@@ -283,7 +313,8 @@ func (x *exploration) turn(ctx context.Context, turn int, resp providers.Respons
 	shareTurnSpend(x.traces[from:], spend.cost, spend.tokens)
 	if src != nil {
 		out.opened = x.ledger.open(src["hypotheses"], turn)
-		out.closed = x.ledger.drop(src["dropped"], turn)
+		closed, err := x.ledger.drop(src["dropped"], turn, x.ranQuery)
+		out.closed, out.err = closed, errors.Join(out.err, err)
 	}
 	x.ran = x.ran || out.ran
 	x.lastErr = out.err
@@ -291,6 +322,9 @@ func (x *exploration) turn(ctx context.Context, turn int, resp providers.Respons
 	case !tried && len(calls) == 0 && out.looked+out.opened+out.closed == 0 && out.err == nil && !emptyAnswerIsValid(src):
 		reason := emptyPlanReason(resp)
 		out.err = fmt.Errorf("%s", reason)
+		if asString(src["notes"]) != "" {
+			out.err = errors.New("your answer had notes and nothing to run, so nothing ran: put your queries in \"explore\"")
+		}
 		x.lastErr = out.err
 		x.recovery(reason, reason, "")
 	case !tried && src != nil && emptyAnswerIsValid(src):
@@ -342,8 +376,9 @@ func (x *exploration) look(ctx context.Context, turn int, raw any, plan Discover
 			errs = append(errs, fmt.Errorf("explore: %s", item.Error))
 		} else {
 			item.Result, item.Rows = clipObservation(result)
-			// Each row the agent reads is a comparison it could go on to report.
-			x.family.addGroups("explore\x00"+strings.Join(strings.Fields(item.Query), " "), item.Rows)
+			// Each group the agent reads is a comparison it could go on to report.
+			x.family.addLook(result, item.Rows, item.Query)
+			x.coverage.read(item.Query)
 		}
 		if x.observe(item) && err == nil {
 			looked++
@@ -369,6 +404,17 @@ func (x *exploration) observe(item observation) bool {
 	}
 	x.seen = append(x.seen, item)
 	return !known || item.Turn > last+1
+}
+
+// ranQuery reports whether a query has returned a result in this run.
+func (x *exploration) ranQuery(query string) bool {
+	want := strings.Join(strings.Fields(query), " ")
+	for _, item := range x.seen {
+		if item.Error == "" && strings.Join(strings.Fields(item.Query), " ") == want {
+			return true
+		}
+	}
+	return false
 }
 
 // clipObservation keeps the first rows that fit, and says how many there were.
@@ -419,11 +465,12 @@ func (x *exploration) judge(ctx context.Context, turn int, found []Pattern, pars
 			continue
 		}
 		tested++
+		x.coverage.tested(hit)
 		hit.Path, hit.Measure = path, first(hit.Measure, parsed.Measure)
 		status, reasons := ledgerSupported, []string(nil)
 		switch {
 		case hit.PValue > learning.DefaultAlpha:
-			status, reasons = ledgerRejected, []string{fmt.Sprintf("the difference could be chance (p=%.3g)", hit.PValue)}
+			status, reasons = ledgerRejected, []string{chanceReason(hit)}
 		case !DiscoveryEffectPasses(hit, x.records, hit.Measure):
 			status, reasons = ledgerRejected, []string{"the difference is too small to matter"}
 		default:
@@ -468,11 +515,35 @@ func (x *exploration) judge(ctx context.Context, turn int, found []Pattern, pars
 	return tested, fresh
 }
 
+// chanceReason says what the engine measured, so the agent can tell a wrong idea
+// from a wrong measurement.
+func chanceReason(hit Pattern) string {
+	if hit.LevelShift && (hit.BeforeLevel != 0 || hit.AfterLevel != 0) {
+		return fmt.Sprintf("the difference could be chance (p=%.3g): %s went from %.4g to %.4g over %d readings", hit.PValue, hit.Measure, hit.BeforeLevel, hit.AfterLevel, hit.Support)
+	}
+	return fmt.Sprintf("the difference could be chance (p=%.3g): %s differs by %.4g on %d readings", hit.PValue, hit.Measure, hit.Effect, hit.Support)
+}
+
+func (x *exploration) isSupported(hit Pattern) bool {
+	for _, old := range x.supported {
+		if sameSlice(old.Slice, hit.Slice) && old.Mechanism == hit.Mechanism && old.Measure == hit.Measure && old.Basis.identity() == hit.Basis.identity() {
+			return true
+		}
+	}
+	return false
+}
+
 // known reports whether an idea was already judged. One change in one series
 // gets one name.
 func (x *exploration) known(hit Pattern) bool {
 	for _, old := range x.judged {
-		if fmt.Sprint(old.Slice) != fmt.Sprint(hit.Slice) || old.Basis.identity() != hit.Basis.identity() {
+		if fmt.Sprint(old.Slice) != fmt.Sprint(hit.Slice) {
+			continue
+		}
+		if old.Basis != nil && hit.Basis != nil && old.Basis.Past == hit.Basis.Past && old.Measure == hit.Measure && x.isSupported(old) {
+			return true
+		}
+		if old.Basis.identity() != hit.Basis.identity() {
 			continue
 		}
 		sameChange := old.LevelShift && hit.LevelShift && old.Measure == hit.Measure && changeKind(old.Mechanism) == changeKind(hit.Mechanism)
@@ -493,9 +564,10 @@ func (x *exploration) finish(ctx context.Context, runErr error) (DiscoveryQueryP
 	x.plan.HypothesesTested = x.family.total()
 	combined := append([]Pattern{}, x.supported...)
 	combined = filterDiscoveryFindings(combined, x.records, x.plan)
-	combined = x.loop.criticDiscoveryFindings(ctx, x.domain, x.req, combined, x.scan, x.signals)
+	combined = x.loop.criticDiscoveryFindings(ctx, x.domain, x.req, combined, x.scan, x.signals, x.mechanisms)
 	combined, rejected := verifyDiscoveryFindings(onePerProblem(combined), x.records, x.plan)
 	x.loop.recordRejectedFindings(rejected)
+	combined = x.mergeSameProblem(ctx, combined)
 	if !x.worked {
 		x.plan.Path = discoveryPathLoop
 		if x.failures > 0 {
@@ -528,25 +600,20 @@ func (x *exploration) prompt(ctx context.Context, turn int) (providers.Response,
 	if x.loop != nil && x.loop.Host != nil {
 		provider = x.loop.Host.WorkerProvider()
 	}
-	tools := x.loop.discoveryToolDefs(x.domain)
-	useful := []map[string]any{}
-	for _, note := range x.scan {
-		if ok, _ := note["ok"].(bool); ok {
-			useful = append(useful, note)
-		}
+	// The tools test one series at a time. They come with the tests, so that the
+	// agent first gets to know the data.
+	tools := []providers.ToolDef{}
+	if x.testing {
+		tools = x.loop.discoveryToolDefs(x.domain)
 	}
 	rules := x.loop.ruleStatements(x.domain.ID)
 	req, err := fitPrompt(x.req.MaxPromptTokens, func(view promptView) providers.Request {
 		snapshot := map[string]any{
 			"question":     clipDiscoveryText(x.req.Question, 4000),
 			"partition":    x.partition,
-			"slice_keys":   x.keys,
-			"group_by":     x.req.GroupBy,
-			"measure":      x.measure,
+			"group_by":     presentColumns(x.req.GroupBy, x.records),
 			"measures":     x.req.Measures,
-			"mechanisms":   discoveryMechanisms(x.domain),
 			"tables":       x.dictionary[view.tables],
-			"signals":      signalMaps(x.signals[:min(view.signals, len(x.signals))]),
 			"time_fields":  x.domain.PatternVocab.TimeFields,
 			"record_count": len(x.records),
 			"sql_table":    "records",
@@ -558,15 +625,21 @@ func (x *exploration) prompt(ctx context.Context, turn int) (providers.Response,
 			"observations": observationView(x.seen, view),
 			"tools":        toolNames(tools),
 		}
-		if view.scan {
-			snapshot["scan"] = useful
+		if x.notes != "" {
+			snapshot["notes"] = x.notes
+		}
+		if unseen := x.coverage.unseen(); unseen != nil {
+			snapshot["not_looked_at"] = unseen
+		}
+		if x.testing {
+			snapshot["slice_keys"], snapshot["measure"], snapshot["mechanisms"] = x.keys, x.measure, x.mechanisms
 		}
 		if len(x.req.Memory) > 0 && !x.req.CleanMemory {
 			verified, synthesis := SplitMemory(x.req.Memory)
 			if len(verified) > 0 {
 				snapshot["discovery_memory"] = MemoryMaps(verified)
 			}
-			if len(synthesis) > 0 && view.scan {
+			if len(synthesis) > 0 && view.synthesis {
 				snapshot["discovery_synthesis"] = MemoryMaps(synthesis)
 			}
 		}
@@ -578,10 +651,10 @@ func (x *exploration) prompt(ctx context.Context, turn int) (providers.Response,
 		}
 		return providers.Request{
 			Purpose:             discoveryLoopPurpose,
-			Instructions:        discoveryLoopPrompt(x.req, x.keys, x.measure, turn, x.turns),
+			Instructions:        x.instructions(turn),
 			Snapshot:            snapshot,
 			Tools:               tools,
-			JSONSchema:          discoveryPlanSchema(),
+			JSONSchema:          discoveryPlanSchema(x.testing),
 			JSONSchemaName:      "discovery_query_plan",
 			MaxTokens:           x.answerTokens(),
 			Temperature:         x.req.Temperature,
@@ -719,6 +792,9 @@ func (l *Loop) runDiscoveryTurn(ctx context.Context, plan DiscoveryQueryPlan, re
 func (l *Loop) readyClaim(ctx context.Context, hit *Pattern, d model.Domain, req Request, records []map[string]any) error {
 	if !sliceHasValues(hit.Slice) {
 		return nil
+	}
+	if !pinsDown(hit.Slice) && (hit.Basis == nil || !hit.Basis.Past) {
+		return errors.New("a whole table has nothing to be compared with: name the part of it that is wrong, or compare it with its own past")
 	}
 	if hit.Basis != nil {
 		return l.measureBasis(ctx, hit, d, req, records, false)
@@ -1693,7 +1769,7 @@ func splitMeasure(hit Pattern, records []map[string]any, measure string) ([]floa
 	return in, rest
 }
 
-func (l *Loop) criticDiscoveryFindings(ctx context.Context, d model.Domain, req Request, found []Pattern, scanNotes []map[string]any, signals []DiscoverySignal) []Pattern {
+func (l *Loop) criticDiscoveryFindings(ctx context.Context, d model.Domain, req Request, found []Pattern, scanNotes []map[string]any, signals []DiscoverySignal, mechanisms []string) []Pattern {
 	kept := make([]Pattern, 0, len(found))
 	for _, hit := range found {
 		if !sliceHasValues(hit.Slice) {
@@ -1717,7 +1793,7 @@ func (l *Loop) criticDiscoveryFindings(ctx context.Context, d model.Domain, req 
 	resp, err := budgetedComplete(ctx, provider, safeDiscoveryRequest(providers.Request{
 		Purpose:             discoveryCriticPurpose,
 		Instructions:        `Check the mechanism named for each finding. The engine already measured the slice, effect, and p-value, so do not judge those. A mechanism that is missing from the pack list is not a reason to drop it. Block a finding only when the signals contradict its mechanism, such as a rise named as a drop, and give the evidence. When unsure, keep it. Return JSON {"blocked": [{"id": "F1", "reason": "..."}]}, with an empty list when every name fits.`,
-		Snapshot:            map[string]any{"question": req.Question, "findings": patternsToCritic(kept), "scan": scanNotes, "signals": signalMaps(signals), "mechanisms": discoveryMechanisms(d)},
+		Snapshot:            map[string]any{"question": req.Question, "findings": patternsToCritic(kept), "scan": scanNotes, "signals": signalMaps(signals), "mechanisms": mechanisms},
 		MaxTokens:           2048,
 		SkipTruncationRetry: true,
 		Temperature:         req.Temperature,

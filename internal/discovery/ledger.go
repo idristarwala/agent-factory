@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -8,7 +9,6 @@ import (
 
 const (
 	ledgerOpen      = "open"
-	ledgerLead      = "lead"
 	ledgerSupported = "supported"
 	ledgerRejected  = "rejected"
 	ledgerDropped   = "dropped"
@@ -102,8 +102,13 @@ func (l *discoveryLedger) open(raw any, round int) int {
 			statement = fmt.Sprint(slice)
 		}
 		known := false
-		for _, old := range l.entries {
+		for i, old := range l.entries {
 			known = known || strings.EqualFold(old.Hypothesis, statement)
+			if old.Status == ledgerOpen && pinsDown(slice) && sameSlice(old.Slice, slice) {
+				// The same place in new words is the same idea, and the newer words win.
+				l.entries[i].Hypothesis, l.entries[i].Measure = statement, first(asString(row["measure"]), old.Measure)
+				known = true
+			}
 		}
 		if known || l.count(ledgerOpen) >= ledgerMaxOpen {
 			continue
@@ -115,14 +120,41 @@ func (l *discoveryLedger) open(raw any, round int) int {
 	return added
 }
 
-// drop closes open ideas the agent gave up on. It returns how many it closed.
-func (l *discoveryLedger) drop(raw any, round int) int {
-	closed := 0
+// pinsDown reports whether a slice names a part of the data and not a whole table.
+func pinsDown(slice map[string]any) bool {
+	for col := range slice {
+		if !strings.EqualFold(col, "table") && !strings.EqualFold(col, "sql_table") {
+			return true
+		}
+	}
+	return false
+}
+
+// drop closes open ideas the agent gave up on, when it names a query that ran and
+// that looked at the idea's slice. Anything else would let it wave a right idea away
+// on a comparison nobody made. It returns how many it closed.
+func (l *discoveryLedger) drop(raw any, round int, ran func(string) bool) (int, error) {
+	closed, errs := 0, []error{}
 	for _, row := range hypothesisRows(raw) {
 		id := first(asString(row["id"]), asString(row["statement"]))
 		for i := range l.entries {
 			entry := &l.entries[i]
 			if entry.Status != ledgerOpen || !(strings.EqualFold(entry.ID, id) || strings.EqualFold(entry.Hypothesis, id)) {
+				continue
+			}
+			query := asString(row["query"])
+			missing := ""
+			for _, col := range sortedColumns(entry.Slice) {
+				if !strings.Contains(strings.ToLower(query), strings.ToLower(col)) {
+					missing = col
+				}
+			}
+			if strings.TrimSpace(query) == "" || !ran(query) || missing != "" {
+				why := "give the query that shows it, exactly as you ran it"
+				if missing != "" && query != "" {
+					why = "that query does not break the data down by " + missing
+				}
+				errs = append(errs, fmt.Errorf("%s stays open: %s, or test it", entry.ID, why))
 				continue
 			}
 			entry.Status, entry.Round = ledgerDropped, round
@@ -132,7 +164,7 @@ func (l *discoveryLedger) drop(raw any, round int) int {
 			closed++
 		}
 	}
-	return closed
+	return closed, errors.Join(errs...)
 }
 
 func (l *discoveryLedger) count(status string) int {
@@ -215,6 +247,36 @@ func (f *testFamily) add(hits []Pattern, records []map[string]any, measure strin
 			groups[name] = true
 		}
 		f.sizes[key] = max(1, len(groups))
+	}
+}
+
+// addLook counts what a query showed: one comparison for each group and each value
+// beside it. The days of one series are one look at that series.
+func (f *testFamily) addLook(result any, rows int, query string) {
+	groups, cols := map[string]bool{}, map[string]bool{}
+	values := map[string]bool{}
+	for _, row := range findingsFromAny(result) {
+		name := ""
+		for _, col := range sortedColumns(row) {
+			value := row[col]
+			if _, isNumber := measureValue(row, col); isNumber {
+				values[col] = true
+				continue
+			}
+			if _, timed := parseHoldoutTime(value); timed || looksLikePeriod(asString(value)) {
+				continue
+			}
+			cols[col] = true
+			name += col + "=" + asString(value) + "\x00"
+		}
+		groups[name] = true
+	}
+	if len(groups) == 0 {
+		f.addGroups("explore\x00"+strings.Join(strings.Fields(query), " "), rows)
+		return
+	}
+	for _, value := range sortedFlags(values) {
+		f.addGroups("explore\x00"+familyKey(sortedFlags(cols), value, false), len(groups))
 	}
 }
 

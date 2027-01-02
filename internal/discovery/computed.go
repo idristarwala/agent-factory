@@ -21,7 +21,19 @@ const (
 	// normalSpread is how many robust standard deviations from its peers a value
 	// may lie and still count as one of them.
 	normalSpread = 3.5
-	minPeers     = 5
+	minPeers     = 3
+	burstSpread  = 2
+	// trimPeers is how many peers it takes to leave one with the same problem out, so
+	// that two such slices do not hide each other.
+	trimPeers = 7
+	// fewPeersRatio is how many times higher or lower a slice has to be when there are
+	// too few others to show how much they usually differ.
+	// Otherwise the gap has to be this many times the usual movement.
+	fewPeersRatio  = 2
+	fewPeersSpread = 3
+	// changeForOthers is how clear a change has to be before the difference from the
+	// other slices counts as evidence for the same problem.
+	changeForOthers = 0.001
 )
 
 // Basis says which readings a finding is about when they are not simply one
@@ -142,7 +154,27 @@ func (l *Loop) measureBasis(ctx context.Context, hit *Pattern, d model.Domain, r
 	hit.readings, hit.LevelShift = series, true
 	hit.PValue, hit.Effect = seriesChangeTest(*hit, series, hit.Measure, d.PatternVocab.TimeFields...)
 	hit.Support = len(series)
+	if !later && hit.PValue <= changeForOthers {
+		hit.PValue = math.Min(hit.PValue, 2*differsFromOthers(*hit, rows, d.PatternVocab.TimeFields))
+	}
 	return nil
+}
+
+// differsFromOthers tests a slice that changed against the other slices. When it
+// also lies outside their normal spread, both comparisons are evidence that
+// something is wrong in it, and the caller pays for taking the better one.
+func differsFromOthers(hit Pattern, rows []map[string]any, timeFields []string) float64 {
+	hit.LevelShift, hit.QueryKind, hit.Query = false, discoveryKindClaim, ""
+	hit.Basis = &Basis{Kind: hit.Basis.Kind, Query: hit.Basis.Query, SQLSchema: hit.Basis.SQLSchema}
+	hit.readings = rows
+	if _, apart := peerSpread(hit, rows, hit.Measure); !apart {
+		return 1
+	}
+	p, effect := basisTest(hit, timeFields)
+	if effect == 0 {
+		return 1
+	}
+	return p
 }
 
 // MeasureFinding works out the readings of a finding that was stored without them.
@@ -533,7 +565,16 @@ func insideNormalSpread(hit Pattern, records []map[string]any, measure string) (
 	if hit.LevelShift || hit.EventOver || len(hit.Slice) == 0 {
 		return "", false
 	}
-	compared := []string{}
+	compared, apart := peerSpread(hit, records, measure)
+	return strings.Join(compared, ", "), len(compared) > 0 && !apart
+}
+
+// peerSpread compares a slice with its peers along each of its columns. It returns
+// the columns that had peers, and whether the slice stands apart. It has to do so
+// clearly on one column and at least somewhat on every other. If not, a slice such
+// as one lab and one test would pass only because that test is slow in every lab.
+func peerSpread(hit Pattern, records []map[string]any, measure string) ([]string, bool) {
+	compared, clear, all := []string{}, false, true
 	for _, col := range sortedColumns(hit.Slice) {
 		fixed := map[string]any{}
 		for key, value := range hit.Slice {
@@ -562,25 +603,60 @@ func insideNormalSpread(hit Pattern, records []map[string]any, measure string) (
 				peers = append(peers, values)
 			}
 		}
-		if len(mine) == 0 || len(peers) < minPeers {
+		if len(mine) == 0 || len(peers) == 0 {
+			continue
+		}
+		if len(peers) < minPeers {
+			if hit.QueryKind != discoveryKindClaim {
+				continue
+			}
+			clear = clear || farFromFew(meanOf(mine), peers, 1)
+			all = all && farFromFew(meanOf(mine), peers, 0.5)
+			compared = append(compared, col)
 			continue
 		}
 		// An average hides a short burst or a gap, so the ends are compared too.
-		for _, stat := range []func([]float64) float64{meanOf, topMean, bottomMean} {
+		usual := make([]float64, len(peers))
+		for i, values := range peers {
+			usual[i] = spreadOf(values)
+		}
+		somewhat := false
+		for n, stat := range []func([]float64) float64{meanOf, topMean, bottomMean} {
 			others := make([]float64, len(peers))
 			for i, values := range peers {
 				others[i] = stat(values)
 			}
-			if standsApart(stat(mine), others) {
-				return "", false
+			// The ends of any two slices differ a little. Only a value far outside the
+			// usual movement is a burst or a gap.
+			if n > 0 && math.Abs(stat(mine)-medianOf(others)) < burstSpread*medianOf(usual) {
+				continue
 			}
+			clear = clear || standsApart(stat(mine), others)
+			somewhat = somewhat || drawP(stat(mine), others) <= learning.DefaultAlpha
 		}
+		all = all && somewhat
 		compared = append(compared, col)
 	}
-	return strings.Join(compared, ", "), len(compared) > 0
+	return compared, clear && all
+}
+
+// farFromFew judges a slice that has only one or two others beside it. They cannot
+// show what a normal difference is, so only a large one counts. Strictness below 1 asks for that part of it.
+func farFromFew(value float64, peers [][]float64, strictness float64) bool {
+	for _, values := range peers {
+		other := meanOf(values)
+		double := value >= 0 && other >= 0 && math.Max(value, other) >= (1+strictness*(fewPeersRatio-1))*math.Min(value, other)
+		if !double && math.Abs(value-other) < strictness*fewPeersSpread*spreadOf(values) {
+			return false
+		}
+	}
+	return true
 }
 
 func standsApart(value float64, others []float64) bool {
+	if !outlier(value, others) {
+		return false
+	}
 	middle := medianOf(others)
 	gaps := make([]float64, len(others))
 	for i, v := range others {
@@ -588,6 +664,103 @@ func standsApart(value float64, others []float64) bool {
 	}
 	spread := math.Max(1.4826*medianOf(gaps), 0.01*math.Abs(middle))
 	return math.Abs(value-middle) > normalSpread*spread
+}
+
+// outlier asks whether a value could be one more draw from where its peers came
+// from. Sizes of places, products, and people differ in proportion, which makes a
+// high value more usual than the plain spread says, so positive values have to
+// stand out in proportion too. The agent picks the slice that looks worst, so the p-value is multiplied by
+// the number of slices it could have picked and by the three ways they are compared.
+func outlier(value float64, others []float64) bool {
+	tries := float64(len(others)+1) * 3
+	if len(others) >= trimPeers {
+		far := 0
+		for i, v := range others {
+			if (v > others[far]) == (value > medianOf(others)) {
+				far = i
+			}
+		}
+		rest := append(append([]float64{}, others[:far]...), others[far+1:]...)
+		if drawP(others[far], rest)*tries <= learning.DefaultAlpha {
+			others = rest
+		}
+	}
+	return drawP(value, others)*tries <= learning.DefaultAlpha
+}
+
+// drawP is the chance that one more draw from where the others came from lies as
+// far out as value.
+func drawP(value float64, others []float64) float64 {
+	p := plainDrawP(value, others)
+	logs := make([]float64, 0, len(others))
+	for _, v := range others {
+		if v > 0 {
+			logs = append(logs, math.Log(v))
+		}
+	}
+	if value > 0 && len(logs) == len(others) {
+		// The three ways of comparing are paid for once, in the plain test.
+		p = math.Max(p, plainDrawP(math.Log(value), logs)/3)
+	}
+	return p
+}
+
+func plainDrawP(value float64, others []float64) float64 {
+	n := float64(len(others))
+	if n < 2 {
+		return 1
+	}
+	middle := meanOf(others)
+	spread := spreadOf(others) * math.Sqrt(n/(n-1))
+	if spread < 1e-12 {
+		if math.Abs(value-middle) > 1e-9 {
+			return 0
+		}
+		return 1
+	}
+	return learning.StudentTTwoSided((value-middle)/(spread*math.Sqrt(1+1/n)), n-1)
+}
+
+// outsidePeers tests the average of a slice against the averages of its peers, each
+// of which counts once. It needs few readings of the slice, which is what a short
+// holdout has, such as six Mondays.
+func outsidePeers(hit Pattern, records []map[string]any, measure string) float64 {
+	best, tries := 1.0, 0.0
+	for _, col := range sortedColumns(hit.Slice) {
+		groups := map[string][]float64{}
+		mine := []float64{}
+		for _, rec := range records {
+			v, ok := measureValue(rec, measure)
+			if !ok {
+				continue
+			}
+			if SliceMatches(hit.Slice, rec) {
+				mine = append(mine, v)
+				continue
+			}
+			fits := true
+			for key, want := range hit.Slice {
+				if key != col {
+					fits = fits && SliceMatches(map[string]any{key: want}, rec)
+				}
+			}
+			if value, ok := recordField(rec, col); fits && ok && asString(value) != "" {
+				groups[asString(value)] = append(groups[asString(value)], v)
+			}
+		}
+		others := []float64{}
+		for _, values := range groups {
+			if len(values)*2 >= len(mine) {
+				others = append(others, meanOf(values))
+			}
+		}
+		if len(mine) < 2 || len(others) <= minPeers {
+			continue
+		}
+		tries++
+		best = math.Min(best, drawP(meanOf(mine), others))
+	}
+	return math.Min(1, best*math.Max(tries, 1))
 }
 
 func medianOf(values []float64) float64 {

@@ -149,7 +149,7 @@ func TestUsualSizeDifferencesAreNotFindings(t *testing.T) {
 	}
 }
 
-func TestTheGeneralScanOnlyGivesLeads(t *testing.T) {
+func TestTheAgentDoesNotSeeTheGeneralScan(t *testing.T) {
 	host := &fakeHost{
 		tools: []Tool{{Name: "compare_slices", Description: "scan", InputSchema: map[string]any{"type": "object"}}},
 		call: func(model.Domain, string, map[string]any) (any, error) {
@@ -162,9 +162,15 @@ func TestTheGeneralScanOnlyGivesLeads(t *testing.T) {
 	if err != nil || len(found) != 0 {
 		t.Fatalf("an agent that reports nothing has found nothing: %#v %v", found, err)
 	}
-	ledger, _ := json.Marshal(dataIn(prov.seen[0])["ledger"])
-	if !strings.Contains(string(ledger), `"lead"`) {
-		t.Fatalf("the scan's result must reach the agent as a lead: %s", ledger)
+	for _, req := range prov.seen {
+		for _, key := range []string{"scan", "signals"} {
+			if got := dataIn(req)[key]; got != nil {
+				t.Fatalf("the agent looks for itself, without hints: %s %v", key, got)
+			}
+		}
+		if raw, _ := json.Marshal(dataIn(req)["ledger"]); strings.Contains(string(raw), "slice_difference") {
+			t.Fatalf("the scan reached the ledger: %s", raw)
+		}
 	}
 }
 

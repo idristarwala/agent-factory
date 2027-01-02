@@ -482,14 +482,55 @@ func seriesChangeTest(hit Pattern, records []map[string]any, measure string, tim
 		// A name for a change has to match what changed.
 		_, swing, moved, swings := describeBreak(values, at)
 		kind := changeKind(hit.Mechanism)
-		if kind == "level" && !moved || kind == "swing" && !swings {
+		if kind == "swing" && !swings {
 			return 1, effect
+		}
+		if kind == "level" && !moved {
+			// One odd step in noisy readings says nothing about the level. Only the
+			// level itself does.
+			return math.Min(1, 2*math.Min(p, trendTest(values))), effect
 		}
 		if kind == "swing" && effect == 0 {
 			effect = swing
 		}
 	}
-	return math.Min(1, 2*math.Min(p, suddenBreakTest(values))), effect
+	return math.Min(1, 3*min(p, suddenBreakTest(values), trendTest(values))), effect
+}
+
+// trendTest asks whether a series rises or falls from its start to its end. It
+// tries one line and not every position, so it sees a slow change that the search
+// for a step pays too much to see.
+func trendTest(values []float64) float64 {
+	n := float64(len(values))
+	if len(values) < profileMinRows {
+		return 1
+	}
+	at := make([]float64, len(values))
+	for i := range at {
+		at[i] = float64(i)
+	}
+	slope, start, ok := linearFit(at, values)
+	if !ok || slope == 0 {
+		return 1
+	}
+	total, cross, last := 0.0, 0.0, 0.0
+	for i, v := range values {
+		left := v - start - slope*at[i]
+		total, cross = total+left*left, cross+left*last
+		last = left
+	}
+	if total == 0 {
+		return 1e-300
+	}
+	r := math.Max(cross/total, 0)
+	r = math.Min(r+(1+3*r)*2/n, serialMaxCorr)
+	worth := readingsInRowWorth(len(values), r)
+	if worth <= 3 {
+		return 1
+	}
+	spread := (n*n - 1) / 12
+	t := slope * math.Sqrt(spread*worth/(total/n*worth/(worth-2)))
+	return math.Max(learning.StudentTTwoSided(t, worth-2), 1e-300)
 }
 
 // suddenBreakTest looks for a step that is too large for the steps before it and

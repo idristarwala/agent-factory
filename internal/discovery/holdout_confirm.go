@@ -42,7 +42,11 @@ func lastingSliceHoldoutConfirms(cand Pattern, holdout []map[string]any) bool {
 		shift.LevelShift = true
 		return levelShiftHoldoutConfirms(shift, holdout)
 	}
-	if discoverySlicePValue(cand, holdout, measure) > learning.DefaultAlpha {
+	p := discoverySlicePValue(cand, holdout, measure)
+	if cand.QueryKind == discoveryKindClaim && p > learning.DefaultAlpha {
+		p = 2 * outsidePeers(cand, holdout, measure)
+	}
+	if p > learning.DefaultAlpha {
 		return false
 	}
 	if !learning.PassesEffectSize(in, rest, learning.DefaultEffectD, learning.DefaultCliff) {
@@ -111,8 +115,10 @@ func settledSeriesHoldout(cand Pattern, holdout []map[string]any) bool {
 	if shift == 0 {
 		return false
 	}
-	// The holdout must stay near the new level and away from the old one.
-	if abs(mean-cand.AfterLevel) > 0.5*shift {
+	// The holdout must stay at the new level, or go on in the same direction as a slow
+	// change does, and stay away from the old level.
+	further := cand.AfterLevel != cand.BeforeLevel && (mean > cand.AfterLevel) == (cand.AfterLevel > cand.BeforeLevel)
+	if abs(mean-cand.AfterLevel) > 0.5*shift && !further {
 		return false
 	}
 	if abs(mean-cand.BeforeLevel) <= 0.5*shift {
