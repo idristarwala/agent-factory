@@ -527,6 +527,9 @@ func (f *Factory) save(kind string, id string, obj any) error {
 			obj = d
 		}
 	}
+	if kind == "investigation_run" || kind == "dataset_snapshot" {
+		obj = redact.PersonalValue(obj)
+	}
 	return f.Store.Put(kind, id, obj)
 }
 
@@ -555,6 +558,11 @@ func (f *Factory) event(kind string, body map[string]any) {
 	safe, _ := redact.Value(body).(map[string]any)
 	if safe == nil {
 		safe = map[string]any{}
+	}
+	if strings.HasPrefix(kind, "discovery_") || strings.HasPrefix(kind, "investigation_") {
+		if personal, ok := redact.PersonalValue(safe).(map[string]any); ok {
+			safe = personal
+		}
 	}
 	_ = f.Store.AppendEvent(f.Clock.NowISO(), kind, safe)
 	if !streamsDisabled() {

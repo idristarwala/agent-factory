@@ -203,7 +203,7 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 		}
 		rows, err := executeDiscoverySQLSchema(query, records, 20000, schema)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s", redactDiscoveryError(err))
 		}
 		for _, row := range rows {
 			normalizeSQLSliceKeys(row, plan.SliceKeys)
@@ -237,7 +237,7 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 			"mechanism":   first(plan.Mechanism, "slice_difference"),
 		}, codemode.Limits{Timeout: 15 * time.Second, MaxSteps: codemode.HardAnalyticsMaxSteps, MemoryMB: 64, MaxRows: 20000, MaxScript: discoveryMaxScript, Analytics: true})
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s", redactDiscoveryError(err))
 		}
 		raw = discoveryStarlarkValue(result.Value)
 		if raw == nil {

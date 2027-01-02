@@ -15,6 +15,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/redact"
 	"github.com/idristarwala/agent-factory/internal/secrets"
 )
 
@@ -208,6 +209,7 @@ func (s *Store) archiveQuery(kind, query, cutoff string, policy RetentionPolicy,
 			_ = gz.Close()
 			return ArchiveResult{}, err
 		}
+		item = redactArchiveItem(item)
 		raw, err := json.Marshal(item)
 		if err != nil {
 			_ = gz.Close()
@@ -391,4 +393,27 @@ func (s *Store) ActiveEncryptionKey() (id, wrappedDEK, kekID string, err error) 
 
 func putS3(policy RetentionPolicy, key string, payload []byte) error {
 	return putS3Object(policy, key, payload)
+}
+
+func redactArchiveItem(item map[string]any) map[string]any {
+	if item == nil {
+		return item
+	}
+	for _, key := range []string{"body", "payload", "result"} {
+		switch raw := item[key].(type) {
+		case json.RawMessage:
+			if decoded, err := redact.DecodeJSON(raw); err == nil {
+				item[key] = decoded
+			}
+		case string:
+			if decoded, err := redact.DecodeJSON([]byte(raw)); err == nil {
+				item[key] = decoded
+			}
+		}
+	}
+	safe, _ := redact.PersonalValue(item).(map[string]any)
+	if safe == nil {
+		return item
+	}
+	return safe
 }
