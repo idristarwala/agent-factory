@@ -1,0 +1,78 @@
+name: Windows
+
+# The full test suite on Windows. It is not required for a merge, so it runs on
+# main, once a day, and by hand on any branch. A pull request runs it only when
+# it changes the files below. go-packages in ci.yml vets every pull request for
+# Windows.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "30 7 * * *"
+  pull_request:
+    paths:
+      - .github/workflows/windows.yml
+      - scripts/ci_engine_shard.sh
+      - scripts/engine_shard.go
+      - go.mod
+      - go.sum
+      - internal/confine/**
+      - "**/*windows*"
+
+# A run on main always finishes. The newest commit waits for it, and commits in
+# between are covered by that newer run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  windows-packages:
+    name: windows-packages
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+      # C: is slow on these runners, and every test writes a database.
+      - name: use the fast disk for test files
+        shell: bash
+        run: |
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: test
+        shell: bash
+        run: |
+          # Engine tests run in windows-engine shards.
+          mapfile -t pkgs < <(go list ./... | grep -Ev '/internal/engine$')
+          go test -timeout 25m "${pkgs[@]}"
+      - name: package boundaries
+        run: go run scripts/check_deps.go
+
+  windows-engine:
+    name: windows-engine-${{ matrix.shard }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+      # C: is slow on these runners, and every test writes a database.
+      - name: use the fast disk for test files
+        shell: bash
+        run: |
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: test engine shard
+        shell: bash
+        env:
+          ENGINE_SHARD_RACE: "0"
+          ENGINE_SHARD_TIMEOUT: 25m
+        run: bash scripts/ci_engine_shard.sh "${{ matrix.shard }}" 2

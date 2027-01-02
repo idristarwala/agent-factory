@@ -45,7 +45,6 @@ fi
 CI_GO_VERSION="1.26.12"
 SUMMARY=()
 FAILED=0
-WARNED=0
 
 record() {
   SUMMARY+=("$1")
@@ -64,19 +63,6 @@ run_step() {
     record "FAIL  $name"
     FAILED=1
     return 1
-  fi
-}
-
-warn_step() {
-  local name="$1"
-  shift
-  echo
-  echo "==> $name"
-  if "$@"; then
-    record "PASS  $name"
-  else
-    record "WARN  $name"
-    WARNED=1
   fi
 }
 
@@ -115,7 +101,9 @@ setup_ci_go() {
     echo "precheck needs Go ${CI_GO_VERSION}, got ${got}" >&2
     return 1
   fi
-  export GOFLAGS="${GOFLAGS:--gcflags=modernc.org/...=-d=checkptr=0}"
+  if [[ -z "${GOFLAGS:-}" ]]; then
+    export GOFLAGS="'-gcflags=modernc.org/...=-d=checkptr=0' '-gcflags=modernc.org/sqlite/lib=-d=checkptr=0 -race=false'"
+  fi
 }
 
 gofmt_check() {
@@ -132,21 +120,17 @@ coverage_and_race_tests() {
   local pkgs
   mapfile -t pkgs < <("$GO_BIN" list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./... | grep -Ev '/internal/(engine|lessons|api|store)$')
   "$GO_BIN" test -race -timeout 10m -covermode=atomic -coverprofile=coverage-packages.out "${pkgs[@]}" || return 1
-  "$GO_BIN" test -race -timeout 10m -covermode=atomic -coverprofile=coverage-lessons.out ./internal/lessons || return 1
-  "$GO_BIN" test -race -timeout 10m -covermode=atomic -coverprofile=coverage-api.out ./internal/api || return 1
-  "$GO_BIN" test -race -timeout 10m -covermode=atomic -coverprofile=coverage-store.out ./internal/store || return 1
+  "$GO_BIN" test -race -timeout 10m -covermode=atomic -coverprofile=coverage-slow-packages.out ./internal/lessons ./internal/api ./internal/store || return 1
   local shard
-  for shard in 0 1 2 3 4 5 6 7; do
-    bash scripts/ci_engine_shard.sh "$shard" 8 || return 1
+  for shard in 0 1 2 3 4; do
+    bash scripts/ci_engine_shard.sh "$shard" 5 || return 1
   done
 }
 
 coverage_floor() {
   python3 scripts/merge_coverage.py coverage.out \
     coverage-packages.out \
-    coverage-lessons.out \
-    coverage-api.out \
-    coverage-store.out || return 1
+    coverage-slow-packages.out || return 1
   python3 scripts/check_coverage_floor.py coverage.out
 }
 
@@ -214,6 +198,34 @@ serve_smoke() {
   test "$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${port}/api/status")" = "401" || { stop_serve; return 1; }
   curl -fsS -H "Authorization: Bearer ci-bootstrap-token" "http://127.0.0.1:${port}/api/status" >/dev/null || { stop_serve; return 1; }
   stop_serve
+}
+
+sdk_tests() {
+  (cd sdk/ts && npm ci && npm run typecheck && npm run build && npm test) || return 1
+  PYTHONPATH=sdk/python python3 -m unittest discover -s sdk/python/tests
+}
+
+live_sdk_tests() {
+  local port
+  port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')" || return 1
+  env -u DATABASE_URL AGENT_FACTORY_DB="$PRECHECK_TMP/sdk-live.db" AGENT_FACTORY_BOOTSTRAP_TOKEN=sdk-live-token \
+    ./agent-factory serve --addr "127.0.0.1:${port}" --no-workers &
+  SERVE_PID=$!
+  local i
+  for i in $(seq 1 30); do
+    if curl -fsS "http://127.0.0.1:${port}/healthz" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 1
+  done
+  local status=0
+  (
+    export AGENT_FACTORY_LIVE_URL="http://127.0.0.1:${port}" AGENT_FACTORY_LIVE_TOKEN=sdk-live-token
+    (cd sdk/ts && npm test) || exit 1
+    PYTHONPATH=sdk/python python3 -m unittest discover -s sdk/python/tests
+  ) || status=1
+  stop_serve
+  return "$status"
 }
 
 openapi_check() {
@@ -383,10 +395,6 @@ print_summary() {
     echo "precheck: FAIL"
     return 1
   fi
-  if [[ "$WARNED" -ne 0 ]]; then
-    echo "precheck: PASS (with warnings)"
-    return 0
-  fi
   echo "precheck: PASS"
 }
 
@@ -414,13 +422,14 @@ run_step "gofmt" gofmt_check
 # ci-step: go-packages/vet
 run_step "go vet" "$GO_BIN" vet ./...
 
+# ci-step: go-packages/vet for Windows
+run_step "GOOS=windows go vet" windows_vet
+
 # ci-step: go-packages/engine shard matrix
-run_step "engine shard matrix" "$GO_BIN" run scripts/engine_shard.go check-workflow 8
+run_step "engine shard matrix" "$GO_BIN" run scripts/engine_shard.go check-workflow 5 2
 
 # ci-step: go-packages/test
-# ci-step: go-lessons/test
-# ci-step: go-api/test
-# ci-step: go-store/test
+# ci-step: go-slow-packages/test
 # ci-step: go-engine/test engine shard
 run_step "go test -race" coverage_and_race_tests
 
@@ -462,6 +471,12 @@ fi
 
 # ci-step: binary/serve smoke
 run_step "serve smoke" serve_smoke
+
+# ci-step: binary/SDK tests
+run_step "SDK tests" sdk_tests
+
+# ci-step: binary/live SDK integration
+run_step "live SDK integration" live_sdk_tests
 
 # ci-step: docs/python3 scripts/check_precheck.py
 run_step "precheck drift check" python3 scripts/check_precheck.py
@@ -507,8 +522,6 @@ else
   echo
   echo "==> postgres skipped"
 fi
-
-warn_step "GOOS=windows go vet" windows_vet
 
 trap - ERR
 print_summary
