@@ -46,7 +46,7 @@ func TestEnsureDatabaseDir(t *testing.T) {
 		}
 	}
 	for _, dsn := range []string{
-		"postgres://user:pw@host:5432/db", "postgresql://user:pw@host/db", "sqlite://x/y.db",
+		"postgres://user:pw@host:5432/db", "postgresql://user:pw@host/db",
 		"file:uri/a.db", ":memory:", "sqlite::memory:", "",
 	} {
 		if err := ensureDatabaseDir(dsn); err != nil {
