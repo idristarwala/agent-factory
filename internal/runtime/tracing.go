@@ -11,7 +11,7 @@ import (
 
 // This file holds the spans of a case's steps. Each function here starts the
 // span, calls the step, and records how it ended. A new step needs one too: see
-// "Traces" in docs/agents/quality.md.
+// docs/agents/tracing.md.
 
 // live keeps the running step of a case as the trace parent and leaves out the
 // worker's cancellation and any point-in-time cutoff.

@@ -100,6 +100,7 @@ Results by domain and model, including pattern discovery, are in [Benchmarks](be
 | [Getting started](docs/getting-started.md) | Install, run the demo, connect a model, load a domain |
 | [Domain authoring](docs/DOMAIN_AUTHORING.md) | Every file and field in a domain folder |
 | [Configuration](docs/configuration.md) | Providers, storage, workers, limits, and environment variables |
+| [Tracing](docs/tracing.md) | Follow a case in Langfuse, Jaeger, Grafana Tempo, or another OpenTelemetry backend. [Why it is vendor-neutral](DESIGN.md#vendor-neutral-agent-tracing) |
 | [CLI reference](docs/cli.md) | All commands |
 | [HTTP API](docs/api.md) | All routes, plus OpenAPI and SDKs |
 | [Security](docs/security.md) | Authentication, permissions, network rules, and secrets |

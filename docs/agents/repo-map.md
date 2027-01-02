@@ -23,7 +23,7 @@ Read this when you need more than the short map in `AGENTS.md`.
 - `internal/eval` — baselines A–F, planted-lesson gate, synthetic generator
 - `internal/timeseries`, `internal/rca`, `internal/causal` — MSTL residual anomaly scores, wrappers over shared `internal/changepoint` PELT/BOCPD detectors, multi-dimensional RCA, and lagged causal graphs with refuted effects
 - `internal/reports` — reusable HTML templates for findings, scorecards, and run reports
-- `internal/obs`, `internal/openapi`, `internal/supply`, `internal/domaintest` — slog/metrics/traces, embedded OpenAPI, signature verification, and domain-pack CI tests
+- `internal/obs`, `internal/openapi`, `internal/supply`, `internal/domaintest` — slog, metrics, and OpenTelemetry traces (`docs/agents/tracing.md`), embedded OpenAPI, signature verification, and domain-pack CI tests
 - `web/` — React operator UI. `App.tsx` is the route shell; shared state lives in `web/src/hooks/`, and screens live in `web/src/views/` and page components. Built assets are copied to `internal/webui/dist` at build time; git keeps only `placeholder.html`.
 - `pkg/target`, `pkg/source`, `pkg/factory` — public action-target and evidence-source APIs for custom binaries
 - `sdk/go`, `sdk/ts`, `sdk/python` — typed HTTP clients

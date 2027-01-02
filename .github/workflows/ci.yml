@@ -270,6 +270,10 @@ jobs:
       - run: CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
       - run: ./agent-factory version
       - run: ./agent-factory quickstart
+      - name: a case reaches an OpenTelemetry Collector
+        run: |
+          python3 scripts/trace_smoke.py --binary ./agent-factory --protocol http/protobuf
+          python3 scripts/trace_smoke.py --binary ./agent-factory --protocol grpc
       - name: embedded UI matches current web build
         run: python3 scripts/check_embedded_ui.py --binary ./agent-factory --dist web/dist
       - name: serve smoke

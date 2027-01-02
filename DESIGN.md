@@ -344,3 +344,11 @@ This record explains the main choices in Agent Factory, why they were made, and 
 **Decision:** Git stores the TypeScript source and a tiny placeholder page. `make build`, CI, and the release workflow compile `web/` and copy the result into `internal/webui/dist` before `go build`. Hashed JavaScript and CSS bundles stay out of git. A plain `go build` or `go install` still succeeds without Node. `serve` refuses to start until the real UI is embedded. CI and the release workflow check that the binary serves the UI built from the current source. The app shell lives in `web/src/App.tsx`; shared state is in hooks, and each screen is a route or view component.
 
 **Why:** Committed hashed bundles conflict whenever two changes touch the UI. Building from source keeps the binary honest, and the placeholder keeps a Node-free Go toolchain able to compile.
+
+### Vendor-neutral agent tracing
+
+**Decision:** Each case is one trace, recorded with the official OpenTelemetry Go SDK and exported over OTLP. Model, tool, and agent spans follow the OpenTelemetry semantic conventions for generative AI, version 1.41.0. Names those conventions do not have start with `agent_factory.`. Langfuse, Jaeger, and Grafana Tempo are set up with the standard `OTEL_*` settings, and no vendor SDK is a dependency. Every agent step has a span, including a round that did no work and a review that never reached a model. The W3C trace context travels through queues, other workers, tools, MCP servers, and action targets. Prompts and replies are off by default, scored work never exports them, and each tenant can have its own backend. Verdicts and scores are events on the trace, and agents never read a trace. [Tracing](docs/tracing.md) lists the spans and settings.
+
+**Why:** A step that silently does nothing is hard to see in a final answer and easy to see in a trace. Backends change more often than the standard does, so a team can switch or combine them without a code change.
+
+**Trade-off:** The conventions for generative AI are still changing, so the version is pinned and moves in one place. A backend's own features, such as Langfuse's score charts, need a call to its API outside Agent Factory.

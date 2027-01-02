@@ -25,5 +25,5 @@ The queue is the other agent's open pull requests that have `Ready for review: <
 3. Put each problem in an inline comment that starts with `Blocking:` or `Optional:`. Do not push fixes to the author's branch.
 4. Finish with `Review by <Claude|Grok> at <commit>: ready to merge` or `Review by <Claude|Grok> at <commit>: changes needed`. The verdict must name the latest commit.
 
-`AGENTS.md` also lists the build and test commands and which `docs/agents/` file to read for each area. Do not add release notes or status text to this file.
+`AGENTS.md` also lists the build and test commands and which `docs/agents/` file to read for each area. New agent steps need a trace span and must pass their context on (`docs/agents/tracing.md`). Do not add release notes or status text to this file.
 <!-- shared-agent-rules:end -->

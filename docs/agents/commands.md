@@ -107,6 +107,7 @@ python3 scripts/check_prepared_scorecard.py
 ./agent-factory report finding --input finding.json
 ./agent-factory forecast --tool forecast_series --input forecast.json
 python3 benchmarks/proveit/forecast_excellence.py
+python3 scripts/trace_smoke.py --binary ./agent-factory
 make forecast-test
 make check
 ```
