@@ -2107,9 +2107,11 @@ type InvestigationRun struct {
 	PlanGoal          string           `json:"plan_goal,omitempty"`
 	IntakeRecords     []map[string]any `json:"intake_records,omitempty"`
 	Transcript        []map[string]any `json:"transcript,omitempty"`
-	CreatedAt         string           `json:"created_at"`
-	UpdatedAt         string           `json:"updated_at"`
-	FinishedAt        string           `json:"finished_at,omitempty"`
+	// HypothesisTree is every idea of a discovery swarm and what became of it.
+	HypothesisTree []HypothesisNode `json:"hypothesis_tree,omitempty"`
+	CreatedAt      string           `json:"created_at"`
+	UpdatedAt      string           `json:"updated_at"`
+	FinishedAt     string           `json:"finished_at,omitempty"`
 }
 
 // DatasetSnapshot is a versioned frozen dataset used by an investigation.

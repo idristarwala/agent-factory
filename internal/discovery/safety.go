@@ -19,6 +19,7 @@ const (
 var untrustedSnapshotKeys = map[string]bool{
 	"tables": true, "signals": true, "scan": true, "previous_error": true,
 	"ledger": true, "findings": true, "observations": true,
+	"team": true, "other_ideas": true, "checks": true,
 }
 
 func discoverySafetyPrompt() string {

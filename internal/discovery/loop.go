@@ -83,6 +83,8 @@ type exploration struct {
 	plan      DiscoveryQueryPlan
 	supported []Pattern
 	judged    []Pattern
+	rejected  []RejectedFinding
+	repeated  []RepeatedIdea
 	traces    []HypothesisTrace
 	asked     map[string]int
 	lastErr   error
@@ -122,6 +124,7 @@ func (l *Loop) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain, r
 		x.ledger.add(ledgerFromPattern(scanned[i], ledgerLead, 0))
 	}
 	x.describe()
+	req.Team.seed(&x.ledger)
 
 	err := x.run(ctx)
 	return x.finish(ctx, err)
@@ -277,15 +280,22 @@ func (x *exploration) turn(ctx context.Context, turn int, resp providers.Respons
 	found = append(found, hits...)
 	out.ran = out.ran || tried && (err == nil || len(hits) > 0)
 
-	from := len(x.traces)
+	from, known := len(x.traces), len(x.repeated)
 	out.tested, out.fresh = x.judge(ctx, turn, found, parsed, spend)
-	out.repeated = tried && out.tested == 0 && out.looked == 0 && len(x.judged) > 0
+	out.repeated = tried && out.tested == 0 && out.looked == 0 && len(x.judged)+len(x.repeated) > 0
 	shareTurnSpend(x.traces[from:], spend.cost, spend.tokens)
 	if src != nil {
 		out.opened = x.ledger.open(src["hypotheses"], turn)
 		out.closed = x.ledger.drop(src["dropped"], turn)
 	}
 	x.ran = x.ran || out.ran
+	if again := x.repeated[known:]; len(again) > 0 {
+		names := []string{}
+		for _, idea := range again {
+			names = appendNew(names, idea.ID)
+		}
+		out.err = errors.Join(out.err, repeatedError(names))
+	}
 	x.lastErr = out.err
 	switch {
 	case !tried && len(calls) == 0 && out.looked+out.opened+out.closed == 0 && out.err == nil && !emptyAnswerIsValid(src):
@@ -296,7 +306,7 @@ func (x *exploration) turn(ctx context.Context, turn int, resp providers.Respons
 	case !tried && src != nil && emptyAnswerIsValid(src):
 		// Nothing to report is an answer.
 		x.ran = true
-	case tried && out.fresh == 0 && !x.worked:
+	case tried && out.fresh == 0 && !x.worked && len(x.repeated) == known:
 		if x.lastErr == nil && out.tested == 0 && len(found) == 0 {
 			x.lastErr = fmt.Errorf("plan confirmed nothing")
 		}
@@ -418,6 +428,10 @@ func (x *exploration) judge(ctx context.Context, turn int, found []Pattern, pars
 		if x.known(hit) {
 			continue
 		}
+		if id := x.req.Team.settled(hit); id != "" {
+			x.repeated = append(x.repeated, RepeatedIdea{ID: id, Pattern: hit})
+			continue
+		}
 		tested++
 		hit.Path, hit.Measure = path, first(hit.Measure, parsed.Measure)
 		status, reasons := ledgerSupported, []string(nil)
@@ -447,6 +461,7 @@ func (x *exploration) judge(ctx context.Context, turn int, found []Pattern, pars
 		x.ledger.settle(hit, status, turn, reasons)
 		x.traces = append(x.traces, hypothesisTrace(x.domain.ID, x.req, x.partition, hit, parsed, turn, spend.cost, spend.tokens, spend.latency, status))
 		if status != ledgerSupported {
+			x.rejected = append(x.rejected, RejectedFinding{Hit: hit, Reasons: reasons})
 			continue
 		}
 		fresh++
@@ -493,9 +508,12 @@ func (x *exploration) finish(ctx context.Context, runErr error) (DiscoveryQueryP
 	x.plan.HypothesesTested = x.family.total()
 	combined := append([]Pattern{}, x.supported...)
 	combined = filterDiscoveryFindings(combined, x.records, x.plan)
-	combined = x.loop.criticDiscoveryFindings(ctx, x.domain, x.req, combined, x.scan, x.signals)
+	if x.req.Team == nil || !x.req.Team.Reviewed {
+		combined = x.loop.criticDiscoveryFindings(ctx, x.domain, x.req, combined, x.scan, x.signals)
+	}
 	combined, rejected := verifyDiscoveryFindings(onePerProblem(combined), x.records, x.plan)
 	x.loop.recordRejectedFindings(rejected)
+	x.plan.Rejected, x.plan.Repeated = append(x.rejected, rejected...), x.repeated
 	if !x.worked {
 		x.plan.Path = discoveryPathLoop
 		if x.failures > 0 {
@@ -573,12 +591,17 @@ func (x *exploration) prompt(ctx context.Context, turn int) (providers.Response,
 		if len(rules) > 0 {
 			snapshot["rules"] = rules
 		}
+		instructions := discoveryLoopPrompt(x.req, x.keys, x.measure, turn, x.turns)
+		if team := x.req.Team.view(x.req.MaxPromptTokens); team != nil {
+			snapshot["team"] = team
+			instructions += teamPrompt
+		}
 		if x.lastErr != nil {
 			snapshot["previous_error"] = clipDiscoveryText(redactDiscoveryError(x.lastErr), 2000)
 		}
 		return providers.Request{
 			Purpose:             discoveryLoopPurpose,
-			Instructions:        discoveryLoopPrompt(x.req, x.keys, x.measure, turn, x.turns),
+			Instructions:        instructions,
 			Snapshot:            snapshot,
 			Tools:               tools,
 			JSONSchema:          discoveryPlanSchema(),

@@ -134,6 +134,7 @@ func discoveryRequest(req InvestigationRequest) discovery.Request {
 		TemperatureSet:  req.Temperature != nil,
 		Seed:            req.ModelSeed,
 		MaxPromptTokens: req.MaxPromptTokens,
+		Team:            req.Team,
 	}
 }
 

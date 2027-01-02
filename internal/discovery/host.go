@@ -30,6 +30,8 @@ type Request struct {
 	// MaxPromptTokens caps what one turn sends to the model. Zero means
 	// DefaultPromptTokens.
 	MaxPromptTokens int
+	// Team is set when several agents share one investigation.
+	Team *TeamContext
 }
 
 // Tool is one read-only scan tool the discovery loop may call.
