@@ -100,11 +100,7 @@ func (f *Factory) VerifyEvaluatorLock(runKind, runID, domainID string, extra []s
 		return model.EvaluatorLock{}, err
 	}
 	if lock == nil {
-		created, lockErr := f.LockEvaluator(runKind, runID, domainID, extra)
-		if lockErr != nil {
-			return created, lockErr
-		}
-		lock = &created
+		return model.EvaluatorLock{}, f.refuse("EvaluatorLock", "evaluator_lock_missing: no evaluator lock was taken for "+runKind+" run "+runID)
 	}
 	d := model.Domain{ID: domainID}
 	if domainID != "" {

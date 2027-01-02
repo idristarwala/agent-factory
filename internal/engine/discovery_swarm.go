@@ -421,7 +421,7 @@ func (f *Factory) confirmSwarmPatternVerdicts(ctx context.Context, d model.Domai
 	family = max(max(family, run.HypothesesTested), len(candidates))
 	raws := make([]float64, 0, len(candidates))
 	for _, cand := range candidates {
-		raws = append(raws, learning.ClampPValue(cand.PValue))
+		raws = append(raws, patternRawP(cand))
 	}
 	method := f.discoveryPolicy(d).Correction
 	if method == "" || method == learning.DefaultCorrection {

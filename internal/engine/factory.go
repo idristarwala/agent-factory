@@ -45,8 +45,10 @@ type Factory struct {
 	// designMu is held only while a saved swarm design is read and written back.
 	designMu *sync.Mutex
 	// build is the budget a steward build's throwaway factory pays from.
-	build              *steward.Budget
-	Store              *store.Store
+	build *steward.Budget
+	Store *store.Store
+	// WithoutSkills loads domains without their SKILL.md, for skill ablation runs.
+	WithoutSkills      bool
 	Provider           providers.Provider
 	Roles              providers.RoleSet
 	Clock              clock.Clock
@@ -1236,6 +1238,11 @@ func (f *Factory) LoadDomainDefinitionFromAPI(callerID string, loaded *domains.D
 func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people []model.Person, fromHTTP bool) (model.Domain, model.Configuration, error) {
 	if fromHTTP && len(loaded.ActionTargets) > 0 {
 		return model.Domain{}, model.Configuration{}, f.refuse("Define", "HTTP API cannot configure action targets; use operator serve flags or a targets config file")
+	}
+	if f.WithoutSkills {
+		stripped := *loaded
+		stripped.Skill = ""
+		loaded = &stripped
 	}
 	if len(people) == 0 {
 		auths := []string{"owner"}

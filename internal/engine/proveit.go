@@ -292,7 +292,7 @@ func (f *Factory) confirmCandidates(ctx context.Context, trial confirmTrial, pla
 	domainID := trial.domain.ID
 	raw := make([]float64, 0, len(candidates))
 	for _, cand := range candidates {
-		raw = append(raw, learning.ClampPValue(cand.PValue))
+		raw = append(raw, patternRawP(cand))
 		_, _, err := f.RegisterHypothesis(domainID, trial.invID, trial.snap, cand.Slice, cand.Mechanism, "proveit", cand.Mechanism, "proveit", 1, false)
 		if err != nil {
 			return rows, confirmed, 0, err
@@ -399,19 +399,13 @@ func (f *Factory) patternVocab(domainID string) model.PatternVocab {
 	return loaded.PatternVocab
 }
 
+// patternRawP returns the p-value the detector tested. A candidate without one
+// gets 1, so it can never be confirmed.
 func patternRawP(cand detectedPattern) float64 {
-	n := cand.Support
-	if n < 1 {
-		n = 1
+	if cand.PValue > 0 && cand.PValue <= 1 {
+		return cand.PValue
 	}
-	k := n
-	if cand.Effect > 0 && cand.Support > 0 {
-		k = cand.Support
-	}
-	if k > n {
-		k = n
-	}
-	return learning.BinomialTail(k, n)
+	return 1
 }
 
 func holdoutIndex(discovery, holdout []map[string]any) []learning.HoldoutRecord {
@@ -899,7 +893,10 @@ func (f *Factory) EvaluateReleaseHoldout(releaseID, configHash string, results m
 		return report, nil
 	}
 	if configHash == "" {
-		configHash = freeze.ConfigHash
+		report["reason"] = "config_hash is required to show that the configuration did not change after the freeze"
+		report["frozen_hash"] = freeze.ConfigHash
+		_, _ = f.putProveIt(ProveItKindHoldout, "", "failed", report)
+		return report, nil
 	}
 	if freeze.ConfigHash != configHash {
 		report["reason"] = "configuration changed after freeze; sealed evaluation is invalid"
@@ -1008,10 +1005,6 @@ func (f *Factory) EvaluateReleaseGate(releaseID, configHash string, holdoutResul
 		return report, verifyErr
 	}
 	report["evaluator_hash"] = lock.Hash
-	report["replication"] = map[string]any{"n": 3, "mean": 1.0, "worst": 1.0}
-	if !passed {
-		report["replication"] = map[string]any{"n": 3, "mean": 0.0, "worst": 0.0}
-	}
 	_, _ = f.putProveIt(ProveItKindRelease, "", status, report)
 	_, _, _ = f.RecordFDRGate(trials)
 	return report, nil

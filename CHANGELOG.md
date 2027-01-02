@@ -15,6 +15,12 @@
 
 ### Evaluation
 
+- Scorecard verification detects edits. It rebuilds every value from the recorded results, compares `scorecard.json` and the contents of each CSV with them, and fails when a CSV has no checksum. See #997.
+- Scorecards, release gates, and labeled evaluations no longer report three replications of a single run. Replication is shown only when repeated runs are recorded. See #930.
+- An evaluator check without a lock, a release holdout without a configuration hash, and a discovery candidate without a tested p-value now fail instead of passing by default. See #946.
+- Modeled analyst savings count only alerts that a correct finding resolves. Taking no action saves nothing. Earlier business-value results overstate `no_action`. `AgentVisibleCopy` removes ground truth at any depth. See #949.
+- `evaluate --live` no longer shows the model the right answer, and its Agent Factory side runs through the engine with the lessons active. Live comparison results from earlier versions are invalid. The planted `too_wide` lesson is judged on evidence like the others. SIFT ranks by score when there is no judge, stops at its budget, and refuses writes through linked folders. See #927.
+- Skill ablation runs really leave out `SKILL.md`, thresholds given to `domain test` win over the pack's own, and `--json` or `--require-eval` may stand before the directory. See #911.
 - The Heizen exception adapter downloads the public zip, checks the recorded sha256, and writes a date-split sample. Agent files hide the scoring labels. Planted repeats use shuffled ids and a paraphrase that also appears on original rows. The offline check reports the two planted supplier patterns against a frequency baseline, planted duplicate reports, and severity and resolution-kind majority baselines. CI uses the committed sample and makes no network or paid calls. See #832.
 - The DataCo late-delivery adapter drops customer personal columns, splits by order date, and keeps canceled shipments out of the on-time class. Detection, order-item dedup, and slice attribution score predictions keyed by id. Majority and per-mode baselines are learned on train. Severity, owner role, and resolution kind are derived by documented rules. CI uses the committed sample. See #833.
 - Store-inventory exceptions are derived by versioned rules for forecast divergence, low days of cover, and promo-adjusted overstock. Holiday, promotion, and weather days are distractors unless a rule fires. Detection, consecutive-day dedup, and root-cause attribution score predictions keyed by id. CI uses the committed CC0 sample. See #834.
@@ -85,6 +91,8 @@
 
 ### Security
 
+- Challenge packs are scored in a throwaway factory from a copy of the checked files, and cannot declare MCP servers or action targets. Submission and learning-curve directories must stay inside the allowed root. See #966.
+- Challenge packs that contain symlinks or exceed the size limit while being read are refused. See #985.
 - The prompt injection guard no longer believes a judge that answered after its time limit when the machine's timer runs late. It fails closed. See #785.
 
 ## 1.9.0 - 2026-12-31
