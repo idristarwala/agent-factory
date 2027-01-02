@@ -92,6 +92,9 @@ func (t *TeamTalk) Mentioned(team []model.SpecialistTemplate, outputs, runs []mo
 		return outputs, runs
 	}
 	for round := 1; round <= maxMentionRounds; round++ {
+		if _, _, _, exhausted, _, _ := t.Budget.snapshot(); exhausted {
+			break
+		}
 		asked := map[string][]model.TeamQuestion{}
 		for _, spec := range team {
 			id := first(spec.ID, spec.Role)

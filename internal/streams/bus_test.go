@@ -165,7 +165,8 @@ func busCheckpointKeepsStateAndClosesWhatWasAnswered(t *testing.T, _ *store.Stor
 		streams.AgentMessage{Kind: streams.KindQuestion, AuthorID: "a", Mentions: []string{"b"}, Body: "answered by b"},
 		streams.AgentMessage{Kind: streams.KindQuestion, AuthorID: "a", Mentions: []string{"c"}, Body: "still open"},
 		streams.AgentMessage{Kind: streams.KindQuestion, Key: "q", AuthorID: "x", Body: "answered by key"},
-		streams.AgentMessage{Kind: streams.KindReply, AuthorID: "b", Mentions: []string{"a"}, Body: "reply"},
+		streams.AgentMessage{Kind: streams.KindFinding, Key: streams.FindingKeyPrefix + "b", AuthorID: "b", Body: "b's first report"},
+		streams.AgentMessage{Kind: streams.KindReply, Key: streams.FindingKeyPrefix + "b", AuthorID: "b", Mentions: []string{"a"}, Body: "b's new report"},
 		streams.AgentMessage{Kind: streams.KindReply, Key: "q", AuthorID: "y", Body: "reply"},
 		streams.AgentMessage{Kind: streams.KindChallenge, Body: "challenge 1"},
 		streams.AgentMessage{Kind: streams.KindRevision, Body: "revised"},
@@ -181,7 +182,7 @@ func busCheckpointKeepsStateAndClosesWhatWasAnswered(t *testing.T, _ *store.Stor
 		t.Fatal(err)
 	}
 	for name, pair := range map[string][2]string{
-		"findings":     {entryBodies(cp.OpenFindings), "new"},
+		"findings":     {entryBodies(cp.OpenFindings), "new,b's new report,reply,revised"},
 		"hypotheses":   {entryBodies(cp.Hypotheses), "tested"},
 		"lessons":      {entryBodies(cp.Lessons), "lesson"},
 		"patterns":     {entryBodies(cp.Patterns), "pattern"},

@@ -165,7 +165,8 @@ func (b *Bus) Publish(ctx context.Context, streamID string, msg AgentMessage) (m
 	if err != nil || b.Mirror == nil {
 		return got, err
 	}
-	if _, err := b.Mirror.Ensure(ctx, streamID, DefaultContentType); err == nil {
+	_, err = b.Mirror.Ensure(ctx, streamID, DefaultContentType)
+	if err == nil {
 		_, err = b.Mirror.Append(ctx, streamID, raw, model.StreamAppend{At: msg.CreatedAt})
 	}
 	if err != nil {
