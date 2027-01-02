@@ -118,6 +118,19 @@ func runDomainResolve(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// flagTakesValue reports whether arg needs the next argument as its value.
+func flagTakesValue(fs *flag.FlagSet, arg string) bool {
+	if strings.Contains(arg, "=") {
+		return false
+	}
+	known := fs.Lookup(strings.TrimLeft(arg, "-"))
+	if known == nil {
+		return false
+	}
+	boolean, ok := known.Value.(interface{ IsBoolFlag() bool })
+	return !ok || !boolean.IsBoolFlag()
+}
+
 func runDomainTest(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("domain test", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -131,7 +144,7 @@ func runDomainTest(args []string, stdout, stderr io.Writer) int {
 		arg := args[i]
 		if strings.HasPrefix(arg, "-") {
 			flagArgs = append(flagArgs, arg)
-			if !strings.Contains(arg, "=") && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+			if flagTakesValue(fs, arg) && i+1 < len(args) {
 				flagArgs = append(flagArgs, args[i+1])
 				i++
 			}

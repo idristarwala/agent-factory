@@ -18,7 +18,7 @@ func TestLearningCurveStableBeatsFrozen(t *testing.T) {
 	t.Cleanup(func() { _ = f.Close() })
 	run, err := f.RunLearningCurveReplay(engine.LearningCurveRequest{
 		Dataset: "retail-inventory", Scenario: "stable", Months: 6, Seed: 13,
-		WorkDir: filepath.Join(t.TempDir(), "stable"),
+		WorkDir: "stable", OutputRoot: t.TempDir(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +44,7 @@ func TestLearningCurveRegimeExpiresStaleLesson(t *testing.T) {
 	t.Cleanup(func() { _ = f.Close() })
 	run, err := f.RunLearningCurveReplay(engine.LearningCurveRequest{
 		Dataset: "energy-gefcom", Scenario: "regime", Months: 6, Seed: 13,
-		WorkDir: filepath.Join(t.TempDir(), "regime"),
+		WorkDir: "regime", OutputRoot: t.TempDir(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -69,14 +69,14 @@ func TestLearningCurveFutureMutationDoesNotChangePast(t *testing.T) {
 	t.Cleanup(func() { _ = f.Close() })
 	base, err := f.RunLearningCurveReplay(engine.LearningCurveRequest{
 		Dataset: "retail-inventory", Scenario: "stable", Months: 6, Seed: 7,
-		WorkDir: filepath.Join(dir, "base"),
+		WorkDir: "base", OutputRoot: dir,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	mut, err := f.RunLearningCurveReplay(engine.LearningCurveRequest{
 		Dataset: "retail-inventory", Scenario: "stable", Months: 6, Seed: 7,
-		WorkDir: filepath.Join(dir, "mut"), MutateFuture: true,
+		WorkDir: "mut", OutputRoot: dir, MutateFuture: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -96,17 +96,16 @@ func TestLearningCurveResumeMatchesUninterrupted(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = f.Close() })
-	work := filepath.Join(dir, "resume")
 	full, err := f.RunLearningCurveReplay(engine.LearningCurveRequest{
 		Dataset: "retail-inventory", Scenario: "stable", Months: 6, Seed: 21,
-		WorkDir: filepath.Join(dir, "full"),
+		WorkDir: "full", OutputRoot: dir,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	partial, err := f.RunLearningCurveReplay(engine.LearningCurveRequest{
 		Dataset: "retail-inventory", Scenario: "stable", Months: 6, Seed: 21,
-		WorkDir: work, StopAfter: 8,
+		WorkDir: "partial", OutputRoot: dir, StopAfter: 8,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -114,7 +113,7 @@ func TestLearningCurveResumeMatchesUninterrupted(t *testing.T) {
 	if partial.Status != "running" || partial.Step != 8 {
 		t.Fatalf("partial %#v", partial)
 	}
-	resumed, err := f.RunLearningCurveReplay(engine.LearningCurveRequest{ResumeID: partial.ID, WorkDir: work})
+	resumed, err := f.RunLearningCurveReplay(engine.LearningCurveRequest{ResumeID: partial.ID})
 	if err != nil {
 		t.Fatal(err)
 	}

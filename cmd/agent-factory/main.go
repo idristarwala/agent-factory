@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/api"
+	"github.com/idristarwala/agent-factory/internal/confine"
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/eval"
 	"github.com/idristarwala/agent-factory/internal/learning"
@@ -1180,6 +1181,9 @@ func runBenchmarkSubmit(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	defer f.Close()
+	if in.OutputRoot = confine.RootFromEnv(); in.OutputRoot == "" {
+		in.OutputRoot = "."
+	}
 	rec, err := f.PreparePublicSubmission("cli", in)
 	if err != nil {
 		fmt.Fprintln(stderr, err)

@@ -8,8 +8,11 @@ import (
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/bizvalue"
+	"github.com/idristarwala/agent-factory/internal/confine"
+	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/publicbench"
 )
 
@@ -155,6 +158,8 @@ type PublicSubmissionInput struct {
 	Tau         *publicbench.TauSubmission   `json:"tau,omitempty"`
 	SpendCapUSD float64                      `json:"spend_cap_usd,omitempty"`
 	ComputeCost float64                      `json:"compute_cost,omitempty"`
+	// OutputRoot is set by trusted callers only. OutDir must stay inside it.
+	OutputRoot string `json:"-"`
 }
 
 // PreparePublicSubmission writes local artifacts and records status=local.
@@ -169,9 +174,9 @@ func (f *Factory) PreparePublicSubmission(actorID string, in PublicSubmissionInp
 		}
 		guard.Commit(in.ComputeCost, in.ComputeCost)
 	}
-	outDir := strings.TrimSpace(in.OutDir)
-	if outDir == "" {
-		outDir = filepath.Join(os.TempDir(), "agent-factory-submissions", ids.New("sub"))
+	outDir, err := confinedOutput(in.OutputRoot, "agent-factory-submissions", in.OutDir, ids.New("sub"))
+	if err != nil {
+		return model.PublicSubmission{}, err
 	}
 	var metrics map[string]float64
 	switch in.Benchmark {
@@ -308,28 +313,69 @@ func (f *Factory) EvaluateChallengePack(id string) (model.ChallengePackRecord, e
 	if rec.Status != "accepted" && rec.Status != "evaluated" {
 		return *rec, f.refuse("Challenge", "only accepted packs can be evaluated")
 	}
-	if _, err := publicbench.IntakeChallenge(rec.Path); err != nil {
-		return *rec, f.refuse("Challenge", err.Error())
-	}
-	_ = publicbench.IsolatedEnv(os.Environ())
-	d, _, loadErr := f.LoadDomain(rec.Path, nil)
-	if loadErr != nil {
-		return *rec, f.refuse("Challenge", loadErr.Error())
-	}
-	casesPath := filepath.Join(rec.Path, "eval-cases.jsonl")
-	run, evalErr := f.EvaluateLabeledCases(d.ID, "local", casesPath, "offline", nil)
+	run, evalErr := f.evaluateChallengeApart(rec.Path)
 	if evalErr != nil {
 		return *rec, f.refuse("Challenge", evalErr.Error())
 	}
 	exact := run.Scorecard["exact_match_rate"]
 	total := run.Scorecard["total_cases"]
 	rec.Status = "evaluated"
-	rec.EvalSummary = fmt.Sprintf("evaluated pack %s: exact_match_rate=%v cases=%v score=%v", d.ID, exact, total, exact)
+	rec.EvalSummary = fmt.Sprintf("evaluated pack %s: exact_match_rate=%v cases=%v score=%v", run.DomainID, exact, total, exact)
 	rec.UpdatedAt = f.Clock.NowISO()
 	if err := f.Store.PutChallengePack(*rec); err != nil {
 		return *rec, err
 	}
 	return *rec, nil
+}
+
+// evaluateChallengeApart scores an untrusted pack in a throwaway factory with its
+// own database and the offline provider. The pack is loaded with the limits of
+// an HTTP caller and may not name servers or action targets, so nothing it
+// declares can reach this factory, its secrets, or the network.
+func (f *Factory) evaluateChallengeApart(path string) (model.EvalRun, error) {
+	dir, err := os.MkdirTemp("", "af-challenge-*")
+	if err != nil {
+		return model.EvalRun{}, err
+	}
+	defer os.RemoveAll(dir)
+	pack := filepath.Join(dir, "pack")
+	if _, err := publicbench.SnapshotChallenge(path, pack); err != nil {
+		return model.EvalRun{}, err
+	}
+	loaded, err := domains.LoadWith(pack, domains.LoadOptions{FromHTTP: true, AllowRoot: pack})
+	if err != nil {
+		return model.EvalRun{}, err
+	}
+	if len(loaded.MCP) > 0 || len(loaded.ActionTargets) > 0 {
+		return model.EvalRun{}, fmt.Errorf("challenge packs cannot declare MCP servers or action targets")
+	}
+	apart, err := Open(filepath.Join(dir, "challenge.db"), providers.NewOffline(), f.Clock)
+	if err != nil {
+		return model.EvalRun{}, err
+	}
+	defer apart.Close()
+	d, _, err := apart.LoadDomainFromAPIRoot("", pack, nil, pack)
+	if err != nil {
+		return model.EvalRun{}, err
+	}
+	return apart.EvaluateLabeledCases(d.ID, "local", filepath.Join(pack, "eval-cases.jsonl"), "offline", nil)
+}
+
+// confinedOutput returns the directory a run may write to. A requested directory
+// must be inside root, or AGENT_FACTORY_ALLOWED_ROOT, or else the default folder.
+func confinedOutput(root, defaultFolder, requested, name string) (string, error) {
+	fallback := filepath.Join(os.TempDir(), defaultFolder)
+	if strings.TrimSpace(requested) == "" {
+		return filepath.Join(fallback, name), nil
+	}
+	root = first(strings.TrimSpace(root), confine.RootFromEnv())
+	if root == "" {
+		if err := os.MkdirAll(fallback, 0o755); err != nil {
+			return "", err
+		}
+		root = fallback
+	}
+	return confine.PathForWrite(root, requested)
 }
 
 // ListChallengePacks lists intake records.
