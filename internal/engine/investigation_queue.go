@@ -359,18 +359,21 @@ func (f *Factory) parkInvestigation(item *model.WorkItem, run model.Investigatio
 	if err != nil || !held {
 		return run, err
 	}
-	current, err := f.getInvestigation(item.CaseID)
+	parked := false
+	current, err := f.changeRun(item.CaseID, func(current *model.InvestigationRun) bool {
+		if parked = !runCancelled(*current) && current.Status != model.InvestigationCompleted; !parked {
+			return false
+		}
+		current.Status, current.State = model.InvestigationQueued, model.InvestigationQueued
+		current.Error, current.StopReason, current.FinishedAt = "", "", ""
+		current.UpdatedAt = f.Clock.NowISO()
+		return true
+	})
 	if err != nil {
 		return run, err
 	}
-	if current.CancelRequested || current.Status == model.InvestigationCompleted {
+	if !parked {
 		_, err := f.CompleteWork(item.ID, item.FencingToken, map[string]any{"investigation_id": item.CaseID, "status": current.Status})
-		return current, err
-	}
-	current.Status, current.State = model.InvestigationQueued, model.InvestigationQueued
-	current.Error, current.StopReason, current.FinishedAt = "", "", ""
-	current.UpdatedAt = f.Clock.NowISO()
-	if err := f.save("investigation_run", current.ID, current); err != nil {
 		return current, err
 	}
 	f.event("investigation_interrupted", map[string]any{"id": current.ID, "domain_id": current.DomainID})
