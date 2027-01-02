@@ -31,6 +31,7 @@
 
 ### Store
 
+- Scheduler lease heartbeats, renewals, and releases now require the matching fencing token. A stale holder cannot extend or delete a newer lease. The retention loop uses a fencing token that is unique per process start. See #906.
 - PostgreSQL `ClaimWork` now emits `LIMIT 1 FOR UPDATE SKIP LOCKED`. Completing, failing, dead-lettering, and renewing a work lease update `work_queue` only when the fencing token still matches, so a stale worker cannot overwrite a job another worker has claimed. See #926.
 - Schema version 26 adds the append-only `outcome_audit` hash chain used by outcome-grounded autonomy. SQLite and PostgreSQL both migrate it up and down. See #673.
 - Lesson withdrawal and pause look up affected proposals and actions in the indexed `lesson_usage` table. Schema version 25 backfills that table from existing records. Saving a proposal or action updates the record and its usage rows in one transaction. Tenant filters are bound with typed helpers, including the default empty tenant, and store tests cover every migration up and down on SQLite and PostgreSQL. The Go coverage floor is 60%. See #761.
