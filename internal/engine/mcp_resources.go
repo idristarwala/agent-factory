@@ -187,7 +187,7 @@ func (f *Factory) StartMCPOAuth(domainID, server, redirectURL string) (map[strin
 	if err != nil {
 		return nil, err
 	}
-	req, err := client.StartAuthorization(context.Background(), redirectURL)
+	req, err := client.StartAuthorization(f.domainContext(domainID), redirectURL)
 	if err != nil {
 		return nil, err
 	}
@@ -222,9 +222,9 @@ func (f *Factory) FinishMCPOAuth(state, code string) (map[string]any, error) {
 		return nil, f.refuse("oauth", "unknown or expired OAuth state")
 	}
 	if pending.Tenant != "" {
-		f = f.WithTenant(store.WithTenant(context.Background(), pending.Tenant))
+		f = f.WithTenant(store.WithTenant(f.baseContext(), pending.Tenant))
 	}
-	if err := pending.Client.CompleteAuthorization(context.Background(), pending.Request, code); err != nil {
+	if err := pending.Client.CompleteAuthorization(f.domainContext(pending.DomainID), pending.Request, code); err != nil {
 		return nil, err
 	}
 	if err := f.persistOAuthTokens(pending.DomainID, pending.Server, pending.Client); err != nil {

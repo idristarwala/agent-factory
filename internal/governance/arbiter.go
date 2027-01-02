@@ -131,7 +131,7 @@ func (s *Service) settleArbiterCall(d model.Domain, provider providers.Provider,
 	return s.store().SettleBudget(reservation, &cost)
 }
 
-func (s *Service) ArbitrateDestructive(ctx context.Context, c model.Case, d model.Domain, proposal destructiveProposal) error {
+func (s *Service) arbitrateDestructive(ctx context.Context, c model.Case, d model.Domain, proposal destructiveProposal) error {
 	receipt := model.ArbiterReceipt{
 		ID: ids.New("arb"), CaseID: c.ID, DomainID: d.ID, Subject: proposal.Subject,
 		Policy: model.DestructivePolicyArbitrate, Verdict: model.ArbiterVerdictReject,
@@ -381,6 +381,7 @@ func (s *Service) finishArbiterReceipt(receipt model.ArbiterReceipt, result erro
 	if receipt.CreatedAt == "" {
 		receipt.CreatedAt = s.clock().NowISO()
 	}
+	traceReceipt(s.arbiterSpan, receipt)
 	if err := s.save("arbiter_receipt", receipt.ID, receipt); err != nil {
 		receipt.Approved = false
 		receipt.Verdict = model.ArbiterVerdictReject

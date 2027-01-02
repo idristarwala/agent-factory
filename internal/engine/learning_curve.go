@@ -352,7 +352,7 @@ func seedCurveHoldout(copy *curveCopy) error {
 func (f *Factory) stepCurveCopy(copy *curveCopy, point curvePoint, series []curvePoint, idx int, learn bool, scenario string, events *[]map[string]any) error {
 	copy.clock.T = point.At
 	asOf := clock.Format(point.At)
-	ctx := WithAsOf(liveContext(), asOf, unknownAvailabilityExclude)
+	ctx := WithAsOf(f.gradedContext(), asOf, unknownAvailabilityExclude)
 	if idx+1 < len(series) && !series[idx+1].At.After(point.At) {
 		return fmt.Errorf("series is not chronological")
 	}

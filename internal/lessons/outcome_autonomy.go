@@ -11,6 +11,8 @@ import (
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
+	"github.com/idristarwala/agent-factory/internal/target"
 )
 
 const (
@@ -1234,7 +1236,7 @@ func (s *Service) CollectActionOutcomes(d model.Domain) (int, error) {
 		if !s.ActionReadyToMeasure(cfg, action) {
 			continue
 		}
-		tgt := s.Host.TargetFor(action.Target)
+		tgt := target.Bind(obs.Detach(s.Host.CallContext(action.CaseID)), s.Host.TargetFor(action.Target))
 		if tgt == nil {
 			continue
 		}
@@ -1286,7 +1288,7 @@ func (s *Service) RecordActionBaseline(d model.Domain, action *model.Action) {
 	}
 	cfg := NormalizeOutcomeAutonomy(d.OutcomeAutonomy)
 	s.AttachFindingToAction(d, action)
-	tgt := s.Host.TargetFor(action.Target)
+	tgt := target.Bind(obs.Detach(s.Host.CallContext(action.CaseID)), s.Host.TargetFor(action.Target))
 	if tgt == nil {
 		return
 	}

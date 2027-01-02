@@ -14,6 +14,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/source"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
@@ -132,19 +133,28 @@ func (f *Factory) StartInvestigation(req InvestigationRequest) (model.Investigat
 		return run, err
 	}
 	if req.Wait {
-		return f.runInvestigation(context.Background(), run.ID, req)
+		return f.runInvestigation(f.baseContext(), run.ID, req)
 	}
 	go func() {
 		scoped := f
 		if tenant := f.Store.CurrentTenant(); tenant != "" {
-			scoped = f.WithTenant(store.WithTenant(context.Background(), tenant))
+			scoped = f.WithTenant(store.WithTenant(f.baseContext(), tenant))
 		}
-		_, _ = scoped.runInvestigation(context.Background(), run.ID, req)
+		_, _ = scoped.runInvestigation(scoped.baseContext(), run.ID, req)
 	}()
 	return run, nil
 }
 
-func (f *Factory) runInvestigation(ctx context.Context, id string, req InvestigationRequest) (model.InvestigationRun, error) {
+func (f *Factory) runInvestigation(ctx context.Context, id string, req InvestigationRequest) (run model.InvestigationRun, err error) {
+	ctx, span := obs.Start(obs.WithDomain(ctx, req.DomainID), "investigation.run", obs.WithAttrs("agent_factory.investigation.id", id))
+	defer func() {
+		traceInvestigation(span, run)
+		endStep(span, err)
+	}()
+	return f.investigate(ctx, id, req)
+}
+
+func (f *Factory) investigate(ctx context.Context, id string, req InvestigationRequest) (model.InvestigationRun, error) {
 	run, err := f.getInvestigation(id)
 	if err != nil {
 		return run, err
@@ -422,9 +432,9 @@ func (f *Factory) rehydrateInvestigations() error {
 		go func(id string, req InvestigationRequest) {
 			scoped := f
 			if run.TenantID != "" {
-				scoped = f.WithTenant(store.WithTenant(context.Background(), run.TenantID))
+				scoped = f.WithTenant(store.WithTenant(f.baseContext(), run.TenantID))
 			}
-			_, _ = scoped.runInvestigation(context.Background(), id, req)
+			_, _ = scoped.runInvestigation(scoped.baseContext(), id, req)
 		}(run.ID, req)
 	}
 	return nil
@@ -1126,8 +1136,8 @@ func (f *Factory) replayPatternScores(d model.Domain, ids []string, statement st
 			continue
 		}
 		for i := 0; i < learning.AssessRepeats; i++ {
-			before, err1 := f.replayAnswer(liveContext(), c, d, cfg, nil)
-			after, err2 := f.replayAnswer(liveContext(), c, d, cfg, &lesson)
+			before, err1 := f.replayAnswer(f.gradedContext(), c, d, cfg, nil)
+			after, err2 := f.replayAnswer(f.gradedContext(), c, d, cfg, &lesson)
 			if err1 != nil || err2 != nil {
 				continue
 			}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 )
 
 func normalizeCritic(cfg model.CriticConfig) model.CriticConfig {
@@ -46,7 +47,7 @@ func (s *Service) ClassifyActionRisk(d model.Domain, action model.Action, conten
 func (s *Service) criticContext(c model.Case, action model.Action, content map[string]any, toolName, plan string) model.CriticContext {
 	refs := []string{}
 	if c.SnapshotID != "" {
-		if facts, err := s.snapshotFacts(liveContext(), c.SnapshotID); err == nil {
+		if facts, err := s.snapshotFacts(obs.Detach(s.callContext(c.ID)), c.SnapshotID); err == nil {
 			for _, fact := range facts {
 				refs = append(refs, "record:"+fact.ID)
 			}
@@ -148,7 +149,7 @@ func (s *Service) sourceResolves(c model.Case, src model.CriticSource) bool {
 			return true
 		}
 		if c.SnapshotID != "" {
-			if facts, err := s.snapshotFacts(liveContext(), c.SnapshotID); err == nil {
+			if facts, err := s.snapshotFacts(obs.Detach(s.callContext(c.ID)), c.SnapshotID); err == nil {
 				for _, fact := range facts {
 					if fact.ID == ref || fact.Name == ref {
 						return true
@@ -159,7 +160,7 @@ func (s *Service) sourceResolves(c model.Case, src model.CriticSource) bool {
 		return false
 	case "document":
 		if c.SnapshotID != "" {
-			if facts, err := s.snapshotFacts(liveContext(), c.SnapshotID); err == nil {
+			if facts, err := s.snapshotFacts(obs.Detach(s.callContext(c.ID)), c.SnapshotID); err == nil {
 				for _, fact := range facts {
 					if fact.ID == ref || fact.Name == ref {
 						return true
@@ -254,11 +255,11 @@ func (s *Service) caseFacts(c model.Case) ([]model.Evidence, error) {
 	if c.SnapshotID == "" {
 		return nil, nil
 	}
-	return s.snapshotFacts(liveContext(), c.SnapshotID)
+	return s.snapshotFacts(obs.Detach(s.callContext(c.ID)), c.SnapshotID)
 }
 
 // ReviewProposedAction runs the fresh-context critic when the action is costly or irreversible.
-func (s *Service) ReviewProposedAction(c model.Case, d model.Domain, action model.Action, content map[string]any, toolName, plan string) (model.CriticReview, error) {
+func (s *Service) reviewProposedAction(c model.Case, d model.Domain, action model.Action, content map[string]any, toolName, plan string) (model.CriticReview, error) {
 	_, _, trigger := s.ClassifyActionRisk(d, action, content, toolName)
 	review := model.CriticReview{
 		ID: ids.New("crit"), CaseID: c.ID, DomainID: d.ID, ActionID: action.ID, ToolName: toolName,
@@ -398,7 +399,7 @@ func (s *Service) GetCriticReview(id string) (model.CriticReview, error) {
 }
 
 // ApproveCriticReview records a reviewer approval so a routed action may proceed.
-func (s *Service) ApproveCriticReview(id, actorID string) (model.CriticReview, error) {
+func (s *Service) approveCriticReview(id, actorID string) (model.CriticReview, error) {
 	if err := s.RequireDecideAuthority(actorID, "Critic"); err != nil {
 		return model.CriticReview{}, err
 	}

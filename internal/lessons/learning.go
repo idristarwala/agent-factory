@@ -589,7 +589,7 @@ func (s *Service) AssessLessonHeldOut(lessonID string, baseline, candidate, iden
 }
 
 func (s *Service) AssessLessonWithOptions(lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64, opts AssessOptions) (map[string]any, error) {
-	return s.AssessLessonWithOptionsCtx(liveContext(), lessonID, baseline, candidate, identicalA, identicalB, opts)
+	return s.AssessLessonWithOptionsCtx(s.gradedContext(), lessonID, baseline, candidate, identicalA, identicalB, opts)
 }
 
 func (s *Service) AssessLessonWithOptionsCtx(ctx stdctx.Context, lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64, opts AssessOptions) (map[string]any, error) {
@@ -928,7 +928,7 @@ func (s *Service) HeldOutCaseEligible(c model.Case, opts AssessOptions) bool {
 }
 
 func (s *Service) PreviewActivation(lessonID string, settled map[string]any, candidateRuns map[string][]any, baseline, candidate, identicalA, identicalB map[string][]float64) (map[string]any, error) {
-	return s.PreviewActivationCtx(liveContext(), lessonID, settled, candidateRuns, baseline, candidate, identicalA, identicalB)
+	return s.PreviewActivationCtx(s.gradedContext(), lessonID, settled, candidateRuns, baseline, candidate, identicalA, identicalB)
 }
 
 func (s *Service) PreviewActivationCtx(ctx stdctx.Context, lessonID string, settled map[string]any, candidateRuns map[string][]any, baseline, candidate, identicalA, identicalB map[string][]float64) (map[string]any, error) {

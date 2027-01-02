@@ -145,7 +145,7 @@ func (s *Service) EligibleReplayCases(lesson model.Lesson, opts AssessOptions) (
 	truths := map[string]any{}
 	var excluded []map[string]any
 	cases, _ := s.Host.ListKind("case")
-	ctx := liveContext()
+	ctx := s.gradedContext()
 	for _, raw := range cases {
 		c, err := decode[model.Case](raw)
 		if err != nil || c.DomainID != lesson.DomainID {
@@ -839,12 +839,12 @@ func overrideAuthority(person model.Person) bool {
 	return contains(person.Authorities, "owner") || contains(person.Authorities, "policy")
 }
 
-func (s *Service) RecordJudge(lesson model.Lesson, result map[string]any, cases int) {
+func (s *Service) recordJudge(ctx context.Context, lesson model.Lesson, result map[string]any, cases int) {
 	judge := s.Host.ProviderFor(providers.RoleJudge)
 	if judge == nil {
 		return
 	}
-	resp, err := judge.Complete(context.Background(), providers.Request{
+	resp, err := judge.Complete(ctx, providers.Request{
 		Purpose: "assess", Instructions: s.Host.WithRolePrompt(lesson.DomainID, "judge", lesson.Statement),
 		Snapshot: map[string]any{"lesson_id": lesson.ID, "baseline_cases": cases, "replay": result["replay_cases"]},
 	})

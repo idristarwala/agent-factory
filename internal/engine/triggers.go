@@ -17,6 +17,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 )
 
 func (f *Factory) UpsertTrigger(actorID string, tr model.InboundTrigger) (model.InboundTrigger, error) {
@@ -137,7 +138,7 @@ func (f *Factory) FireDueSchedules() ([]model.TriggerRun, error) {
 }
 
 func (f *Factory) IngestWebhook(domainID, triggerID, signature, timestamp, idempotencyKey string, body []byte) (model.TriggerRun, error) {
-	return f.IngestWebhookContext(context.Background(), domainID, triggerID, signature, timestamp, idempotencyKey, body)
+	return f.IngestWebhookContext(f.baseContext(), domainID, triggerID, signature, timestamp, idempotencyKey, body)
 }
 
 func (f *Factory) IngestWebhookContext(ctx context.Context, domainID, triggerID, signature, timestamp, idempotencyKey string, body []byte) (model.TriggerRun, error) {
@@ -178,10 +179,22 @@ func (f *Factory) IngestWebhookContext(ctx context.Context, domainID, triggerID,
 }
 
 func (f *Factory) fireTrigger(tr model.InboundTrigger, idempotencyKey string, payload map[string]any, raw string) (model.TriggerRun, error) {
-	return f.fireTriggerContext(context.Background(), tr, idempotencyKey, payload, raw)
+	return f.fireTriggerContext(f.baseContext(), tr, idempotencyKey, payload, raw)
 }
 
-func (f *Factory) fireTriggerContext(ctx context.Context, tr model.InboundTrigger, idempotencyKey string, payload map[string]any, raw string) (model.TriggerRun, error) {
+// fireTriggerContext starts a case for a trigger. A webhook case joins the trace
+// of its request. A scheduled case gets its own trace, linked to the run.
+func (f *Factory) fireTriggerContext(ctx context.Context, tr model.InboundTrigger, idempotencyKey string, payload map[string]any, raw string) (run model.TriggerRun, err error) {
+	ctx, span := obs.Start(obs.WithDomain(ctx, tr.DomainID), "trigger.fire", obs.WithAttrs("agent_factory.trigger.id", tr.ID, "agent_factory.trigger.kind", tr.Kind))
+	defer func() {
+		span.Set("agent_factory.trigger.status", run.Status)
+		span.Set("case_id", run.CaseID)
+		endStep(span, err)
+	}()
+	return f.runTrigger(ctx, tr, idempotencyKey, payload, raw)
+}
+
+func (f *Factory) runTrigger(ctx context.Context, tr model.InboundTrigger, idempotencyKey string, payload map[string]any, raw string) (model.TriggerRun, error) {
 	if idempotencyKey == "" {
 		idempotencyKey = scheduleWindowKey(tr.ID, f.Clock.Now(), tr.IntervalSeconds, tr.Cron)
 	}
@@ -208,7 +221,11 @@ func (f *Factory) fireTriggerContext(ctx context.Context, tr model.InboundTrigge
 		input["webhook"] = payload
 	}
 	auto := true
-	c, err := f.AdmitCase(AdmitOptions{
+	admit := f.WithTenant(ctx).AdmitCase
+	if tr.Kind != "webhook" {
+		admit = func(in AdmitOptions) (model.Case, error) { return f.admitLinked(ctx, "scheduled_trigger", in) }
+	}
+	c, err := admit(AdmitOptions{
 		DomainID: tr.DomainID, ItemID: itemID, AutoAdvance: &auto, Input: input,
 		Metadata:   StampTrace(ctx, map[string]any{"trigger_id": tr.ID, "idempotency_key": idempotencyKey}),
 		Unattended: true,
@@ -290,7 +307,7 @@ func (f *Factory) StartScheduler(stop <-chan struct{}) *sync.WaitGroup {
 		defer heartbeat.Stop()
 		defer func() { _ = f.Store.ReleaseLease(schedulerLeaseName, holder) }()
 		// Learning makes slow model calls, so it runs beside the lease heartbeat.
-		learnCtx, stopLearning := context.WithCancel(context.Background())
+		learnCtx, stopLearning := context.WithCancel(f.baseContext())
 		defer stopLearning()
 		var learning atomic.Bool
 		lastMine := time.Time{}

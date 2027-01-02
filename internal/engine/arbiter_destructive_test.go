@@ -93,7 +93,7 @@ func defineArbiterDomain(t *testing.T, f *Factory, policy string, arbiter model.
 }
 
 func sendTrace(f *Factory, d model.Domain, caseID string) model.ToolTrace {
-	return f.executeToolCall(liveContext(), model.Case{ID: caseID, DomainID: d.ID}, d, trustTools(), providers.ToolCall{
+	return f.executeToolCall(context.Background(), model.Case{ID: caseID, DomainID: d.ID}, d, trustTools(), providers.ToolCall{
 		ID: "t-send", Function: providers.ToolCallFunction{Name: "send", Arguments: `{"to":"ops"}`},
 	}, 1, nil, nil)
 }
@@ -379,7 +379,7 @@ func TestArbiterFailClosedOnEvidenceLoadAndBadVerdict(t *testing.T) {
 	approve := &arbiterFake{verdict: map[string]any{"verdict": "approve", "reason": "missing evidence", "confidence": 0.9}}
 	f.ArbiterProvider = approve
 	d := defineArbiterDomain(t, f, model.DestructivePolicyArbitrate, model.ArbiterConfig{})
-	trace := f.executeToolCall(liveContext(), model.Case{ID: "c-bad-snap", DomainID: d.ID, SnapshotID: "missing-snapshot"}, d, trustTools(), providers.ToolCall{
+	trace := f.executeToolCall(context.Background(), model.Case{ID: "c-bad-snap", DomainID: d.ID, SnapshotID: "missing-snapshot"}, d, trustTools(), providers.ToolCall{
 		ID: "t-send", Function: providers.ToolCallFunction{Name: "send", Arguments: `{"to":"ops"}`},
 	}, 1, nil, nil)
 	if !destructiveBlocked(trace) {

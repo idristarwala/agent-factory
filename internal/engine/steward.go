@@ -13,6 +13,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
@@ -131,6 +132,7 @@ func (f *Factory) stewardScratch(ctx context.Context, def *domains.Domain, team 
 		_ = scratch.Close()
 		_ = os.RemoveAll(dir)
 	}
+	scratch.traceCtx = obs.Detach(ctx)
 	budget := budgetFrom(ctx)
 	scratch.build, scratch.Provider = budget, budget.Charge(f.Provider, teamCalls)
 	scratch.Roles = providers.RoleSet{
@@ -383,7 +385,7 @@ func (f *Factory) RunCase(domainID string, record map[string]any) (CaseResult, e
 		return CaseResult{}, err
 	}
 	auto := false
-	item := f.openImages(liveContext(), []LabeledCase{withEvidence(LabeledCase{Input: record})})[0]
+	item := f.openImages(f.baseContext(), []LabeledCase{withEvidence(LabeledCase{Input: record})})[0]
 	c, err := f.AdmitCase(AdmitOptions{DomainID: d.ID, ItemID: ids.New("item"), AutoAdvance: &auto, Input: item.Input, Evidence: item.Evidence, Images: item.Images, Unattended: true})
 	if err != nil {
 		return CaseResult{}, err

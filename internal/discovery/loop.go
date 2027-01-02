@@ -11,6 +11,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
@@ -52,7 +53,7 @@ func (l *Loop) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain, r
 	measure := inferMeasure(req, records, d.PatternVocab)
 	plan := DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, Kind: "starlark", Path: discoveryPathLoop, TimeFields: d.PatternVocab.TimeFields}
 	ledger := []discoveryLedgerEntry{}
-	scanFindings, scanNotes := l.scanDiscoveryTools(d, req, records, keys, measure)
+	scanFindings, scanNotes := l.scanDiscoveryTools(ctx, d, req, records, keys, measure)
 	for _, hit := range scanFindings {
 		hit.Path = discoveryPathToolScan
 		ledger = append(ledger, ledgerFromPattern(hit, "tested", 0))
@@ -65,12 +66,16 @@ func (l *Loop) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain, r
 	modelFindings := []Pattern{}
 	turns := 0
 	providerFailed := false
+	var traced obs.Series
+	defer traced.End()
 	for turn := 1; turn <= discoveryLoopMaxTurns; turn++ {
 		turns = turn
+		ctx := traced.Next(ctx, "discovery.turn", obs.WithAttrs("agent_factory.turn", turn))
 		resp, callErr := l.promptDiscoveryLoop(ctx, d, req, records, partition, turn, scanNotes, tables, signals, ledger, lastErr)
 		if callErr != nil {
 			lastErr = callErr
 			providerFailed = true
+			traced.Span().FailErr(callErr)
 			l.recordDiscoveryRecovery(d.ID, partition, DiscoveryQueryPlan{Recovery: "provider_error", OriginalError: callErr.Error(), Path: discoveryPathLoop, Fallback: "provider_error"})
 			if len(modelFindings) > 0 {
 				break
@@ -85,7 +90,7 @@ func (l *Loop) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain, r
 			continue
 		}
 		if len(resp.ToolCalls) > 0 {
-			toolFindings, notes := l.executeDiscoveryToolCalls(d, req, records, keys, measure, resp.ToolCalls)
+			toolFindings, notes := l.executeDiscoveryToolCalls(ctx, d, req, records, keys, measure, resp.ToolCalls)
 			scanNotes = append(scanNotes, notes...)
 			for _, hit := range toolFindings {
 				hit.Path = discoveryPathLoop
@@ -96,6 +101,9 @@ func (l *Loop) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain, r
 		parsed := parseDiscoveryPlan(resp, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, TimeFields: d.PatternVocab.TimeFields})
 		found, tried, turnErr := l.runDiscoveryTurn(ctx, parsed, resp, d, req, records)
 		l.recordDiscoveryPlan(d.ID, partition, turn, parsed, found, turnErr)
+		traced.Span().Set("agent_factory.findings.count", len(found))
+		traced.Span().Set("agent_factory.discovery.tested", tried)
+		traced.Span().FailErr(turnErr)
 		if !tried {
 			if len(resp.ToolCalls) > 0 {
 				continue
@@ -174,6 +182,7 @@ func (l *Loop) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain, r
 			break
 		}
 	}
+	traced.End()
 	modelWorked := plan.Turns > 0
 
 	combined := append([]Pattern{}, scanFindings...)
@@ -658,14 +667,18 @@ func (l *Loop) discoveryToolDefs(d model.Domain) []providers.ToolDef {
 	return out
 }
 
-func (l *Loop) callDiscoveryRegistryTool(d model.Domain, name string, args map[string]any) (any, error) {
+func (l *Loop) callDiscoveryRegistryTool(ctx context.Context, d model.Domain, name string, args map[string]any) (any, error) {
 	if l == nil || l.Host == nil {
 		return nil, fmt.Errorf("unknown discovery tool %s", name)
 	}
-	return l.Host.CallDiscoveryTool(d, name, args)
+	_, span := obs.Start(ctx, "execute_tool "+name, obs.WithAttrs("gen_ai.operation.name", "execute_tool", "gen_ai.tool.name", name))
+	out, err := l.Host.CallDiscoveryTool(d, name, args)
+	span.FailErr(err)
+	span.End()
+	return out, err
 }
 
-func (l *Loop) scanDiscoveryTools(d model.Domain, req Request, records []map[string]any, keys []string, measure string) ([]Pattern, []map[string]any) {
+func (l *Loop) scanDiscoveryTools(ctx context.Context, d model.Domain, req Request, records []map[string]any, keys []string, measure string) ([]Pattern, []map[string]any) {
 	notes := []map[string]any{}
 	found := []Pattern{}
 	called := 0
@@ -681,7 +694,7 @@ func (l *Loop) scanDiscoveryTools(d model.Domain, req Request, records []map[str
 			continue
 		}
 		called++
-		raw, err := l.callDiscoveryRegistryTool(d, tool.Name, args)
+		raw, err := l.callDiscoveryRegistryTool(ctx, d, tool.Name, args)
 		note := map[string]any{"tool": tool.Name, "ok": err == nil}
 		if err != nil {
 			note["error"] = err.Error()
@@ -696,7 +709,7 @@ func (l *Loop) scanDiscoveryTools(d model.Domain, req Request, records []map[str
 	return filterDiscoveryFindings(found, records, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, TimeFields: d.PatternVocab.TimeFields}), notes
 }
 
-func (l *Loop) executeDiscoveryToolCalls(d model.Domain, req Request, records []map[string]any, keys []string, measure string, calls []providers.ToolCall) ([]Pattern, []map[string]any) {
+func (l *Loop) executeDiscoveryToolCalls(ctx context.Context, d model.Domain, req Request, records []map[string]any, keys []string, measure string, calls []providers.ToolCall) ([]Pattern, []map[string]any) {
 	found := []Pattern{}
 	notes := []map[string]any{}
 	limit := len(calls)
@@ -710,7 +723,7 @@ func (l *Loop) executeDiscoveryToolCalls(d model.Domain, req Request, records []
 			_ = json.Unmarshal([]byte(call.Function.Arguments), &args)
 		}
 		args = mergeDiscoveryToolArgs(args, records, keys, measure, req)
-		raw, err := l.callDiscoveryRegistryTool(d, call.Function.Name, args)
+		raw, err := l.callDiscoveryRegistryTool(ctx, d, call.Function.Name, args)
 		note := map[string]any{"tool": call.Function.Name, "ok": err == nil}
 		if err != nil {
 			note["error"] = err.Error()

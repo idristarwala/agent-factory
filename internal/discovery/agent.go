@@ -14,6 +14,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 
 	_ "modernc.org/sqlite"
@@ -28,7 +29,18 @@ const discoverySpecialistPurpose = "discovery_specialist"
 // slice-level findings, and falls back to the pack detector only as a recorded
 // safety net. Invalid, empty, truncated, or nested plans stay inside the loop.
 func (l *Loop) RunDiscoverySpecialist(ctx context.Context, d model.Domain, req Request, records []map[string]any, partition string) (DiscoveryQueryPlan, []Pattern, error) {
-	return l.runDiscoveryHypothesisLoop(ctx, d, req, records, partition)
+	ctx, span := obs.Start(ctx, "invoke_agent discovery", obs.WithAttrs(
+		"gen_ai.operation.name", "invoke_agent", "gen_ai.agent.name", "discovery", "agent_factory.partition", partition))
+	plan, found, err := l.runDiscoveryHypothesisLoop(ctx, d, req, records, partition)
+	span.Set("agent_factory.turns", plan.Turns)
+	span.Set("agent_factory.discovery.path", plan.Path)
+	if plan.Fallback != "" {
+		span.Set("agent_factory.discovery.fallback", plan.Fallback)
+	}
+	span.Set("agent_factory.findings.count", len(found))
+	span.FailErr(err)
+	span.End()
+	return plan, found, err
 }
 
 func (l *Loop) recordDiscoveryRecovery(domainID, partition string, plan DiscoveryQueryPlan) {
@@ -775,14 +787,14 @@ func sqlCell(v any) any {
 	}
 }
 
-func (l *Loop) ReplicateDiscoveryHoldout(plan DiscoveryQueryPlan, cand Pattern, holdout []map[string]any, d model.Domain, req Request) (bool, Pattern, error) {
+func (l *Loop) ReplicateDiscoveryHoldout(ctx context.Context, plan DiscoveryQueryPlan, cand Pattern, holdout []map[string]any, d model.Domain, req Request) (bool, Pattern, error) {
 	if len(holdout) == 0 {
 		return false, cand, nil
 	}
 	if !PlanHasQuery(plan) {
 		return HoldoutSupportsSlice(cand, holdout), cand, nil
 	}
-	found, err := l.ExecuteDiscoveryPlan(context.Background(), plan, d, req, holdout)
+	found, err := l.ExecuteDiscoveryPlan(ctx, plan, d, req, holdout)
 	if err != nil {
 		return false, cand, err
 	}

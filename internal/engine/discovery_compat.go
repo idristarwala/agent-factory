@@ -128,7 +128,7 @@ func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryP
 }
 
 func (f *Factory) replicateDiscoveryHoldout(plan DiscoveryQueryPlan, cand detectedPattern, holdout []map[string]any, d model.Domain, req InvestigationRequest) (bool, detectedPattern, error) {
-	return f.discoveryLoop().ReplicateDiscoveryHoldout(plan, cand, holdout, d, discoveryRequest(req))
+	return f.discoveryLoop().ReplicateDiscoveryHoldout(f.gradedContext(), plan, cand, holdout, d, discoveryRequest(req))
 }
 
 func detectCompared(records []map[string]any) []detectedPattern {

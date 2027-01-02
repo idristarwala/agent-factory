@@ -225,6 +225,7 @@ func (s *Server) readStream(w http.ResponseWriter, r *http.Request, id string) {
 			writeErr(w, err)
 			return
 		}
+		traceConsume(r.Context(), id, got.Messages)
 		s.writeCatchup(w, got, true)
 		return
 	}
@@ -237,6 +238,7 @@ func (s *Server) readStream(w http.ResponseWriter, r *http.Request, id string) {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "stream not found"})
 		return
 	}
+	traceConsume(r.Context(), id, got.Messages)
 	s.writeCatchup(w, got, false)
 }
 
@@ -287,6 +289,7 @@ func (s *Server) sseStream(w http.ResponseWriter, r *http.Request, id, offset st
 		if err != nil {
 			return
 		}
+		traceConsume(r.Context(), id, got.Messages)
 		if len(got.Body) > 0 {
 			fmt.Fprintf(w, "id: %s\nevent: data\ndata: %s\n\n", got.NextOffset, got.Body)
 		}

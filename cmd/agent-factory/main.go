@@ -46,8 +46,11 @@ var (
 
 func main() {
 	obs.Setup(os.Stderr)
+	obs.SetVersion(version)
 	obs.ConfigureFromEnv()
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	code := run(os.Args[1:], os.Stdout, os.Stderr)
+	obs.Flush()
+	os.Exit(code)
 }
 
 func run(args []string, stdout, stderr io.Writer) int {

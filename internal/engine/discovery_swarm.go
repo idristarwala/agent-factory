@@ -12,6 +12,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 )
 
 func wantsSwarm(req InvestigationRequest) bool {
@@ -68,6 +69,8 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 	stopReason := "max_rounds"
 	followSlice := map[string]any{}
 
+	rounds := &swarmRounds{}
+	defer rounds.end()
 	for round := startRound; round <= maxRounds; round++ {
 		if cancelled, current := f.investigationCancelled(run.ID); cancelled {
 			return current, nil
@@ -83,6 +86,7 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 			break
 		}
 
+		ctx := rounds.start(ctx, round, len(partitions), len(rawHoldout) > 0)
 		run.CurrentRound = round
 		_ = f.save("investigation_run", run.ID, run)
 
@@ -97,6 +101,7 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 				continue
 			}
 			if !guard.Reserve(item.EstimatedCost) {
+				rounds.skipped++
 				run.SkippedPartitions = appendUnique(run.SkippedPartitions, part.PartitionKey)
 				continue
 			}
@@ -112,12 +117,14 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 			if len(followSlice) > 0 {
 				subset = filterSlice(subset, followSlice)
 			}
+			rounds.ran++
 			found, execErr := f.runPartitionSearch(ctx, run, d, round, claimed, subset, snapHash, req)
 			actual := item.EstimatedCost
 			guard.Commit(item.EstimatedCost, actual)
 			claimed.Findings = patternsToMaps(found)
 			claimed.UpdatedAt = f.Clock.NowISO()
 			if execErr != nil {
+				rounds.failed++
 				claimed.Status = "failed"
 				claimed.Error = execErr.Error()
 				run.FailedPartitions = appendUnique(run.FailedPartitions, claimed.PartitionKey)
@@ -199,7 +206,7 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 			CriticWoke: criticWoke, CriticReason: criticReason, ArbiterVerdict: arbiter, CreatedAt: f.Clock.NowISO(),
 		}
 
-		confirmed := f.confirmSwarmPatterns(d, run, snapHash, merged, rawDiscovery, rawHoldout, snap)
+		confirmed := f.confirmSwarmPatterns(ctx, d, run, snapHash, merged, rawDiscovery, rawHoldout, snap)
 		if len(confirmed) == 0 && len(run.ConfirmedPatterns) > 0 {
 			confirmed = run.ConfirmedPatterns
 		}
@@ -217,6 +224,7 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 			stopReason = "converged"
 			roundRec.StopReason = stopReason
 			_ = f.Store.PutRound(roundRec)
+			rounds.note(roundRec, len(confirmed))
 			break
 		}
 		if round == maxRounds {
@@ -224,6 +232,7 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 			roundRec.StopReason = stopReason
 		}
 		_ = f.Store.PutRound(roundRec)
+		rounds.note(roundRec, len(confirmed))
 		lastMetric = metric
 		if stopped, reason := guard.Stopped(); stopped {
 			stopReason = reason
@@ -232,6 +241,7 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 		}
 	}
 
+	rounds.end()
 	run.StopReason = stopReason
 	if run.Status != model.InvestigationBudget && run.Status != model.InvestigationCancelled {
 		if swarmDiscoveryFailed(partitions, run) {
@@ -284,7 +294,16 @@ func swarmDiscoveryFailed(partitions []model.InvestigationPartition, run model.I
 	return failed > 0 && completed == 0
 }
 
-func (f *Factory) runPartitionSearch(ctx context.Context, run model.InvestigationRun, d model.Domain, round int, part model.InvestigationPartition, records []map[string]any, snapHash string, req InvestigationRequest) ([]detectedPattern, error) {
+func (f *Factory) runPartitionSearch(ctx context.Context, run model.InvestigationRun, d model.Domain, round int, part model.InvestigationPartition, records []map[string]any, snapHash string, req InvestigationRequest) (found []detectedPattern, err error) {
+	ctx, span := obs.Start(ctx, "discovery.partition", obs.WithAttrs("agent_factory.partition", part.PartitionKey, "agent_factory.partition.records", len(records)))
+	defer func() {
+		span.Set("agent_factory.findings.count", len(found))
+		endStep(span, err)
+	}()
+	return f.searchPartition(ctx, run, d, round, part, records, snapHash, req)
+}
+
+func (f *Factory) searchPartition(ctx context.Context, run model.InvestigationRun, d model.Domain, round int, part model.InvestigationPartition, records []map[string]any, snapHash string, req InvestigationRequest) ([]detectedPattern, error) {
 	if cases, err := f.ListDiscoveryCases(run.DomainID); err == nil && len(cases) > 0 && len(req.Records) == 0 {
 		records = casesToDiscoveryRecords(cases)
 		records = filterPartitionRecords(records, part)
@@ -323,7 +342,7 @@ func (f *Factory) runPartitionSearch(ctx context.Context, run model.Investigatio
 	return found, nil
 }
 
-func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRun, snapHash string, candidates []detectedPattern, discovery, holdout []map[string]any, snap model.DatasetSnapshot) []map[string]any {
+func (f *Factory) confirmSwarmPatterns(ctx context.Context, d model.Domain, run model.InvestigationRun, snapHash string, candidates []detectedPattern, discovery, holdout []map[string]any, snap model.DatasetSnapshot) []map[string]any {
 	if snap.Truncated {
 		return nil
 	}
@@ -359,7 +378,7 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 		holdFound, cached := holdoutCache[cacheKey]
 		if !cached && planHasQuery(plan) {
 			var holdErr error
-			holdFound, holdErr = f.executeDiscoveryPlan(context.Background(), plan, d, InvestigationRequest{Measures: []string{cand.Measure}, GroupBy: keys, PartitionBy: keys}, holdout)
+			holdFound, holdErr = f.executeDiscoveryPlan(obs.WithoutContent(ctx), plan, d, InvestigationRequest{Measures: []string{cand.Measure}, GroupBy: keys, PartitionBy: keys}, holdout)
 			if holdErr != nil {
 				holdFound = nil
 			}

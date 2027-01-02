@@ -6,6 +6,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/steward"
 )
@@ -138,6 +139,7 @@ func (h factoryStewardHost) Person(id string) (model.Person, error) { return h.f
 func (h factoryStewardHost) StewardProvider() providers.Provider {
 	return h.f.ProviderFor(providers.RoleSteward)
 }
+func (h factoryStewardHost) TraceContext() context.Context             { return h.f.baseContext() }
 func (h factoryStewardHost) GetDomain(id string) (model.Domain, error) { return h.f.getDomain(id) }
 func (h factoryStewardHost) Save(kind, id string, value any) error     { return h.f.save(kind, id, value) }
 func (h factoryStewardHost) Get(kind, id string) (map[string]any, error) {
@@ -183,7 +185,12 @@ func (h factoryStewardHost) TryDefinition(ctx context.Context, def *domains.Doma
 	return h.f.tryDefinition(ctx, def)
 }
 func (h factoryStewardHost) ScoreDefinition(ctx context.Context, def *domains.Domain, rules []model.Lesson, cases []steward.Case, team bool) model.SwarmScore {
-	return h.f.scoreDefinition(ctx, def, rules, cases, team)
+	ctx, span := obs.Start(ctx, "steward.score", obs.WithAttrs("agent_factory.cases.count", len(cases), "agent_factory.team", team))
+	defer span.End()
+	score := h.f.scoreDefinition(ctx, def, rules, cases, team)
+	span.Set("agent_factory.cases.correct", score.Correct)
+	span.Set("agent_factory.cases.errors", score.Errors)
+	return score
 }
 func (h factoryStewardHost) AdoptDefinition(in steward.BuildSwarmInput, def *domains.Domain, build model.SwarmBuild) (model.Domain, error) {
 	return h.f.adoptDefinition(in, def, build)

@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -199,7 +198,7 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 		d = loaded
 	}
 	req := InvestigationRequest{DomainID: domainID, Question: "Find every real pattern in this data.", GroupBy: vocab.SliceKeys}
-	plan, candidates, err := f.RunDiscoverySpecialist(context.Background(), d, req, discovery, "all")
+	plan, candidates, err := f.RunDiscoverySpecialist(f.gradedContext(), d, req, discovery, "all")
 	if err != nil {
 		return result, err
 	}

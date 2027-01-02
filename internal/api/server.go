@@ -396,6 +396,7 @@ func (s *Server) protect(next http.Handler) http.Handler {
 		}
 		ctx := context.WithValue(r.Context(), principalKey, principal{Person: person, SessionID: sessionID, TokenID: named.ID, Token: named})
 		ctx = store.WithTenant(ctx, requestTenant(named))
+		obs.SpanFrom(ctx).Set("tenant_id", requestTenant(named))
 		unbind := store.BindRequestTenant(ctx)
 		defer unbind()
 		req := r.WithContext(ctx)

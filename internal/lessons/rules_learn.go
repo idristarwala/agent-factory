@@ -13,6 +13,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/redact"
 	"github.com/idristarwala/agent-factory/internal/steward"
@@ -715,7 +716,7 @@ func (s *Service) StartLearning(domainID, actorID string) error {
 		return s.Host.Refuse("Rules", "the steward needs a model; connect a provider first")
 	}
 	go func() {
-		if _, err := s.LearnRulesNow(context.Background(), domainID, true); err != nil {
+		if _, err := s.LearnRulesNow(obs.WithDomain(s.Host.CallContext(""), domainID), domainID, true); err != nil {
 			slog.Error("rule learning failed", "domain", domainID, "err", err)
 		}
 	}()

@@ -16,6 +16,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/redact"
 )
@@ -245,11 +246,13 @@ func (r *run) start(work func(context.Context) error) (model.SwarmBuild, error) 
 		return r.build, r.saveErr
 	}
 	begun := r.build
-	go func() { _, _ = r.finish(context.Background(), work) }()
+	go func() { _, _ = r.finish(r.host.TraceContext(), work) }()
 	return begun, nil
 }
 
 func (r *run) finish(ctx context.Context, work func(context.Context) error) (model.SwarmBuild, error) {
+	ctx, span := r.startTrace(ctx)
+	defer func() { r.endTrace(span) }()
 	ctx, r.budget = WithBudget(r.host.WithPictures(ctx), r.maySpend, r.host.CallCost)
 	defer r.budget.Stop()
 	if r.build.Kind == "improve" {
@@ -349,11 +352,18 @@ type run struct {
 	checkTokens atomic.Int64
 	// tokenStopped is set when the token cap, not the spending limit, ended design work.
 	tokenStopped bool
+	// rounds traces the tries, one span each.
+	rounds obs.Series
 }
 
 // design drafts, loads, and tries designs until one gets every practice case
 // right or the rounds run out. It keeps the best one.
 func (r *run) design(ctx context.Context, feedback map[string]any) {
+	defer r.endRound()
+	r.tryDesigns(ctx, feedback)
+}
+
+func (r *run) tryDesigns(ctx context.Context, feedback map[string]any) {
 	for round := 1; round <= r.in.MaxRounds; round++ {
 		if ctx.Err() != nil {
 			r.build.Reason = r.stopWhy(ctx)
@@ -371,6 +381,7 @@ func (r *run) design(ctx context.Context, feedback map[string]any) {
 			return
 		}
 		r.step(fmt.Sprintf("Designing the agents, try %d of %d", round, r.in.MaxRounds))
+		ctx := r.startRound(ctx, round)
 		examples, _ := r.sides(r.practice, 0)
 		draft, tokens, err := r.askSteward(ctx, r.steward, r.in, examples, r.answers, r.fields, feedback)
 		r.budget.NewDesign()
@@ -657,7 +668,7 @@ func changeThatFailed(draft Draft, score PracticeScore, causes []string) map[str
 }
 
 // examine measures the best design on the held-back cases, as one agent and as a team.
-func (r *run) examine(ctx context.Context) {
+func (r *run) finalExam(ctx context.Context) {
 	r.build.Agents = append([]model.SpecialistTemplate{}, r.bestDraft.Agents...)
 	r.build.Assumptions = r.bestDraft.Assumptions
 	// A person's rule about who checks a case decides over the score.

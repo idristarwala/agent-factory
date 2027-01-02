@@ -56,8 +56,8 @@ func (l *Local) Head(_ context.Context, id string) (model.DurableStream, error) 
 	return *rec, nil
 }
 
-func (l *Local) Append(_ context.Context, id string, body []byte, opts model.StreamAppend) (model.StreamAppendResult, error) {
-	if _, err := l.Ensure(context.Background(), id, DefaultContentType); err != nil {
+func (l *Local) Append(ctx context.Context, id string, body []byte, opts model.StreamAppend) (model.StreamAppendResult, error) {
+	if _, err := l.Ensure(ctx, id, DefaultContentType); err != nil {
 		return model.StreamAppendResult{}, err
 	}
 	result, err := l.Store.AppendStream(id, body, opts)
@@ -67,8 +67,8 @@ func (l *Local) Append(_ context.Context, id string, body []byte, opts model.Str
 	return result, err
 }
 
-func (l *Local) Read(_ context.Context, id, offset string, limit int) (ReadResult, error) {
-	stream, err := l.Head(context.Background(), id)
+func (l *Local) Read(ctx context.Context, id, offset string, limit int) (ReadResult, error) {
+	stream, err := l.Head(ctx, id)
 	if err != nil {
 		return ReadResult{}, err
 	}

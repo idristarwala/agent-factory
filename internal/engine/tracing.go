@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 
+	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/obs"
 )
 
@@ -13,8 +14,17 @@ func (f *Factory) baseContext() context.Context {
 	if f.Store == nil {
 		return ctx
 	}
+	if f.build != nil && obs.Tenant(ctx) != "" {
+		// A throwaway factory has its own store. Its spans belong to the tenant
+		// that asked for the build.
+		return ctx
+	}
 	return obs.WithTenant(ctx, f.Store.CurrentTenant())
 }
+
+// gradedContext is baseContext for answers that are scored against a known
+// result. Their content never reaches a trace backend.
+func (f *Factory) gradedContext() context.Context { return obs.WithoutContent(f.baseContext()) }
 
 // domainContext is baseContext for work on one domain.
 func (f *Factory) domainContext(domainID string) context.Context {
@@ -59,4 +69,108 @@ func (f *Factory) step(caseID, name string, opts ...obs.StartOption) (context.Co
 func endStep(span *obs.Span, err error) {
 	span.FailErr(err)
 	span.End()
+}
+
+// traced runs one step of a case in its own span.
+func traced[T any](f *Factory, caseID, name string, run func(*obs.Span) (T, error)) (out T, err error) {
+	_, span := f.step(caseID, name)
+	defer func() { endStep(span, err) }()
+	return run(span)
+}
+
+// admitCase starts the trace of a case. The case keeps the admit span as its
+// parent, so later work joins the same trace on any machine.
+func (f *Factory) admitCase(in AdmitOptions) (model.Case, error) {
+	return f.admitCaseIn(f.baseContext(), in)
+}
+
+// admitLinked starts a case in a trace of its own, with a link to the work that
+// caused it.
+func (f *Factory) admitLinked(from context.Context, reason string, in AdmitOptions) (model.Case, error) {
+	return f.admitCaseIn(obs.NewRoot(f.baseContext(), ""), in, obs.WithLink(obs.Traceparent(from), reason))
+}
+
+func (f *Factory) admitCaseIn(ctx context.Context, in AdmitOptions, opts ...obs.StartOption) (c model.Case, err error) {
+	_, span := obs.Start(obs.WithDomain(ctx, in.DomainID), "case.admit", opts...)
+	defer func() { endStep(span, err) }()
+	in.Traceparent = span.Traceparent()
+	if _, stale := in.Metadata["traceparent"]; stale {
+		metadata := make(map[string]any, len(in.Metadata))
+		for key, value := range in.Metadata {
+			metadata[key] = value
+		}
+		metadata["traceparent"] = in.Traceparent
+		in.Metadata = metadata
+	}
+	c, err = f.observeSvc().AdmitCase(in)
+	span.Set("case_id", c.ID)
+	return c, err
+}
+
+func (f *Factory) caseOfProposal(id string) string {
+	prop, err := f.getProposal(id)
+	if err != nil {
+		return ""
+	}
+	return prop.CaseID
+}
+
+func (f *Factory) caseOfAction(id string) string {
+	action, err := f.getAction(id)
+	if err != nil {
+		return ""
+	}
+	return action.CaseID
+}
+
+func (f *Factory) caseOfPreview(id string) string {
+	return f.caseOfStored("preview", id)
+}
+
+func (f *Factory) caseOfAuthorization(id string) string {
+	return f.caseOfStored("authorization", id)
+}
+
+// caseOfStored finds the case behind a record that names only its action.
+func (f *Factory) caseOfStored(kind, id string) string {
+	raw, err := f.Store.Get(kind, id)
+	if err != nil || raw == nil {
+		return ""
+	}
+	actionID, _ := raw["action_id"].(string)
+	return f.caseOfAction(actionID)
+}
+
+func traceApproval(span *obs.Span, by string, standing bool, status string) {
+	if standing {
+		by = "standing_permission"
+	}
+	span.Set("agent_factory.approval.by", by)
+	span.Set("agent_factory.approval.automatic", standing)
+	if status != "" {
+		span.Set("agent_factory.approval.status", status)
+	}
+}
+
+func traceDecision(span *obs.Span, dec model.Decision, standingID string) {
+	traceApproval(span, "human", standingID != "", "")
+	span.Set("agent_factory.decision.verdict", dec.Verdict)
+	obs.Score(span, "decision", "answer_accepted", dec.Verdict == "accept", dec.Verdict)
+}
+
+func traceDone(span *obs.Span, done model.DoneEvaluation) {
+	span.Set("agent_factory.done.status", done.Status)
+	span.Set("agent_factory.done.attempt", done.Attempt)
+	obs.Score(span, "done_contract", "case_done", done.Passed, done.Status)
+}
+
+func traceChecks(span *obs.Span, results []model.CheckResult) {
+	held := 0
+	for _, result := range results {
+		if result.Finding != model.CheckPassed {
+			held++
+		}
+	}
+	span.Set("agent_factory.checks.run", len(results))
+	span.Set("agent_factory.checks.held", held)
 }

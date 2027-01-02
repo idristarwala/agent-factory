@@ -1,7 +1,6 @@
 package governance
 
 import (
-	"context"
 	"fmt"
 	"log/slog"
 	"math"
@@ -223,5 +222,3 @@ func usageFields(u providers.Usage) map[string]any {
 		"total_tokens":      u.TotalTokens,
 	}
 }
-
-func liveContext() context.Context { return context.Background() }

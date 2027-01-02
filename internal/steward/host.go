@@ -28,6 +28,8 @@ type Host interface {
 	RequireBuilder(actorID, op string) error
 	Person(id string) (model.Person, error)
 	StewardProvider() providers.Provider
+	// TraceContext carries the trace of the request behind a background build.
+	TraceContext() context.Context
 	GetDomain(id string) (model.Domain, error)
 	Save(kind, id string, value any) error
 	Get(kind, id string) (map[string]any, error)

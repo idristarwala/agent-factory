@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/streams"
 )
 
@@ -44,31 +45,35 @@ func (f *Factory) StreamsBackend() streams.Backend {
 
 func (f *Factory) EnsureStream(id string) {
 	f.initStreams()
-	_, _ = f.Streams.Ensure(context.Background(), id, streams.DefaultContentType)
+	_, _ = f.Streams.Ensure(f.baseContext(), id, streams.DefaultContentType)
 }
 
 func (f *Factory) ensureCoreStreams() {
 	f.initStreams()
-	_, _ = f.Streams.Ensure(context.Background(), streamEvents, streams.DefaultContentType)
+	_, _ = f.Streams.Ensure(f.baseContext(), streamEvents, streams.DefaultContentType)
 }
 
 func (f *Factory) appendStreamJSON(streamID string, payload map[string]any) {
+	f.appendStream(f.baseContext(), streamID, payload)
+}
+
+func (f *Factory) appendStream(ctx context.Context, streamID string, payload map[string]any) {
 	f.initStreams()
-	if _, err := f.Streams.Ensure(context.Background(), streamID, streams.DefaultContentType); err != nil {
+	if _, err := f.Streams.Ensure(ctx, streamID, streams.DefaultContentType); err != nil {
 		return
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return
 	}
-	_, _ = f.Streams.Append(context.Background(), streamID, raw, model.StreamAppend{At: f.Clock.NowISO()})
+	_, _ = f.Streams.Append(ctx, streamID, raw, model.StreamAppend{At: f.Clock.NowISO()})
 }
 
 func (f *Factory) closeCaseStream(caseID string) {
 	f.initStreams()
 	id := StreamCaseID(caseID)
-	_, _ = f.Streams.Ensure(context.Background(), id, streams.DefaultContentType)
-	_ = f.Streams.CloseStream(context.Background(), id)
+	_, _ = f.Streams.Ensure(f.baseContext(), id, streams.DefaultContentType)
+	_ = f.Streams.CloseStream(f.baseContext(), id)
 }
 
 func (f *Factory) publishEventStreams(kind string, body map[string]any) {
@@ -76,12 +81,18 @@ func (f *Factory) publishEventStreams(kind string, body map[string]any) {
 	for k, v := range body {
 		payload[k] = v
 	}
-	f.appendStreamJSON(streamEvents, payload)
-	if domainID, _ := body["domain_id"].(string); domainID != "" {
-		f.appendStreamJSON(StreamDomainEventsID(domainID), payload)
+	caseID, _ := body["case_id"].(string)
+	ctx, span := f.startPublish(kind, caseID)
+	defer span.End()
+	if trace := obs.Carrier(ctx); len(trace) > 0 {
+		payload["trace"] = trace
 	}
-	if caseID, _ := body["case_id"].(string); caseID != "" {
-		f.appendStreamJSON(StreamCaseID(caseID), payload)
+	f.appendStream(ctx, streamEvents, payload)
+	if domainID, _ := body["domain_id"].(string); domainID != "" {
+		f.appendStream(ctx, StreamDomainEventsID(domainID), payload)
+	}
+	if caseID != "" {
+		f.appendStream(ctx, StreamCaseID(caseID), payload)
 		if kind == "case_condition" {
 			cond := strings.TrimSpace(streamCondString(body["condition"]))
 			if cond == string(model.CaseCompleted) || cond == string(model.CaseFailed) || cond == string(model.CaseCancelled) || cond == string(model.CaseIncomplete) {
@@ -89,6 +100,21 @@ func (f *Factory) publishEventStreams(kind string, body map[string]any) {
 			}
 		}
 	}
+}
+
+// startPublish starts the producer span of one event. Readers of the stream link
+// to it. Events outside any trace get no span, so they never start one.
+func (f *Factory) startPublish(kind, caseID string) (context.Context, *obs.Span) {
+	ctx := obs.CaseContext(caseID)
+	if ctx == nil {
+		ctx = f.baseContext()
+	}
+	ctx = obs.Detach(ctx)
+	if obs.Traceparent(ctx) == "" {
+		return ctx, nil
+	}
+	return obs.Start(ctx, "streams.publish", obs.WithKind(obs.KindProducer), obs.WithAttrs(
+		"messaging.system", "agent_factory_streams", "messaging.operation.type", "send", "agent_factory.event.kind", kind))
 }
 
 func streamCondString(v any) string {

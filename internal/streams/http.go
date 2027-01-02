@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 )
 
 // HTTP is an optional Durable Streams client for a standalone server or Electric Cloud.
@@ -52,6 +53,7 @@ func (h *HTTP) do(ctx context.Context, method, rawURL string, body []byte, heade
 	if err != nil {
 		return nil, err
 	}
+	obs.InjectRequestBaggage(req)
 	if h.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+h.APIKey)
 	}
@@ -170,6 +172,7 @@ func (h *HTTP) Wait(ctx context.Context, id, offset string, timeout time.Duratio
 	if err != nil {
 		return ReadResult{}, err
 	}
+	obs.InjectRequestBaggage(req)
 	if h.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+h.APIKey)
 	}

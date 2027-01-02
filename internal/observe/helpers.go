@@ -7,6 +7,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/governance"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/steward"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
@@ -38,7 +39,10 @@ func stringFromMap(in map[string]any, key string) string {
 	return s
 }
 
-func liveContext() context.Context { return context.Background() }
+// caseContext is the running step of the case, without its cancellation.
+func (s *Service) caseContext(caseID string) context.Context {
+	return obs.Detach(s.Host.CallContext(caseID))
+}
 
 func domainGovernanceMode(d model.Domain) string { return governance.DomainGovernanceMode(d) }
 

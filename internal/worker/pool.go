@@ -87,7 +87,7 @@ func (p *Pool) loop(ctx context.Context, n int) {
 			jobCtx = c
 			jobCtx = obs.WithWork(jobCtx, item.ID, item.CaseID)
 		}
-		jobCtx, span := obs.Start(jobCtx, "work.advance")
+		jobCtx, span := p.startWork(jobCtx, item)
 		p.Factory.NoteClaim(item.CaseID, item.ID)
 		p.Factory.BindWorkContext(item.CaseID, jobCtx)
 		stopHB := make(chan struct{})
@@ -118,6 +118,7 @@ func (p *Pool) loop(ctx context.Context, n int) {
 		_, err = p.Factory.AdvanceCaseFenced(item.CaseID, item.ID, item.FencingToken)
 		close(stopHB)
 		hb.Wait()
+		span.FailErr(err)
 		span.End()
 		p.Factory.UnbindWorkContext(item.CaseID)
 		cancelJob()
