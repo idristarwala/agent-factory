@@ -3,8 +3,11 @@ package decide
 import (
 	"database/sql"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/idristarwala/agent-factory/internal/confine"
 	"github.com/idristarwala/agent-factory/internal/done"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -58,8 +61,31 @@ func (s *Service) caseMetrics(c model.Case) map[string]float64 {
 	return metrics
 }
 
-func (s *Service) artifactRoot(d model.Domain) string {
-	return strings.TrimSpace(d.DomainDir)
+// ArtifactRootEnv names the directory that holds files for artifact checks.
+const ArtifactRootEnv = "AGENT_FACTORY_ARTIFACT_ROOT"
+
+// ArtifactDir is the only directory an artifact check for one case or
+// investigation may read: <root>/default/<kind>/<id>, or
+// <root>/tenants/<tenant>/<kind>/<id> for a named tenant. It returns "" when a
+// part is not a safe path segment, and the check then fails.
+func ArtifactDir(tenantID, subjectKind, subjectID string) string {
+	root := strings.TrimSpace(os.Getenv(ArtifactRootEnv))
+	if root == "" {
+		root = filepath.Join(".agent-factory", "artifacts")
+	}
+	for _, part := range []string{subjectKind, subjectID} {
+		if confine.SafeSegment(part) != nil || part == "." {
+			return ""
+		}
+	}
+	scope := "default"
+	if tenantID != "" {
+		if confine.SafeSegment(tenantID) != nil || tenantID == "." {
+			return ""
+		}
+		scope = filepath.Join("tenants", tenantID)
+	}
+	return filepath.Join(root, scope, subjectKind, subjectID)
 }
 
 // EvaluateCaseDone runs the declared checks for a case without changing completion by itself.
@@ -100,7 +126,7 @@ func (s *Service) evaluateCaseDone(c model.Case, d model.Domain) (model.DoneEval
 	}
 	eval.ContractHash = normalized.Hash
 	eval.Results = done.Evaluate(normalized, done.Context{
-		Metrics: s.caseMetrics(c), ArtifactRoot: s.artifactRoot(d), Now: now,
+		Metrics: s.caseMetrics(c), ArtifactRoot: ArtifactDir(eval.TenantID, eval.SubjectKind, eval.SubjectID), Now: now,
 	})
 	eval.Passed = done.AllPassed(eval.Results)
 	if eval.Passed {
@@ -235,7 +261,7 @@ func (s *Service) finishInvestigationDone(run model.InvestigationRun) (model.Inv
 		metrics["no_pattern"] = 1
 	}
 	eval.ContractHash = normalized.Hash
-	eval.Results = done.Evaluate(normalized, done.Context{Metrics: metrics, ArtifactRoot: s.artifactRoot(d), Now: now})
+	eval.Results = done.Evaluate(normalized, done.Context{Metrics: metrics, ArtifactRoot: ArtifactDir(eval.TenantID, eval.SubjectKind, eval.SubjectID), Now: now})
 	eval.Passed = done.AllPassed(eval.Results)
 	if eval.Passed {
 		eval.Status = model.DoneStatusPassed
