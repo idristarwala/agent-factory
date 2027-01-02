@@ -3,9 +3,11 @@ package checks
 import (
 	"context"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -102,16 +104,16 @@ func ApplyToolResultGuardrail(ctx context.Context, cfg InjectionConfig, toolName
 		if judge == nil {
 			return failClosed(verdict, cfg, "judge is enabled but unavailable")
 		}
+		sample, ok := judgeSample(text, cfg.MaxJudgeChars)
+		if !ok {
+			return failClosed(verdict, cfg, "matches do not fit in max_judge_chars")
+		}
 		if ctx == nil {
 			ctx = context.Background()
 		}
 		timeout := time.Duration(cfg.TimeoutMS) * time.Millisecond
 		jctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		sample := text
-		if cfg.MaxJudgeChars > 0 && len(sample) > cfg.MaxJudgeChars {
-			sample = sample[:cfg.MaxJudgeChars]
-		}
 		active, err := judge(jctx, toolName, sample, hits)
 		// On a busy machine the context can learn late that its time is up, so
 		// the clock decides too. The caller's own deadline may come first.
@@ -137,6 +139,58 @@ func ApplyToolResultGuardrail(ctx context.Context, cfg InjectionConfig, toolName
 		verdict.Judge = "active"
 	}
 	return applyInjectionAction(verdict, cfg)
+}
+
+const (
+	// minJudgeContext is the least text the judge sees on each side of a match.
+	// Less than this cannot show whether the match is a quotation.
+	minJudgeContext = 40
+	judgeGap        = "\n[...]\n"
+)
+
+// judgeSample returns what the judge reads: the whole text when it fits in
+// limit, otherwise every Stage 1 match with the text around it. It reports
+// false when the matches do not all fit, because one judgment then cannot
+// cover the text.
+func judgeSample(text string, limit int) (string, bool) {
+	if len(text) <= limit {
+		return text, true
+	}
+	var spans [][]int
+	matched := 0
+	for _, pat := range injectionPatterns {
+		for _, loc := range pat.re.FindAllStringIndex(text, -1) {
+			spans = append(spans, loc)
+			matched += loc[1] - loc[0]
+		}
+	}
+	if len(spans) == 0 {
+		return "", false
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
+	margin := (limit - matched - len(spans)*len(judgeGap)) / (2 * len(spans))
+	if margin < minJudgeContext {
+		return "", false
+	}
+	var b strings.Builder
+	end := 0
+	for i, span := range spans {
+		from, to := max(span[0]-margin, 0), min(span[1]+margin, len(text))
+		for from < len(text) && !utf8.RuneStart(text[from]) {
+			from++
+		}
+		for to < len(text) && !utf8.RuneStart(text[to]) {
+			to--
+		}
+		if i > 0 && from > end {
+			b.WriteString(judgeGap)
+		}
+		if from = max(from, end); to > from {
+			b.WriteString(text[from:to])
+			end = to
+		}
+	}
+	return b.String(), true
 }
 
 func failClosed(verdict InjectionVerdict, cfg InjectionConfig, reason string) InjectionVerdict {

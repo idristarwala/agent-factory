@@ -284,55 +284,71 @@ func matchTriageRule(rule model.TriageRule, item map[string]any) bool {
 	return false
 }
 
+// sqlKeepsItem runs the stage query on a table with this one item. The item is
+// kept when the query returns a row.
 func sqlKeepsItem(query string, item map[string]any) (bool, error) {
+	if err := singleSelect(query); err != nil {
+		return false, err
+	}
 	keep, err := sqlKeepsItemColumns(query, item)
 	if err == nil {
 		return keep, nil
 	}
-	db, openErr := sql.Open("sqlite", "file:"+ids.New("triagesql")+"?mode=memory")
-	if openErr != nil {
-		return false, openErr
-	}
-	defer db.Close()
-	if _, execErr := db.Exec(`CREATE TABLE items (id TEXT, body TEXT)`); execErr != nil {
-		return false, execErr
-	}
 	raw, _ := json.Marshal(item)
-	id := triageItemID(item)
-	if _, execErr := db.Exec(`INSERT INTO items(id, body) VALUES (?, ?)`, id, string(raw)); execErr != nil {
-		return false, execErr
-	}
-	rows, queryErr := db.Query(query)
-	if queryErr != nil {
+	keep, bodyErr := queryItem(query, []string{"id TEXT", "body TEXT"}, []any{triageItemID(item), string(raw)})
+	if bodyErr != nil {
 		return false, err
 	}
-	defer rows.Close()
-	return rows.Next(), rows.Err()
+	return keep, nil
 }
 
 func sqlKeepsItemColumns(query string, item map[string]any) (bool, error) {
-	db, err := sql.Open("sqlite", "file:"+ids.New("triagecols")+"?mode=memory")
-	if err != nil {
-		return false, err
-	}
-	defer db.Close()
 	cols := []string{"id TEXT"}
 	args := []any{triageItemID(item)}
-	placeholders := []string{"?"}
-	names := []string{"id"}
 	for key, value := range item {
 		if !safeSQLIdent(key) || key == "id" {
 			continue
 		}
-		cols = append(cols, key+" TEXT")
-		names = append(names, key)
-		placeholders = append(placeholders, "?")
-		args = append(args, fmt.Sprint(value))
+		column, arg := triageColumn(value)
+		cols = append(cols, key+" "+column)
+		args = append(args, arg)
 	}
+	return queryItem(query, cols, args)
+}
+
+// triageColumn keeps numbers numeric, so 20 is less than 100. Text stays text
+// even when it looks like a number, because codes such as 007 must not change.
+func triageColumn(value any) (string, any) {
+	switch v := value.(type) {
+	case nil:
+		return "TEXT", nil
+	case json.Number:
+		return "NUMERIC", v.String()
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, float32, float64:
+		return "NUMERIC", v
+	default:
+		return "TEXT", fmt.Sprint(v)
+	}
+}
+
+// queryItem reports whether the query returns a row from a table named items
+// that holds one row. The connection refuses writes before the query runs.
+func queryItem(query string, cols []string, args []any) (bool, error) {
+	db, err := sql.Open("sqlite", "file:"+ids.New("triagesql")+"?mode=memory")
+	if err != nil {
+		return false, err
+	}
+	defer db.Close()
+	// Each connection has its own memory database and its own query_only flag.
+	db.SetMaxOpenConns(1)
 	if _, err := db.Exec(`CREATE TABLE items (` + strings.Join(cols, ",") + `)`); err != nil {
 		return false, err
 	}
-	if _, err := db.Exec(`INSERT INTO items(`+strings.Join(names, ",")+`) VALUES (`+strings.Join(placeholders, ",")+`)`, args...); err != nil {
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")
+	if _, err := db.Exec(`INSERT INTO items VALUES (`+marks+`)`, args...); err != nil {
+		return false, err
+	}
+	if _, err := db.Exec(`PRAGMA query_only = ON`); err != nil {
 		return false, err
 	}
 	rows, err := db.Query(query)
@@ -341,6 +357,59 @@ func sqlKeepsItemColumns(query string, item map[string]any) (bool, error) {
 	}
 	defer rows.Close()
 	return rows.Next(), rows.Err()
+}
+
+// singleSelect refuses anything but one SELECT or WITH statement. It skips
+// strings, quoted names and comments, so a semicolon inside them is allowed and
+// one hidden behind them is not.
+func singleSelect(query string) error {
+	first, ended := "", false
+	for i := 0; i < len(query); {
+		c := query[i]
+		end := i + 1
+		switch {
+		case strings.HasPrefix(query[i:], "--"):
+			i = skipPast(query, i+2, "\n")
+			continue
+		case strings.HasPrefix(query[i:], "/*"):
+			i = skipPast(query, i+2, "*/")
+			continue
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f':
+			i++
+			continue
+		case c == ';':
+			ended = true
+			i++
+			continue
+		case c == '\'' || c == '"' || c == '`':
+			end = skipPast(query, i+1, string(c))
+		case c == '[':
+			end = skipPast(query, i+1, "]")
+		default:
+			for end < len(query) && safeSQLIdent(query[i:end+1]) {
+				end++
+			}
+		}
+		if ended {
+			return fmt.Errorf("triage sql must be a single statement")
+		}
+		if first == "" {
+			first = strings.ToLower(query[i:end])
+		}
+		i = end
+	}
+	if first != "select" && first != "with" {
+		return fmt.Errorf("triage sql must be a SELECT query")
+	}
+	return nil
+}
+
+// skipPast returns the index after the next mark, or the end of the text.
+func skipPast(text string, from int, mark string) int {
+	if at := strings.Index(text[from:], mark); at >= 0 {
+		return from + at + len(mark)
+	}
+	return len(text)
 }
 
 func safeSQLIdent(name string) bool {
@@ -379,20 +448,12 @@ func starlarkKeepsItem(script string, item map[string]any) (bool, error) {
 }
 
 func (s *Service) labelTriageItem(d model.Domain, cascade *model.TriageCascade, stage model.TriageStage, item map[string]any) (string, int, error) {
-	if label := fixtureTriageLabel(stage, item); label != "" {
-		return label, 8, nil
-	}
 	provider := s.Host.Provider()
 	if provider == nil {
 		provider = providers.NewOffline()
 	}
 	if provider.Name() == "offline" {
-		if junk, ok := item["junk"].(bool); ok && junk {
-			return "junk", 8, nil
-		}
-		if label, ok := item["label"].(string); ok && label != "" {
-			return label, 8, nil
-		}
+		// Without a model nothing is judged, so every item is kept.
 		return "keep", 8, nil
 	}
 	modelName := stage.Model
@@ -403,16 +464,29 @@ func (s *Service) labelTriageItem(d model.Domain, cascade *model.TriageCascade, 
 		modelName = cascade.StrongModel
 	}
 	req := providers.Request{
-		Purpose:      "triage",
-		Instructions: "Label the item as keep, junk, or unsettled. Reply with the label only.",
-		Snapshot:     map[string]any{"item": item, "stage": stage.Kind, "model": modelName, "domain_id": d.ID},
-		MaxTokens:    32,
+		Model:          modelName,
+		Purpose:        providers.PurposeTriage,
+		Instructions:   "Label the item as keep, junk, or unsettled.",
+		Snapshot:       map[string]any{"item": item, "stage": stage.Kind, "domain_id": d.ID},
+		MaxTokens:      64,
+		JSONSchemaName: "triage_label",
+		JSONSchema: map[string]any{
+			"type": "object", "additionalProperties": false, "required": []string{"label"},
+			"properties": map[string]any{"label": map[string]any{"type": "string"}},
+		},
 	}
 	resp, err := provider.Complete(context.Background(), req)
 	if err != nil {
 		return "", 0, err
 	}
+	if resp.Failed {
+		return "", 0, fmt.Errorf("triage model failed: %s", resp.FailureReason)
+	}
 	label := strings.TrimSpace(resp.Text)
+	if resp.Parsed != nil {
+		label, _ = resp.Parsed["label"].(string)
+		label = strings.TrimSpace(label)
+	}
 	if label == "" {
 		label = "unsettled"
 	}
@@ -421,33 +495,6 @@ func (s *Service) labelTriageItem(d model.Domain, cascade *model.TriageCascade, 
 		tokens = resp.Usage.PromptTokens + resp.Usage.CompletionTokens
 	}
 	return label, tokens, nil
-}
-
-func fixtureTriageLabel(stage model.TriageStage, item map[string]any) string {
-	keys := []string{stage.Kind + "_label", stage.ID + "_label"}
-	if stage.Kind == model.TriageStageCheapModel {
-		keys = append(keys, "cheap_label")
-	}
-	if stage.Kind == model.TriageStageStrongModel {
-		keys = append(keys, "strong_label")
-	}
-	for _, key := range keys {
-		if v, ok := item[key]; ok {
-			text := strings.TrimSpace(fmt.Sprint(v))
-			if text != "" && text != "<nil>" {
-				return text
-			}
-		}
-	}
-	if labels, ok := item["triage_labels"].(map[string]any); ok {
-		if v, ok := labels[stage.Kind]; ok {
-			return strings.TrimSpace(fmt.Sprint(v))
-		}
-		if v, ok := labels[stage.ID]; ok {
-			return strings.TrimSpace(fmt.Sprint(v))
-		}
-	}
-	return ""
 }
 
 func classifyModelLabel(stage model.TriageStage, label string) (string, string) {

@@ -234,7 +234,7 @@ func canonicalFieldVerdict(verdict string) string {
 func checkContext(prop model.Proposal, c model.Case, facts []model.Evidence) checks.Context {
 	evidence := map[string]any{}
 	for _, fact := range facts {
-		if fact.Status == model.EvidencePresent {
+		if fact.Status == model.EvidencePresent && fact.Sensitivity != model.SensitivitySecret {
 			evidence[fact.Name] = fact.Value
 		}
 	}
@@ -249,7 +249,12 @@ func checkContext(prop model.Proposal, c model.Case, facts []model.Evidence) che
 	}
 	predFacts := make([]predicate.Fact, 0, len(facts))
 	for _, fact := range facts {
-		predFacts = append(predFacts, predicate.Fact{Name: fact.Name, Status: string(fact.Status), Value: fact.Value, Secret: fact.Sensitivity == model.SensitivitySecret})
+		pf := predicate.Fact{Name: fact.Name, Status: string(fact.Status), Value: fact.Value}
+		if fact.Sensitivity == model.SensitivitySecret {
+			// A check may ask whether a secret is there, never what it is.
+			pf.Secret, pf.Value = true, nil
+		}
+		predFacts = append(predFacts, pf)
 	}
 	return checks.Context{Answer: prop.Answer, Fields: fieldMapFromProposal(prop), Input: input, Evidence: evidence, Facts: predFacts}
 }
