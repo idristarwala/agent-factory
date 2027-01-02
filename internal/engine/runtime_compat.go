@@ -234,6 +234,10 @@ func (h factoryRuntimeHost) SentActions() ([]model.Action, error) {
 	return store.FindTyped[model.Action](h.f.Store, "action", "state", string(model.ActionSent))
 }
 
+func (h factoryRuntimeHost) InterruptAction(actionID string, receipt model.Receipt) error {
+	return h.f.Store.InterruptAction(actionID, receipt)
+}
+
 func (h factoryRuntimeHost) GetCase(id string) (model.Case, error) {
 	return h.f.getCase(id)
 }

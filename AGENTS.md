@@ -32,6 +32,7 @@ Claude, Grok, and Codex share this repository. Claude reviews Grok's pull reques
 
 **Handing over**
 
+- Before you ask for review, work through `.agents/skills/self-review/SKILL.md` on your full diff and write the result in the Handoff section. If you changed a benchmark, a fixture, or scoring, also follow `.agents/skills/benchmark-integrity/SKILL.md`.
 - To ask for review, run `make precheck` or `bash scripts/precheck.sh`, paste its summary, get CI green, mark the pull request ready, and comment `Ready for review: <full sha>`. Name the reviewer in the pull request: Claude for Grok's work, Grok for Claude's work. If Codex built the change, name Grok or Claude. After you fix review comments, comment `Ready for review: <full sha>` again on the new commit. No script or workflow depends on the `gemini-review` label, so do not add it. The request for review is that comment.
 - If you stop early, push your work, leave the pull request in draft, and update its Handoff section with what is done, what is left, and what failed. Then comment `Released by <agent>` on the issue.
 - Take over another agent's branch only after that release comment or when Idris says so. Read the Handoff section first.
@@ -49,6 +50,8 @@ Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Nobody
 - Any building agent (Claude, Grok, Codex) may merge when required CI is green, no review thread is unresolved, and the latest commit has the other agent's `Review by <Claude|Grok> at <commit>: ready to merge` comment. Nobody merges a pull request they reviewed. GitHub merge queues are not available for this personal-account repository, so direct merging continues.
 
 ## Invariants
+
+`docs/agents/invariants.md` names the check for each line. Run them with `go run scripts/check_deps.go` and `go test ./tools/invariantlint`.
 
 - Evidence states stay distinct: `present`, `absent`, `unknown`, `failed`. Never treat `unknown` or `failed` as `absent`.
 - Snapshots and configurations are immutable versions. A proposal names exactly one configuration.
@@ -128,6 +131,7 @@ Hashed UI bundles are not committed. Git keeps `internal/webui/dist/placeholder.
 | Review queues, decisions, outside actions | `docs/agents/review-and-actions.md` |
 | Specialists, swarms, verifiers | `docs/agents/specialists.md` |
 | Decision memory, virtual memory, wiki | `docs/agents/memory.md` |
+| Anything an invariant covers, or the linter itself | `docs/agents/invariants.md` |
 | Pattern discovery and findings | `docs/agents/discovery.md` |
 | Scoring, Prove It, forecasting, benchmarks | `docs/agents/evaluation.md` |
 | Workers, storage, streams, metrics | `docs/agents/operations.md` |

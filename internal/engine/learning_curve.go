@@ -291,6 +291,7 @@ func (f *Factory) openCurveCopy(dsn, name string, frozen bool, dataset string) (
 	min := 0.0
 	goal := "Forecast retail inventory demand"
 	if strings.Contains(dataset, "gefcom") || strings.Contains(dataset, "energy") {
+		//invariant:allow domainnames -- the goal text for one benchmark dataset
 		goal = "Forecast energy load"
 	}
 	d, _, err := fac.Define(DefineInput{

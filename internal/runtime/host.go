@@ -84,6 +84,8 @@ type Host interface {
 	WorkFenceMatches(workID, token string) (bool, error)
 	PendingDeferred(caseID string) bool
 	SentActions() ([]model.Action, error)
+	// InterruptAction marks an action that is still "sent" as unknown, with its receipt.
+	InterruptAction(actionID string, receipt model.Receipt) error
 
 	GetCase(id string) (model.Case, error)
 	GetDomain(id string) (model.Domain, error)
