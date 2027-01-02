@@ -321,7 +321,7 @@ func (r *Runner) runToolLoopResume(ctx context.Context, caseID string, d model.D
 		} else {
 			resp, err = r.CompleteTurnWithFallback(c, d, req)
 			if err != nil {
-				return LoopOutcome{Usage: usage, Traces: traces}, err
+				return LoopOutcome{Usage: addProviderUsage(usage, resp.Usage), Traces: traces, LastCall: resp.Usage}, err
 			}
 			_ = r.SaveCheckpoint(c.ID, runID, turn, 1000+llmStep, "llm", CheckpointFromResponse(resp))
 		}

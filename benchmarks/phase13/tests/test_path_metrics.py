@@ -55,6 +55,31 @@ class PathMetricsTests(unittest.TestCase):
         self.assertEqual(len(grouped["model_plan"]), 1)
         self.assertEqual(len(grouped["pack_detector"]), 1)
 
+    def test_detector_baseline_is_scored_apart_from_the_agents(self) -> None:
+        gold = {"mechanism": "phantom_inventory", "slice": {"sku": "SKU-G1"}}
+        labels = {"patterns": [gold]}
+        planted = {"path": "hypothesis_loop", "confirmed": [], "detector_baseline": {"confirmed": [dict(gold, source="pack_detector")]}}
+        null = {"path": "hypothesis_loop", "confirmed": [], "detector_baseline": {"confirmed": []}}
+
+        def run(planted_result):
+            def fake_run(seal, discovery, holdout):
+                return planted_result if discovery else null
+
+            with unittest.mock.patch("harness.path_metrics.scenario_records", return_value=([{"sku": "SKU-G1"}], [], [], [], labels)), unittest.mock.patch(
+                "harness.path_metrics._run_discover", side_effect=fake_run
+            ):
+                return report(Path("/bin/true"))
+
+        summary = run(planted)
+        self.assertTrue(summary["detector_baseline_ran"])
+        self.assertEqual(summary["pack_detector_recall"], 1.0)
+        self.assertEqual(summary["model_plan_recall"], 0.0)
+        self.assertEqual(summary["by_path"]["hypothesis_loop"]["recall"], 0.0)
+        with self.assertRaises(RuntimeError):
+            run({"path": "hypothesis_loop", "confirmed": [dict(gold, source="pack_detector")]})
+        with self.assertRaises(RuntimeError):
+            run({"path": "hypothesis_loop", "confirmed": [], "detector_baseline": {"error": "script failed"}})
+
     def test_by_path_counts_planted_false_discoveries(self) -> None:
         labels = {"patterns": [{"mechanism": "phantom_inventory", "slice": {"sku": "SKU-G1"}}]}
         planted = {

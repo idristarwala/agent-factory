@@ -44,9 +44,12 @@ type SwarmBuild struct {
 	Team          *SwarmScore `json:"team,omitempty"`
 	// Previous is the replaced design's score on the same held-back cases.
 	Previous *SwarmScore `json:"previous,omitempty"`
-	// Baseline is the same-as-today score on held-back numeric cases that have a
-	// prior value. Cases with no prior value are left out.
+	// Baseline scores the simplest guess on the held-back numeric cases: today's
+	// value again, or the usual past value for a case that has no value for today.
 	Baseline *SwarmScore `json:"baseline,omitempty"`
+	// BaselineToday is how many of those cases had a value for today. Builds from
+	// before it was kept left the other cases out.
+	BaselineToday *int `json:"baseline_today,omitempty"`
 	// DesignRate, BaselineRate and Skill compare the design with that baseline
 	// on the same cases. Skill is 1 - designError/baselineError.
 	DesignRate   *float64 `json:"design_rate,omitempty"`
@@ -63,7 +66,7 @@ type SwarmBuild struct {
 	// MaxTokens is the token cap for this build. The spending limit remains the hard stop on money.
 	MaxTokens int `json:"max_tokens,omitempty"`
 	// GoalMet says whether enough held-back answers were right, more than one
-	// fixed answer would get, and a numeric design beat repeating today's value
+	// fixed answer would get, and a numeric design beat the simplest guess
 	// by MinSkill. It is empty when nothing was tested.
 	GoalMet *bool `json:"goal_met,omitempty"`
 	// AnswerChecks are the past answers the evidence contradicts, and what became of them.

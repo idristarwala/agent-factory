@@ -125,7 +125,7 @@ func (s *Service) completeArbiter(ctx context.Context, caseID string, provider p
 
 func (s *Service) settleArbiterCall(d model.Domain, provider providers.Provider, reservation string, fallback float64, usage providers.Usage, failed bool) error {
 	cost := usageCostModel(d, usage, fallback, providers.ModelOf(provider))
-	if failed && usage.TotalTokens == 0 && usage.PromptTokens == 0 && usage.CompletionTokens == 0 {
+	if failed && usage.Empty() {
 		cost = 0
 	}
 	if reservation == "" {

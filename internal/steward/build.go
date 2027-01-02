@@ -1393,7 +1393,7 @@ func (r *run) judge() string {
 		why = fmt.Sprintf("always answering %q would get %d of %d right", common, right, result.Total)
 	}
 	if result.Numbers > 0 {
-		if skillWhy := r.beatSameAsToday(*result); why == "" {
+		if skillWhy := r.beatSimplestGuess(*result); why == "" {
 			why = skillWhy
 		}
 	}
@@ -1402,20 +1402,23 @@ func (r *run) judge() string {
 	return why
 }
 
-// beatSameAsToday scores repeating today's value on the held-back numeric cases
-// and says why the design does not beat it. An empty reason means it does, or
-// that no case had a prior value to repeat.
-func (r *run) beatSameAsToday(result model.SwarmScore) string {
+// beatSimplestGuess scores the answers that take no work on the held-back numeric
+// cases: today's value again, or the usual past value where a case has no value
+// for today. It says why the design does not beat them. An empty reason means
+// that it does.
+func (r *run) beatSimplestGuess(result model.SwarmScore) string {
 	d := model.Domain{AnswerFields: r.fields}
 	if r.best != nil {
 		d.AnswerFields = r.best.AnswerFields
 		d.Scoring = r.best.Scoring
 	}
 	heldOut := r.casesForFinalTest()
-	baseline, compared := ScoreSameAsToday(d, heldOut)
+	simplest := simplestGuess(usable(r.practice, r.checks))
+	baseline, compared := scoreGuess(d, heldOut, simplest)
 	if compared == 0 {
-		return ""
+		return "the cases hold no earlier value and no past answer to compare the numbers with"
 	}
+	_, today := ScoreSameAsToday(d, heldOut)
 	minSkill := r.in.MinSkill
 	if minSkill == 0 {
 		minSkill = defaultMinSkill
@@ -1424,15 +1427,15 @@ func (r *run) beatSameAsToday(result model.SwarmScore) string {
 	if len(scored) == 0 {
 		scored = heldOut
 	}
-	designRate := closenessOn(result, scored, comparedScored(d, scored, r.checks))
+	designRate := closenessOn(result, scored, comparedScored(d, scored, r.checks, simplest))
 	baseRate := baseline.Rate()
 	skill := SkillOver(designRate, baseRate)
-	r.build.Baseline = &baseline
+	r.build.Baseline, r.build.BaselineToday = &baseline, &today
 	r.build.DesignRate, r.build.BaselineRate, r.build.Skill, r.build.MinSkill = &designRate, &baseRate, &skill, &minSkill
 	if skill+1e-12 >= minSkill {
 		return ""
 	}
-	return fmt.Sprintf("repeating today's value is %.0f%% close and the design is %.0f%% close, so the skill over that baseline is %.0f%% and the goal needs %.0f%%", math.Floor(100*baseRate), math.Floor(100*designRate), math.Floor(100*skill), 100*minSkill)
+	return fmt.Sprintf("%s is %.0f%% close and the design is %.0f%% close, so the skill over that baseline is %.0f%% and the goal needs %.0f%%", BaselineName(r.build), math.Floor(100*baseRate), math.Floor(100*designRate), math.Floor(100*skill), 100*minSkill)
 }
 
 // commonAnswer is the most frequent answer in practice, and how many held-back
@@ -1498,7 +1501,7 @@ func withBaseline(build model.SwarmBuild, text string) string {
 	if build.Skill != nil {
 		skill = *build.Skill
 	}
-	return fmt.Sprintf("%s; repeating today's value is %.1f%% close, skill %.1f%%", text, 100*base, 100*skill)
+	return fmt.Sprintf("%s; %s is %.1f%% close, skill %.1f%%", text, BaselineName(build), 100*base, 100*skill)
 }
 
 func trimMisses(misses []model.SwarmMiss) []model.SwarmMiss {

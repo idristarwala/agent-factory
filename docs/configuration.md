@@ -77,6 +77,8 @@ For each role, `AGENT_FACTORY_<ROLE>_` accepts the suffixes `PROVIDER`, `MODEL`,
 
 `Retry-After` is honored. If an answer is cut off, the request is retried once with twice the budget, then once more in a compact form. An answer that is still incomplete is refused, never stored.
 
+A provider can bill a request even when its answer never arrives, for example after a timeout. Such a request counts toward the spending limit: with the tokens of the retry that was answered, or else with the estimated prompt and the full completion budget. Requests that were refused, or that never left, cost nothing.
+
 Costs come from a built-in price list unless the domain sets `unit_costs`. The list includes lower prices for cached tokens and higher ones for cache writes and long prompts. `unit_costs` charge every prompt token the same.
 
 ## Storage

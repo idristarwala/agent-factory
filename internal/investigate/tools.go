@@ -8,6 +8,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/causal"
 	"github.com/idristarwala/agent-factory/internal/discovery"
+	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/rca"
 	"github.com/idristarwala/agent-factory/internal/timeseries"
 	"github.com/idristarwala/agent-factory/internal/worklimit"
@@ -112,7 +113,7 @@ type AgentLimits struct {
 // AfterCall returns the cost that should be recorded on the run.
 type Spend interface {
 	BeforeCall(estimateTokens int) error
-	AfterCall(tokens int, cost float64) (float64, error)
+	AfterCall(usage providers.Usage) (float64, error)
 }
 
 // Call runs one investigation tool. Every call is charged to the budget first.

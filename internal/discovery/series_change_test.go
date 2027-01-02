@@ -176,7 +176,7 @@ func TestSwingChangesAreRepeatedOnLaterRows(t *testing.T) {
 	}
 }
 
-func TestDetectorsAlsoRunWhenOnlyTheScanFoundSomething(t *testing.T) {
+func TestAClimbStaysAClimbBesideTheLevelCheckOfAPack(t *testing.T) {
 	vocab := model.PatternVocab{SliceKeys: []string{"site"}, Detectors: []model.PatternDetector{
 		{Mechanism: "regime_shift", GroupBy: []string{"site"}, Metric: "value", Rule: "mean_shift", Threshold: 5, MinRun: 6},
 	}}
@@ -187,8 +187,11 @@ func TestDetectorsAlsoRunWhenOnlyTheScanFoundSomething(t *testing.T) {
 		return value
 	})
 	step := seriesChanges(rows, vocab.SliceKeys, "value")
-	loop := &Loop{}
-	both := loop.AddPackDetectorFindings(t.Context(), model.Domain{PatternVocab: vocab}, Request{}, rows, step, "value", vocab.SliceKeys)
+	_, level, err := (&Loop{}).RunDetectorBaseline(t.Context(), model.Domain{PatternVocab: vocab}, Request{}, rows)
+	if err != nil || len(level) != 1 {
+		t.Fatalf("the pack's check must find the level: %v %#v", err, level)
+	}
+	both := append(level, step...)
 	if got := oneNamePerChange(both, rows, "value"); len(got) != 1 || got[0].Mechanism != "trend_shift" {
 		t.Fatalf("a climb stays a climb beside the pack's own level check: %#v", got)
 	}

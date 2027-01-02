@@ -27,11 +27,14 @@ type DiscoveryQueryPlan struct {
 	// SQLSchema is the discovery SQL layout. Holdout runs reuse it so an alias
 	// chosen during discovery still exists when a later partition omits a column.
 	SQLSchema SQLSchema `json:"-"`
-	// StopReason is set when the loop ends early: budget_exhausted or diminishing_returns.
-	StopReason string            `json:"stop_reason,omitempty"`
-	CostUSD    float64           `json:"cost_usd,omitempty"`
-	TokensUsed int               `json:"tokens_used,omitempty"`
-	Traces     []HypothesisTrace `json:"traces,omitempty"`
+	// StopReason says why the loop ended. See the Stop constants.
+	StopReason string `json:"stop_reason,omitempty"`
+	// HypothesesTested counts every comparison the run made or could have picked
+	// its findings from. False-discovery control uses it.
+	HypothesesTested int               `json:"hypotheses_tested,omitempty"`
+	CostUSD          float64           `json:"cost_usd,omitempty"`
+	TokensUsed       int               `json:"tokens_used,omitempty"`
+	Traces           []HypothesisTrace `json:"traces,omitempty"`
 }
 
 const discoveryStarlarkTemplate = `
@@ -123,6 +126,20 @@ def apply_rule(rule, items, metric, threshold, min_run):
             last /= float(len(rows) - split)
             delta = last - first
             if abs(delta) >= need:
+                # The level seldom moves in the middle, so look for where it did.
+                total = first * split + last * (len(rows) - split)
+                left = 0.0
+                best = -1.0
+                for i in range(1, len(rows)):
+                    left += rows[i - 1]["value"]
+                    if i < 4 or len(rows) - i < 4:
+                        continue
+                    gap = (total - left) / float(len(rows) - i) - left / float(i)
+                    score = gap * gap * i * (len(rows) - i)
+                    if score > best:
+                        best = score
+                        split = i
+                        delta = gap
                 hit = {"onset": stamp_of(rows[split]["row"]), "support": len(rows), "effect": delta}
     elif rule == "cluster_count":
         need = min_run
@@ -227,9 +244,10 @@ return result
 `
 
 func discoverySliceKeys(d model.Domain, req Request, records []map[string]any) []string {
-	keys := append([]string{}, d.PatternVocab.SliceKeys...)
+	// A pack can name columns that this data does not have.
+	keys := presentColumns(d.PatternVocab.SliceKeys, records)
 	if len(keys) == 0 {
-		keys = append(keys, req.GroupBy...)
+		keys = presentColumns(req.GroupBy, records)
 	}
 	if len(keys) == 0 {
 		keys = append(keys, req.PartitionBy...)
@@ -241,6 +259,25 @@ func discoverySliceKeys(d model.Domain, req Request, records []map[string]any) [
 		return keys
 	}
 	return uniqueNonEmpty(keys)
+}
+
+func presentColumns(names []string, records []map[string]any) []string {
+	out := []string{}
+	for _, name := range names {
+		for _, rec := range records {
+			if value, ok := recordField(rec, name); ok && value != nil {
+				out = append(out, name)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// fitsData reports whether a pack's words are about this data. A list of retail
+// mechanisms would only mislead an agent that looks at a hospital.
+func fitsData(vocab model.PatternVocab, records []map[string]any) bool {
+	return len(vocab.SliceKeys) == 0 || len(presentColumns(vocab.SliceKeys, records)) > 0
 }
 
 func InferCategoricalKeys(records []map[string]any) []string {
@@ -283,11 +320,6 @@ func inferMeasure(req Request, records []map[string]any, vocab model.PatternVoca
 	if vocab.DataMappings != nil {
 		if v := vocab.DataMappings["value"]; v != "" {
 			return v
-		}
-	}
-	for _, det := range vocab.Detectors {
-		if det.Metric != "" {
-			return det.Metric
 		}
 	}
 	// Nobody named a measure, so take the one with the strongest signal, and

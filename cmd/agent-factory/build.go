@@ -12,6 +12,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/steward"
 )
 
 type textList []string
@@ -222,7 +223,7 @@ func printBuild(out io.Writer, build model.SwarmBuild) {
 		baseline := 100 * (*build.BaselineRate)
 		skill := 100 * (*build.Skill)
 		need := 100 * (*build.MinSkill)
-		fmt.Fprintf(out, "Design %.1f%% close, repeating today's value %.1f%% close, skill %.1f%% (needs %.1f%%).\n", design, baseline, skill, need)
+		fmt.Fprintf(out, "Design %.1f%% close, %s %.1f%% close, skill %.1f%% (needs %.1f%%).\n", design, steward.BaselineName(build), baseline, skill, need)
 	}
 	if build.SpendingLimit > 0 {
 		fmt.Fprintf(out, "Spending limit: $%g.\n", build.SpendingLimit)

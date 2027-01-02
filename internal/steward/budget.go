@@ -233,9 +233,10 @@ func (p *paidProvider) Complete(ctx context.Context, req providers.Request) (pro
 	if err != nil {
 		return providers.Response{}, err
 	}
-	cost, worked := 0.0, false
-	// A call that failed for nothing says nothing about what the next one costs.
-	defer func() { p.budget.pay(p.kind, held, cost, worked || cost > 0) }()
+	cost, priced := 0.0, false
+	// A call that failed for nothing, or that was never answered, says nothing
+	// about what the next one costs.
+	defer func() { p.budget.pay(p.kind, held, cost, priced) }()
 	if ledger := p.budget.domain; ledger.Reserve != nil {
 		reservation, err := ledger.Reserve(held)
 		if err != nil && p.kind == CheckCalls {
@@ -254,7 +255,8 @@ func (p *paidProvider) Complete(ctx context.Context, req providers.Request) (pro
 	if p.budget.cost != nil {
 		cost = p.budget.cost(resp.Usage, p.Model())
 	}
-	worked = err == nil && !resp.Failed
+	worked := err == nil && !resp.Failed
+	priced = worked || cost > 0 && !resp.Usage.Unanswered()
 	return resp, err
 }
 

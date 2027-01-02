@@ -28,6 +28,9 @@ type ReplicationEvidence struct {
 	EventOver   bool
 	BeforeLevel float64
 	AfterLevel  float64
+	// Finding is set when the readings are computed, so a repeat measures the same
+	// thing.
+	Finding *discovery.Pattern
 }
 
 // PatternValidation is the stored holdout result a replication re-scores.
@@ -190,6 +193,9 @@ func (s *Service) RescoreDetectedPattern(domainID, subjectID string) (bool, floa
 		}
 	}
 	cand := detectedPattern{Slice: evidence.Slice, Mechanism: evidence.Mechanism, QueryKind: evidence.QueryKind, Query: evidence.Query, Measure: evidence.Measure, SliceKeys: keys, LevelShift: evidence.LevelShift, EventOver: evidence.EventOver, SQLSchema: evidence.SQLSchema, Effect: evidence.Effect, BeforeLevel: evidence.BeforeLevel, AfterLevel: evidence.AfterLevel}
+	if evidence.Finding != nil {
+		cand = *evidence.Finding
+	}
 	plan := candidateQueryPlan(cand, keys)
 	ok, _, err := s.Host.ReplicateDiscoveryHoldout(plan, cand, evidence.Holdout, d, InvestigationRequest{GroupBy: keys, Measures: []string{evidence.Measure}})
 	if err != nil || !ok {

@@ -19,7 +19,7 @@ Every entity, state, and transition named here exists in the code. For the reaso
 | Runtime | `internal/runtime` | Case advance, work leases, propose, the tool loop, deferred tools, and specialists |
 | Governance | `internal/governance` | Trust ladder, arbiter, approvals, rules, critic, and standing permissions |
 | Steward | `internal/steward` | BuildSwarm, ImproveSwarm, build budget, unseen cases |
-| Discovery | `internal/discovery` | Dataset comparison, detectors, profiling, and the bounded hypothesis loop |
+| Discovery | `internal/discovery` | Dataset comparison, profiling, the exploration loop, and the detector baseline |
 | Scorecard | `internal/scorecard` | Prove It scorecard build, verify, and publication checks |
 | Learning rules | `internal/learning` | Lesson transition table, conflict settlement, paired assessment |
 | Storage | `internal/store` | SQLite WAL by default; PostgreSQL when `DATABASE_URL` is a Postgres DSN |
@@ -250,7 +250,7 @@ sequenceDiagram
   Note over Engine,Store: Recover on restart moves sent to unknown and writes an unknown receipt
 ```
 
-The refusal rules are listed in [Safety properties](PROPERTIES.md). Decide refuses when checks have not run, the proposal is flagged, the snapshot is stale, or the actor lacks `decide`. Execute refuses a reused, void, or expired authorization, and voids the action when relied-on facts changed. Execute also refuses when the named action target is missing, and that refusal leaves the approval unused. Budget reservation is atomic: committed plus reserved never exceeds the domain spending limit.
+The refusal rules are listed in [Safety properties](PROPERTIES.md). Decide refuses when checks have not run, the proposal is flagged, the snapshot is stale, or the actor lacks `decide`. Execute refuses a reused, void, or expired authorization, and voids the action when relied-on facts changed. Execute also refuses when the named action target is missing, and that refusal leaves the approval unused. Budget reservation is atomic: committed plus reserved never exceeds the domain spending limit. A process renews its holds while it runs. Ten minutes after it stops, the next start or reservation books them as spent.
 
 Propose pins exactly one configuration. If the caller omits `configuration_id`, the domain's current configuration is used. The worker role answers. Offline domains may answer from `offline_rules` when the worker provider is offline. Active lessons and on-trial lessons scoped to the case can change the answer. Multi-field proposals keep each field's reason and cited evidence unless a verifier or lesson changes that field's value. Live providers keep `cannot_answer` when critical evidence is incomplete.
 
@@ -378,7 +378,7 @@ Physical tables are defined in `internal/store`, in `schema.go` and the migratio
 | `open_members` | `(tenant_id, domain_id, case_kind, member_id)` | Uniqueness of an open case membership |
 | `decisions_by_proposal` | `(tenant_id, proposal_id)` | One decision per proposal |
 | `budget` | `(tenant_id, domain_id)` | Spending limit, reserved, committed |
-| `reservations` | `(tenant_id, id)` | Budget holds with status `reserved`, `settled`, or `released` |
+| `reservations` | `(tenant_id, id)` | Budget holds with status `reserved`, `settled`, `released`, or `abandoned`, their owner, and what they came to |
 | `idempotency` | `(tenant_id, key)` | Remembered results for repeated keys |
 | `personal` | `(tenant_id, id)` | Personal payloads that can be deleted |
 | `meta` | `key` | Store metadata such as `schema_version` |
@@ -496,6 +496,10 @@ erDiagram
     TEXT domain_id
     REAL amount
     TEXT status
+    TEXT owner
+    TEXT created_at
+    TEXT renewed_at
+    REAL charged
   }
   idempotency {
     TEXT key PK
@@ -995,7 +999,7 @@ Domains without MCP servers use a single model call. Messages, tool traces, and 
 
 ## Pattern discovery
 
-Detectors, profiling, and the bounded hypothesis loop run in `internal/discovery`. The engine stores the investigation, runs a swarm when asked, and supplies models and scan tools.
+Profiling and the exploration loop run in `internal/discovery`. An agent first looks around the data with its own queries and is told which parts it has not read. Then it turns what it suspects into tests, and the engine checks them. That takes up to 15 turns. Up to three more go to finding out why each confirmed problem happens. The checks a pack declares as `detectors` are not part of it: they run on their own as a baseline to compare the agents with. The engine stores the investigation, runs a swarm when asked, and supplies models and scan tools.
 
 ```mermaid
 flowchart LR
@@ -1035,7 +1039,7 @@ flowchart TB
   Trust -->|fail| NoPattern["no_pattern or unconfirmed"]
 ```
 
-Round 1 specialists start independently. Later rounds read peer findings and search again on reopened partitions. Holdout records stay sealed until search ends. Execution errors stay off the refuted-hypothesis ledger. The Arbiter resolves Critic versus lead disagreements. Each specialist runs a bounded hypothesis loop over registered scan tools, including labeled forecasting and regime tools when the domain enables them, then targeted Starlark or SQL. Empty, nested, truncated, or summary-only plans continue the loop or fall back to the pack detector and record `discovery_plan_recovered` with a reason. Each finding keeps its source, and reports score model-plan hits separately from pack-detector hits. Swarm confirmation needs Benjamini-Yekutieli, e-BH, and the effect-size floor to agree. Statistics are measured on the records, never taken from the model's answer. A swarm run whose partitions all end in `execution_error` finishes as `failed` with `no_pattern: false`.
+Round 1 specialists start independently. Later rounds read peer findings and search again on reopened partitions. Holdout records stay sealed until search ends. Execution errors stay off the refuted-hypothesis ledger. The Arbiter resolves Critic versus lead disagreements. Each specialist explores its partition with registered scan tools, including labeled forecasting and regime tools when the domain enables them, and with its own SQL or Starlark. Empty, nested, truncated, or summary-only answers go back to the specialist with the reason and record `discovery_plan_recovered`. Each finding keeps its source, its query, and the checks it passed. The false-discovery correction counts every comparison over all partitions and rounds. Swarm confirmation needs Benjamini-Yekutieli, e-BH, and the effect-size floor to agree. Statistics are measured on the records, never taken from the model's answer. A swarm run whose partitions all end in `execution_error` finishes as `failed` with `no_pattern: false`.
 
 ## Release evaluation
 

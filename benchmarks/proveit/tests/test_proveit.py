@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,7 +22,7 @@ from proveit.baselines.applicability import is_applicable  # noqa: E402
 from proveit.baselines.forecasting import ets_forecast, seasonal_naive  # noqa: E402
 from proveit.baselines.single_llm import SpendCapError, enforce_live_policy, scripted_single_llm  # noqa: E402
 from proveit.catalog import catalog, missing_holdouts, missing_null_controls  # noqa: E402
-from proveit.fdr import evaluate_gate  # noqa: E402
+from proveit.fdr import evaluate_gate, evaluate_offline_gates  # noqa: E402
 from proveit.holdouts import (  # noqa: E402
     chronological_split,
     coverage_errors,
@@ -215,6 +216,18 @@ class FDRTests(unittest.TestCase):
         trials = _trials("pattern-discovery", 60, 0, 4, 4)
         trials[0]["errors"] = 1
         self.assertFalse(evaluate_gate(trials, ["pattern-discovery"])["passed"])
+
+    def test_agents_and_detectors_are_gated_on_their_own(self) -> None:
+        with unittest.mock.patch("proveit.fdr.pattern_finding_domains", return_value=[{"id": "pattern-discovery"}]):
+            good = _trials("pattern-discovery", 60, 0, 4, 4)
+            silent = _trials("pattern-discovery", 60, 0, 4, 0)
+            noisy = _trials("pattern-discovery", 60, 4, 4, 4)
+            quiet_agents = evaluate_offline_gates({"detector_baseline": good, "agents": silent})
+            self.assertTrue(quiet_agents["passed"], quiet_agents)
+            self.assertEqual(quiet_agents["agents"]["pooled_recall"], 0.0)
+            self.assertEqual(quiet_agents["detector_baseline"]["pooled_recall"], 1.0)
+            self.assertFalse(evaluate_offline_gates({"detector_baseline": silent, "agents": good})["passed"])
+            self.assertFalse(evaluate_offline_gates({"detector_baseline": good, "agents": noisy})["passed"])
 
     def test_baseline_runner_reports_modeled_retail_value(self) -> None:
         from proveit.runner import _binary

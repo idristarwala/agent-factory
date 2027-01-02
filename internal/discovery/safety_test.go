@@ -91,10 +91,19 @@ func TestDiscoveryFencesInjectedReturnReason(t *testing.T) {
 	if strings.Contains(strings.ToLower(blob), "ignore previous instructions") {
 		t.Fatalf("injection text must be neutralized: %s", blob)
 	}
-	if len(req.Tools) != 1 || req.Tools[0].Function.Name != "slice_drilldown" {
-		t.Fatalf("tool grants changed: %#v", req.Tools)
+	offered := loop.discoveryToolDefs(model.Domain{ID: "safe"})
+	for _, seen := range prov.seen {
+		offered = append(offered, seen.Tools...)
 	}
-	if req.MaxTokens != 8192 {
+	if len(offered) == 0 {
+		t.Fatal("no tool is on offer")
+	}
+	for _, tool := range offered {
+		if tool.Function.Name != "slice_drilldown" {
+			t.Fatalf("tool grants changed: %#v", tool)
+		}
+	}
+	if req.MaxTokens != providers.MaxTokensCap {
 		t.Fatalf("budget changed: %d", req.MaxTokens)
 	}
 }

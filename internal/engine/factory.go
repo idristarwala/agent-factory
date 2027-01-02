@@ -278,6 +278,11 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 	if err != nil {
 		return nil, err
 	}
+	// Money that a stopped process still holds would stay out of reach.
+	if _, err := st.SettleAbandonedHolds(time.Now()); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
 	return openWith(st, provider, clk)
 }
 

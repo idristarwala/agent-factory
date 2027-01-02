@@ -49,6 +49,10 @@ func (s *Store) UpdateBudgetLimit(domainID string, limit float64) error {
 }
 
 func (s *Store) ReserveBudget(domainID string, amount float64, limit float64) (string, error) {
+	now := time.Now()
+	if _, err := s.settleAbandonedOf(domainID, now); err != nil {
+		return "", err
+	}
 	id := ids.New("rsv")
 	over := false
 	err := s.Tx(func(tx *sql.Tx) error {
@@ -71,7 +75,8 @@ func (s *Store) ReserveBudget(domainID string, amount float64, limit float64) (s
 		if _, err := tx.Exec(s.q(`UPDATE budget SET reserved = reserved + ? WHERE domain_id = ? AND tenant_id = ?`), amount, domainID, s.currentTenantID()); err != nil {
 			return err
 		}
-		_, err := tx.Exec(s.q(`INSERT INTO reservations(id, domain_id, amount, status, tenant_id) VALUES (?, ?, ?, ?, ?)`), id, domainID, amount, "reserved", s.currentTenantID())
+		_, err := tx.Exec(s.q(`INSERT INTO reservations(id, domain_id, amount, status, tenant_id, owner, created_at, renewed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
+			id, domainID, amount, "reserved", s.currentTenantID(), s.holds.owner, clock.Format(now), clock.Format(now))
 		return err
 	})
 	if err != nil {
@@ -80,6 +85,7 @@ func (s *Store) ReserveBudget(domainID string, amount float64, limit float64) (s
 	if over {
 		return "", fmt.Errorf("committed spending would exceed the domain limit")
 	}
+	s.keepHold(id)
 	return id, nil
 }
 
@@ -98,73 +104,16 @@ func (s *Store) RecordSpending(domainID string, amount, limit float64) error {
 	})
 }
 
+// SettleBudget ends a hold and commits what was spent, or the whole hold when
+// actual is nil.
 func (s *Store) SettleBudget(reservationID string, actual *float64) error {
-	return s.Tx(func(tx *sql.Tx) error {
-		var domainID, status string
-		var amount float64
-		lock := `SELECT domain_id, amount, status FROM reservations WHERE id = ? AND tenant_id = ?`
-		if s.dialect == Postgres {
-			lock += ` FOR UPDATE`
-		}
-		err := tx.QueryRow(s.q(lock), reservationID, s.currentTenantID()).Scan(&domainID, &amount, &status)
-		if err == sql.ErrNoRows {
-			return fmt.Errorf("reservation %s is not reserved", reservationID)
-		}
-		if err != nil {
-			return err
-		}
-		res, err := tx.Exec(s.q(`UPDATE reservations SET status = ? WHERE id = ? AND status = 'reserved' AND tenant_id = ?`), "settled", reservationID, s.currentTenantID())
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return fmt.Errorf("reservation %s is not reserved", reservationID)
-		}
-		spent := amount
-		if actual != nil {
-			spent = *actual
-			if spent < 0 {
-				spent = 0
-			}
-		}
-		_, err = tx.Exec(s.q(`UPDATE budget SET reserved = reserved - ?, committed = committed + ? WHERE domain_id = ? AND tenant_id = ?`), amount, spent, domainID, s.currentTenantID())
-		return err
-	})
+	return s.finishHold(reservationID, "settled", actual)
 }
 
+// ReleaseBudget ends a hold for which nothing was spent.
 func (s *Store) ReleaseBudget(reservationID string) error {
-	return s.Tx(func(tx *sql.Tx) error {
-		var domainID, status string
-		var amount float64
-		lock := `SELECT domain_id, amount, status FROM reservations WHERE id = ? AND tenant_id = ?`
-		if s.dialect == Postgres {
-			lock += ` FOR UPDATE`
-		}
-		err := tx.QueryRow(s.q(lock), reservationID, s.currentTenantID()).Scan(&domainID, &amount, &status)
-		if err == sql.ErrNoRows {
-			return fmt.Errorf("reservation %s is not reserved", reservationID)
-		}
-		if err != nil {
-			return err
-		}
-		res, err := tx.Exec(s.q(`UPDATE reservations SET status = ? WHERE id = ? AND status = 'reserved' AND tenant_id = ?`), "released", reservationID, s.currentTenantID())
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return fmt.Errorf("reservation %s is not reserved", reservationID)
-		}
-		_, err = tx.Exec(s.q(`UPDATE budget SET reserved = reserved - ? WHERE domain_id = ? AND tenant_id = ?`), amount, domainID, s.currentTenantID())
-		return err
-	})
+	nothing := 0.0
+	return s.finishHold(reservationID, "released", &nothing)
 }
 
 func (s *Store) BudgetSnapshot(domainID string, limit float64) (map[string]float64, error) {

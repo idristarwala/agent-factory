@@ -40,6 +40,7 @@ func (c *Chain) complete(ctx context.Context, req Request, onToken TokenHandler)
 	}
 	var last Response
 	var lastErr error
+	var before Usage
 	for i, p := range c.Providers {
 		if p == nil {
 			continue
@@ -49,6 +50,11 @@ func (c *Chain) complete(ctx context.Context, req Request, onToken TokenHandler)
 			req.Model = ""
 		}
 		resp, err := completeMaybeStream(ctx, p, req, onToken)
+		if before != (Usage{}) {
+			// A provider that failed can have charged for it.
+			resp.Usage = addUsage(before, resp.Usage)
+		}
+		before = resp.Usage
 		if err == nil && !resp.Failed {
 			return resp, nil
 		}

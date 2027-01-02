@@ -67,7 +67,7 @@ func TestVerificationKeepsTheRejectionReason(t *testing.T) {
 func TestCriticKeepsANovelMechanism(t *testing.T) {
 	d := model.Domain{ID: "discover", PatternVocab: model.PatternVocab{Mechanisms: []string{"phantom_inventory"}}}
 	found := []Pattern{{Mechanism: "cold_chain_break", Slice: map[string]any{"store_id": "S2"}, Measure: "value", Support: 8}}
-	got := (&Loop{}).criticDiscoveryFindings(context.Background(), d, Request{}, found, nil, nil)
+	got := (&Loop{}).criticDiscoveryFindings(context.Background(), d, Request{}, found, nil, nil, nil)
 	if len(got) != 1 || got[0].Mechanism != "cold_chain_break" {
 		t.Fatalf("a mechanism outside PatternVocab must not be dropped: %#v", got)
 	}

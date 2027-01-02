@@ -327,6 +327,9 @@ func (r *Runner) CompleteTurnWithFallback(c model.Case, d model.Domain, req prov
 	next, nextErr := fallback.Complete(providers.WithCallReason(r.host.CallContext(c.ID), "fallback:refusal"), req)
 	body := map[string]any{"role": "worker", "provider": fallback.Name(), "model": providers.ModelOf(fallback), "purpose": "fallback"}
 	r.host.Event("model_call", body)
+	if resp.Usage != (providers.Usage{}) {
+		next.Usage = providers.AddUsage(resp.Usage, next.Usage)
+	}
 	return next, nextErr
 }
 

@@ -925,6 +925,10 @@ type TokenUsage struct {
 	AdjustUSD float64 `json:"adjust_usd,omitempty"`
 	// PaidUSD is the part of the cost the domain budget was already charged.
 	PaidUSD float64 `json:"paid_usd,omitempty"`
+	// UnansweredPromptTokens and UnansweredCompletionTokens are the most that
+	// calls without an answer can have used. They are priced, but not in the totals.
+	UnansweredPromptTokens     int `json:"unanswered_prompt_tokens,omitempty"`
+	UnansweredCompletionTokens int `json:"unanswered_completion_tokens,omitempty"`
 	// Unpriced holds the tokens of a sum that no provider gave a charge for.
 	Unpriced UnpricedTokens `json:"-"`
 }
@@ -2091,39 +2095,42 @@ type DeferredToolResult struct {
 
 // InvestigationRun is a durable dataset-level discovery question.
 type InvestigationRun struct {
-	ID                string           `json:"id"`
-	DomainID          string           `json:"domain_id"`
-	TenantID          string           `json:"tenant_id,omitempty"`
-	Question          string           `json:"question"`
-	Status            string           `json:"status"`
-	State             string           `json:"state"`
-	Sources           []string         `json:"sources,omitempty"`
-	Filters           map[string]any   `json:"filters,omitempty"`
-	TimeRange         map[string]any   `json:"time_range,omitempty"`
-	Measures          []string         `json:"measures,omitempty"`
-	GroupBy           []string         `json:"group_by,omitempty"`
-	SnapshotID        string           `json:"snapshot_id,omitempty"`
-	SnapshotVersion   int              `json:"snapshot_version,omitempty"`
-	DiscoveryIDs      []string         `json:"discovery_ids,omitempty"`
-	HoldoutIDs        []string         `json:"holdout_ids,omitempty"`
-	Patterns          []map[string]any `json:"patterns,omitempty"`
-	NoPattern         bool             `json:"no_pattern"`
-	Truncated         bool             `json:"truncated,omitempty"`
-	Warning           string           `json:"warning,omitempty"`
-	Budget            map[string]any   `json:"budget,omitempty"`
-	TokensUsed        int              `json:"tokens_used,omitempty"`
-	CostUSD           float64          `json:"cost_usd,omitempty"`
-	CostPerFinding    float64          `json:"cost_per_confirmed_finding,omitempty"`
-	CancelRequested   bool             `json:"cancel_requested,omitempty"`
-	Error             string           `json:"error,omitempty"`
-	Swarm             bool             `json:"swarm,omitempty"`
-	Seed              int64            `json:"seed,omitempty"`
-	PartitionBy       []string         `json:"partition_by,omitempty"`
-	PartitionKind     string           `json:"partition_kind,omitempty"`
-	MaxRounds         int              `json:"max_rounds,omitempty"`
-	CurrentRound      int              `json:"current_round,omitempty"`
-	StopReason        string           `json:"stop_reason,omitempty"`
-	HypothesisCount   int              `json:"hypothesis_count,omitempty"`
+	ID              string           `json:"id"`
+	DomainID        string           `json:"domain_id"`
+	TenantID        string           `json:"tenant_id,omitempty"`
+	Question        string           `json:"question"`
+	Status          string           `json:"status"`
+	State           string           `json:"state"`
+	Sources         []string         `json:"sources,omitempty"`
+	Filters         map[string]any   `json:"filters,omitempty"`
+	TimeRange       map[string]any   `json:"time_range,omitempty"`
+	Measures        []string         `json:"measures,omitempty"`
+	GroupBy         []string         `json:"group_by,omitempty"`
+	SnapshotID      string           `json:"snapshot_id,omitempty"`
+	SnapshotVersion int              `json:"snapshot_version,omitempty"`
+	DiscoveryIDs    []string         `json:"discovery_ids,omitempty"`
+	HoldoutIDs      []string         `json:"holdout_ids,omitempty"`
+	Patterns        []map[string]any `json:"patterns,omitempty"`
+	NoPattern       bool             `json:"no_pattern"`
+	Truncated       bool             `json:"truncated,omitempty"`
+	Warning         string           `json:"warning,omitempty"`
+	Budget          map[string]any   `json:"budget,omitempty"`
+	TokensUsed      int              `json:"tokens_used,omitempty"`
+	CostUSD         float64          `json:"cost_usd,omitempty"`
+	CostPerFinding  float64          `json:"cost_per_confirmed_finding,omitempty"`
+	CancelRequested bool             `json:"cancel_requested,omitempty"`
+	Error           string           `json:"error,omitempty"`
+	Swarm           bool             `json:"swarm,omitempty"`
+	Seed            int64            `json:"seed,omitempty"`
+	PartitionBy     []string         `json:"partition_by,omitempty"`
+	PartitionKind   string           `json:"partition_kind,omitempty"`
+	MaxRounds       int              `json:"max_rounds,omitempty"`
+	CurrentRound    int              `json:"current_round,omitempty"`
+	StopReason      string           `json:"stop_reason,omitempty"`
+	HypothesisCount int              `json:"hypothesis_count,omitempty"`
+	// HypothesesTested counts every comparison the agents made or chose from.
+	// False-discovery control uses it.
+	HypothesesTested  int              `json:"hypotheses_tested,omitempty"`
 	ConfirmedPatterns []map[string]any `json:"confirmed_patterns,omitempty"`
 	FailedPartitions  []string         `json:"failed_partitions,omitempty"`
 	SkippedPartitions []string         `json:"skipped_partitions,omitempty"`

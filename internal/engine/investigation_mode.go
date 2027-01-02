@@ -322,17 +322,15 @@ func (s *investigationSpend) BeforeCall(estimateTokens int) error {
 	return nil
 }
 
-func (s *investigationSpend) AfterCall(tokens int, cost float64) (float64, error) {
+func (s *investigationSpend) AfterCall(usage providers.Usage) (float64, error) {
 	if s == nil || s.guard == nil {
-		return cost, nil
+		return usage.CostUSD, nil
 	}
-	if cost <= 0 {
-		provider := s.provider
-		if provider == nil {
-			provider = s.factory.workerProvider()
-		}
-		cost = s.factory.usageCostFor(s.domain, providers.Usage{TotalTokens: tokens}, 0.002, provider)
+	provider := s.provider
+	if provider == nil {
+		provider = s.factory.workerProvider()
 	}
+	cost := s.factory.usageCostFor(s.domain, usage, 0.002, provider)
 	s.guard.Commit(s.reserved, cost)
 	s.reserved = 0
 	if stopped, reason := s.guard.Stopped(); stopped {

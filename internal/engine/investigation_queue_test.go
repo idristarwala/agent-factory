@@ -37,7 +37,9 @@ func (g *gatedModel) Complete(ctx context.Context, _ providers.Request) (provide
 	g.entered <- struct{}{}
 	select {
 	case <-g.gate:
-		return providers.Response{Text: "{}", Parsed: map[string]any{}}, nil
+		// One look at the data. An investigation in which nothing ran counts as failed.
+		look := map[string]any{"sql": "SELECT site, AVG(cost) AS cost FROM records GROUP BY site"}
+		return providers.Response{Parsed: map[string]any{"explore": []any{look}}}, nil
 	case <-ctx.Done():
 		return providers.Response{}, ctx.Err()
 	}

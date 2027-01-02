@@ -123,8 +123,35 @@ type Usage struct {
 	AdjustUSD float64 `json:"adjust_usd,omitempty"`
 	// PaidUSD is the part of the cost the domain budget was already charged.
 	PaidUSD float64 `json:"paid_usd,omitempty"`
+	// UnansweredPromptTokens and UnansweredCompletionTokens are the most that
+	// calls without an answer can have used. A provider can bill a call that
+	// timed out on our side, so they are priced, but they are not in the totals.
+	UnansweredPromptTokens     int `json:"unanswered_prompt_tokens,omitempty"`
+	UnansweredCompletionTokens int `json:"unanswered_completion_tokens,omitempty"`
 	// Unpriced holds the tokens of a sum that no provider gave a charge for.
 	Unpriced UnpricedTokens `json:"-"`
+}
+
+// Empty says that a provider can have charged nothing: no tokens were reported
+// and no call was left without an answer.
+func (u Usage) Empty() bool {
+	return u.TotalTokens == 0 && u.PromptTokens == 0 && u.CompletionTokens == 0 && !u.Unanswered()
+}
+
+// Unanswered says that a call was sent and never answered.
+func (u Usage) Unanswered() bool {
+	return u.UnansweredPromptTokens > 0 || u.UnansweredCompletionTokens > 0
+}
+
+// SplitUnanswered takes the calls without an answer out of u, as a usage of
+// their own that can be priced like any other.
+func (u Usage) SplitUnanswered() (answered, unanswered Usage) {
+	unanswered = Usage{
+		PromptTokens: u.UnansweredPromptTokens, CompletionTokens: u.UnansweredCompletionTokens,
+		TotalTokens: u.UnansweredPromptTokens + u.UnansweredCompletionTokens,
+	}
+	u.UnansweredPromptTokens, u.UnansweredCompletionTokens = 0, 0
+	return u, unanswered
 }
 
 // UnpricedTokens is set only on sums. A single call is priced as a whole.
@@ -524,7 +551,9 @@ func (p *httpProvider) Complete(ctx context.Context, req Request) (Response, err
 	if err := breaker.Allow(); err != nil {
 		return Response{}, &ProviderError{Kind: ErrProvider, Message: err.Error()}
 	}
+	ctx, lost := countUnanswered(ctx)
 	resp, err := p.completeWithLearning(ctx, req, false)
+	lost.addTo(&resp.Usage)
 	breaker.record(ctx, err)
 	return resp, err
 }
@@ -657,6 +686,9 @@ func addUsage(a, b Usage) Usage {
 		ToolUSD:                  a.ToolUSD + b.ToolUSD,
 		AdjustUSD:                a.AdjustUSD + b.AdjustUSD,
 		PaidUSD:                  a.PaidUSD + b.PaidUSD,
+
+		UnansweredPromptTokens:     a.UnansweredPromptTokens + b.UnansweredPromptTokens,
+		UnansweredCompletionTokens: a.UnansweredCompletionTokens + b.UnansweredCompletionTokens,
 		Unpriced: UnpricedTokens{
 			Summed: true, Prompt: left.Prompt + right.Prompt,
 			Completion: left.Completion + right.Completion, Total: left.Total + right.Total,
@@ -689,8 +721,12 @@ func (p *httpProvider) completeOnce(ctx context.Context, req Request, prompt str
 			httpReq.Header.Set(k, v)
 		}
 		obs.InjectRequest(httpReq)
+		httpReq, sent := noteSent(httpReq)
 		resp, err := p.clientFor(req).Do(httpReq)
 		if err != nil {
+			if sent.Load() {
+				p.noteUnanswered(ctx, req)
+			}
 			kind := ErrProvider
 			if os.IsTimeout(err) || strings.Contains(err.Error(), "deadline") || ctx.Err() != nil {
 				kind = ErrTimeout
@@ -709,6 +745,9 @@ func (p *httpProvider) completeOnce(ctx context.Context, req Request, prompt str
 		raw, readErr := readProviderBody(resp.Body, maxProviderBody)
 		_ = resp.Body.Close()
 		if readErr != nil {
+			if mayBeBilled(resp.StatusCode) {
+				p.noteUnanswered(ctx, req)
+			}
 			kind := ErrInvalid
 			if os.IsTimeout(readErr) || strings.Contains(readErr.Error(), "deadline") {
 				kind = ErrTimeout
@@ -727,6 +766,7 @@ func (p *httpProvider) completeOnce(ctx context.Context, req Request, prompt str
 			noteReplyModel(ctx, raw)
 			text, truncated, toolCalls, finish, err := extractChat(p.wire(req), raw)
 			if err != nil {
+				p.noteUnreadable(ctx, req, extractUsage(raw))
 				lastErr = &ProviderError{Kind: ErrInvalid, Message: err.Error()}
 				if transientReadError(err) && ctx.Err() == nil && attempt < attempts-1 {
 					noteRetry(ctx, lastErr)
@@ -747,6 +787,9 @@ func (p *httpProvider) completeOnce(ctx context.Context, req Request, prompt str
 				p.attachSearch(&out, req, raw)
 			}
 			return out, nil
+		}
+		if mayBeBilled(resp.StatusCode) {
+			p.noteUnanswered(ctx, req)
 		}
 		lastErr = p.statusError(resp.StatusCode, raw)
 		if resp.StatusCode == 429 {
