@@ -58,6 +58,9 @@ type BuildSwarmInput struct {
 	// Answers reply to questions a previous build asked.
 	Answers map[string]string
 	// DomainID names the new domain. The steward picks a name when it is empty.
+	// In an investigation build it may name a loaded investigation pack. The
+	// steward then designs agents for that pack and may give them its read-only MCP
+	// tools. The pack keeps its goal, SKILL.md, limits, and governance.
 	DomainID  string
 	ActorID   string
 	MaxRounds int
@@ -165,12 +168,16 @@ func (b *Builder) prepareBuild(in BuildSwarmInput) (*run, error) {
 	if math.IsNaN(in.MinSkill) || math.IsInf(in.MinSkill, 0) || in.MinSkill < 0 {
 		return nil, b.host.Refuse("BuildSwarm", "min skill must be a finite number that is not negative")
 	}
+	var pack *model.Domain
 	if in.DomainID != "" {
 		if in.DomainID != SlugID(in.DomainID) {
 			return nil, b.host.Refuse("BuildSwarm", "a domain id uses lowercase letters, digits, and hyphens")
 		}
-		if _, err := b.host.GetDomain(in.DomainID); err == nil {
-			return nil, b.host.Refuse("BuildSwarm", "domain "+in.DomainID+" already exists")
+		if d, err := b.host.GetDomain(in.DomainID); err == nil {
+			if why := cannotStaff(d, in); why != "" {
+				return nil, b.host.Refuse("BuildSwarm", why)
+			}
+			pack = &d
 		}
 	}
 	switch in.Governance {
@@ -195,7 +202,7 @@ func (b *Builder) prepareBuild(in BuildSwarmInput) (*run, error) {
 	}
 	sides := split{}.add(in.Cases, rule)
 	practice, heldOut := sides.practice, sides.heldOut
-	run := &run{host: b.host, steward: steward, in: in, practice: practice, heldOut: heldOut, aside: sides.aside, unseen: hideCases(practice, nil, 0, rule), maySpend: in.limitUSD(), answers: answers, fields: fields}
+	run := &run{host: b.host, steward: steward, in: in, pack: pack, practice: practice, heldOut: heldOut, aside: sides.aside, unseen: hideCases(practice, nil, 0, rule), maySpend: in.limitUSD(), answers: answers, fields: fields}
 	run.build = model.SwarmBuild{
 		ID: ids.New("build"), Kind: "build", Goal: in.Goal, Status: model.SwarmBuildRunning, CreatedBy: in.ActorID, CreatedAt: b.host.NowISO(),
 		PracticeCases: len(practice), HeldOutCases: len(heldOut), Agents: []model.SpecialistTemplate{}, Rounds: []model.SwarmBuildRound{},
@@ -372,9 +379,11 @@ func (r *run) step(text string) {
 
 // run is one build or improvement in progress.
 type run struct {
-	host              Host
-	steward           providers.Provider
-	in                BuildSwarmInput
+	host    Host
+	steward providers.Provider
+	in      BuildSwarmInput
+	// pack is the loaded investigation pack this build designs agents for, if any.
+	pack              *model.Domain
 	practice, heldOut []Case
 	// aside are past cases that would leak on either side.
 	aside     []Case
@@ -1083,7 +1092,21 @@ func (r *run) askSteward(ctx context.Context, steward providers.Provider, in Bui
 		}
 		examples = append(examples, map[string]any{"input": CaseInput(item), "answer": item.Expected})
 	}
-	brief := map[string]any{"goal": in.Goal, "past_cases": examples, "max_agents": in.MaxAgents, "available_tools": r.host.StewardTools(r.host.GrantsFor(in))}
+	grants := r.host.GrantsFor(in)
+	tools := r.host.StewardTools(grants)
+	brief := map[string]any{"goal": in.Goal, "past_cases": examples, "max_agents": in.MaxAgents}
+	if r.pack != nil {
+		packTools, err := r.host.PackTools(ctx, *r.pack)
+		if err != nil {
+			return Draft{}, 0, fmt.Errorf("the MCP tools of %s could not be read: %w", r.pack.ID, err)
+		}
+		tools = append(tools, packTools...)
+		for _, tool := range packTools {
+			grants = append(grants, asString(tool["name"]))
+		}
+		brief["domain_pack"] = map[string]any{"id": r.pack.ID, "goal": r.pack.Goal, "guidance": r.pack.Skill}
+	}
+	brief["available_tools"] = tools
 	if in.Investigation() {
 		brief["mode"] = "investigation"
 		brief["datasets"] = datasetBrief(in)
@@ -1124,7 +1147,7 @@ func (r *run) askSteward(ctx context.Context, steward providers.Provider, in Bui
 	if resp.Failed || parsed == nil {
 		return Draft{}, tokens, fmt.Errorf("the steward did not return a design: %s", first(resp.FailureReason, "the reply was not a JSON object"))
 	}
-	draft, err := parseStewardDraft(parsed, in.MaxAgents, r.host.GrantsFor(in))
+	draft, err := parseStewardDraft(parsed, in.MaxAgents, grants)
 	return draft, tokens, err
 }
 

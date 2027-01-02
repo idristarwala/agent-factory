@@ -1037,6 +1037,10 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 	if prevDomain != nil && !in.Memory.Enabled && in.Memory.GovernanceMode == "" && (prevDomain.Memory.Enabled || prevDomain.Memory.GovernanceMode != "") {
 		d.Memory = prevDomain.Memory
 	}
+	if prevDomain != nil && len(d.Specialists) == 0 && investigationDomain(d) && stewardStaffed(*prevDomain) {
+		// A pack that names no agents keeps the ones the steward designed for it.
+		d.Specialists = prevDomain.Specialists
+	}
 	if prevDomain != nil && len(d.PinnedAddons) == 0 {
 		d.PinnedAddons = append([]string{}, prevDomain.PinnedAddons...)
 	}

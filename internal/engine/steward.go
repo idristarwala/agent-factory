@@ -333,7 +333,15 @@ func (f *Factory) adoptDefinition(in BuildSwarmInput, def *domains.Domain, build
 	} else {
 		final.TeamMode = model.TeamSingle
 	}
-	if prev, prevErr := f.getDomain(final.ID); prevErr == nil {
+	prev, prevErr := f.getDomain(final.ID)
+	if prevErr == nil && in.Investigation() {
+		// The pack may have been replaced while the steward worked.
+		if !investigationDomain(prev) || len(prev.Specialists) > 0 && !stewardStaffed(prev) {
+			return prev, fmt.Errorf("domain %s changed while its agents were designed and now names its own agents or answers cases", prev.ID)
+		}
+		return f.staffPack(prev, &final)
+	}
+	if prevErr == nil {
 		final.ExecutionMode, final.UnitCosts = prev.ExecutionMode, prev.UnitCosts
 		// The owner may have changed these while the steward worked.
 		final.SpendingLimit, final.UnlimitedSpending = prev.SpendingLimit, prev.UnlimitedSpending
