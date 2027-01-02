@@ -1,3 +1,5 @@
+import { notifyUnauthorized } from "./api";
+
 export type StreamEvent = {
   kind?: string;
   case_id?: string;
@@ -6,6 +8,17 @@ export type StreamEvent = {
 };
 
 const OFFSET_PREFIX = "af.stream.offset.";
+const RETRY_BASE_MS = 250;
+const RETRY_CAP_MS = 30_000;
+
+class SignedOutError extends Error {}
+
+// reconnectDelay doubles from RETRY_BASE_MS up to RETRY_CAP_MS. The random part
+// keeps many tabs from reconnecting at the same moment.
+export function reconnectDelay(failures: number): number {
+  const full = Math.min(RETRY_CAP_MS, RETRY_BASE_MS * 2 ** failures);
+  return full / 2 + (Math.random() * full) / 2;
+}
 
 export function loadOffset(streamPath: string): string {
   try {
@@ -25,6 +38,13 @@ export function saveOffset(streamPath: string, offset: string) {
 
 export async function catchUp(streamPath: string, offset = loadOffset(streamPath)): Promise<{ events: StreamEvent[]; next: string; closed: boolean }> {
   const res = await fetch(`${streamPath}?offset=${encodeURIComponent(offset)}`, { credentials: "include" });
+  if (res.status === 401) {
+    notifyUnauthorized();
+    throw new SignedOutError("signed out");
+  }
+  if (!res.ok) {
+    throw new Error(`stream catch-up failed with status ${res.status}`);
+  }
   const next = res.headers?.get?.("Stream-Next-Offset") || offset;
   const closed = res.headers?.get?.("Stream-Closed") === "true";
   const text = await res.text();
@@ -43,70 +63,83 @@ export async function catchUp(streamPath: string, offset = loadOffset(streamPath
 export function subscribeStream(streamPath: string, onEvents: (events: StreamEvent[]) => void): () => void {
   let stopped = false;
   let source: EventSource | null = null;
-  const start = async () => {
-    const offset = loadOffset(streamPath);
+  let timer: number | undefined;
+  let failures = 0;
+
+  const retry = () => {
+    if (stopped) {
+      return;
+    }
+    timer = window.setTimeout(() => void connect(), reconnectDelay(failures));
+    failures += 1;
+  };
+
+  // EventSource does not show why it failed, so every attempt catches up with
+  // fetch first. That is where a 401 shows.
+  const connect = async () => {
     try {
-      const caught = await catchUp(streamPath, offset);
+      const caught = await catchUp(streamPath);
       if (caught.events.length) {
         onEvents(caught.events);
       }
-      if (caught.closed || stopped) {
+      if (caught.closed) {
         return;
       }
-    } catch {
-      // Live tail still starts from the persisted offset.
-    }
-    if (typeof EventSource === "undefined" || stopped) {
+    } catch (err) {
+      if (!(err instanceof SignedOutError)) {
+        retry();
+      }
       return;
     }
-    const open = () => {
-      if (stopped || typeof EventSource === "undefined") {
-        return;
-      }
-      source?.close();
-      const offset = loadOffset(streamPath);
-      source = new EventSource(`${streamPath}?offset=${encodeURIComponent(offset)}&live=sse`, { withCredentials: true });
-      source.addEventListener("data", (event) => {
-        const message = event as MessageEvent;
-        if (message.lastEventId) {
-          saveOffset(streamPath, message.lastEventId);
-        }
-        try {
-          const parsed = JSON.parse(message.data) as unknown;
-          onEvents(Array.isArray(parsed) ? (parsed as StreamEvent[]) : [parsed as StreamEvent]);
-        } catch {
-          // Ignore malformed frames and wait for the next control offset.
-        }
-      });
-      source.addEventListener("control", (event) => {
-        const message = event as MessageEvent;
-        if (message.lastEventId) {
-          saveOffset(streamPath, message.lastEventId);
-        }
-        try {
-          const control = JSON.parse(message.data) as { streamNextOffset?: string; streamClosed?: boolean };
-          if (control.streamNextOffset) {
-            saveOffset(streamPath, control.streamNextOffset);
-          }
-          if (control.streamClosed) {
-            source?.close();
-          }
-        } catch {
-          // Keep the last saved offset.
-        }
-      });
-      source.onerror = () => {
-        source?.close();
-        if (!stopped) {
-          window.setTimeout(open, 250);
-        }
-      };
-    };
-    open();
+    if (!stopped && typeof EventSource !== "undefined") {
+      open();
+    }
   };
-  void start();
+
+  const open = () => {
+    const live = new EventSource(`${streamPath}?offset=${encodeURIComponent(loadOffset(streamPath))}&live=sse`, { withCredentials: true });
+    source = live;
+    live.addEventListener("data", (event) => {
+      const message = event as MessageEvent;
+      failures = 0;
+      if (message.lastEventId) {
+        saveOffset(streamPath, message.lastEventId);
+      }
+      try {
+        const parsed = JSON.parse(message.data) as unknown;
+        onEvents(Array.isArray(parsed) ? (parsed as StreamEvent[]) : [parsed as StreamEvent]);
+      } catch {
+        // Ignore malformed frames and wait for the next control offset.
+      }
+    });
+    live.addEventListener("control", (event) => {
+      const message = event as MessageEvent;
+      failures = 0;
+      if (message.lastEventId) {
+        saveOffset(streamPath, message.lastEventId);
+      }
+      try {
+        const control = JSON.parse(message.data) as { streamNextOffset?: string; streamClosed?: boolean };
+        if (control.streamNextOffset) {
+          saveOffset(streamPath, control.streamNextOffset);
+        }
+        if (control.streamClosed) {
+          live.close();
+        }
+      } catch {
+        // Keep the last saved offset.
+      }
+    });
+    live.onerror = () => {
+      live.close();
+      retry();
+    };
+  };
+
+  void connect();
   return () => {
     stopped = true;
+    window.clearTimeout(timer);
     source?.close();
   };
 }

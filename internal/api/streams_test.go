@@ -3,12 +3,16 @@ package api_test
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/streams"
 )
 
 func TestDurableStreamsProtocol(t *testing.T) {
@@ -178,4 +182,29 @@ func TestDurableStreamsUnauthorized(t *testing.T) {
 		t.Fatalf("unauthenticated stream -> %d", resp.StatusCode)
 	}
 	_ = json.NewDecoder(resp.Body)
+}
+
+// appendOnSubscribe appends one message just before each subscribe.
+type appendOnSubscribe struct{ streams.Backend }
+
+func (b appendOnSubscribe) Subscribe(id string) (<-chan struct{}, func()) {
+	_, _ = b.Append(context.Background(), id, []byte(`{"body":"just in time"}`), model.StreamAppend{})
+	return b.Backend.Subscribe(id)
+}
+
+func TestSSEFromNowKeepsAMessageAppendedWhileItSubscribes(t *testing.T) {
+	f, srv, token := startAPI(t, "sse-now.db")
+	f.Streams = appendOnSubscribe{f.StreamsBackend()}
+	resp := streamReq(t, token, http.MethodGet, srv.URL+"/api/v1/streams/events?offset=now&live=sse", nil, nil)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	scanner := bufio.NewScanner(resp.Body)
+	for scanner.Scan() {
+		if strings.Contains(scanner.Text(), "just in time") {
+			return
+		}
+	}
+	t.Fatalf("the stream ended without the message: %v", scanner.Err())
 }

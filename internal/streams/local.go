@@ -139,9 +139,26 @@ func (l *Local) Read(_ context.Context, id, offset string, limit int) (ReadResul
 	}, nil
 }
 
+// Wait returns the messages after offset, or an empty page once timeout passes.
+// It subscribes before the first read, so an append between a read and the wait
+// still wakes it. "now" is fixed before that, so an append during the subscribe
+// counts as new.
 func (l *Local) Wait(ctx context.Context, id, offset string, timeout time.Duration) (ReadResult, error) {
-	deadline := time.Now().Add(timeout)
-	for {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	offset, err := l.resolveNow(ctx, id, offset)
+	if err != nil {
+		return ReadResult{}, err
+	}
+	wake, cancel := l.Subscribe(id)
+	defer cancel()
+	var poll <-chan time.Time
+	if l.Store == nil || l.Store.Dialect() != store.Postgres {
+		ticker := time.NewTicker(150 * time.Millisecond)
+		defer ticker.Stop()
+		poll = ticker.C
+	}
+	for expired := false; ; {
 		got, err := l.Read(ctx, id, offset, 1000)
 		if err != nil {
 			return ReadResult{}, err
@@ -149,80 +166,33 @@ func (l *Local) Wait(ctx context.Context, id, offset string, timeout time.Durati
 		if len(got.Messages) > 0 || got.Closed {
 			return got, nil
 		}
-		remain := time.Until(deadline)
-		if remain <= 0 {
+		if expired {
 			got.UpToDate = true
 			return got, nil
-		}
-		ch, cancel := l.Subscribe(id)
-		var peer <-chan store.NotifyPayload
-		var peerCancel func()
-		if l.Store != nil {
-			peer, peerCancel = l.Store.SubscribeNotify("stream")
-		}
-		timer := time.NewTimer(remain)
-		var poll *time.Ticker
-		var pollC <-chan time.Time
-		if l.Store == nil || l.Store.Dialect() != store.Postgres {
-			poll = time.NewTicker(150 * time.Millisecond)
-			pollC = poll.C
 		}
 		select {
 		case <-ctx.Done():
-			cancel()
-			if peerCancel != nil {
-				peerCancel()
-			}
-			timer.Stop()
-			if poll != nil {
-				poll.Stop()
-			}
 			return ReadResult{}, ctx.Err()
-		case <-ch:
-			cancel()
-			if peerCancel != nil {
-				peerCancel()
-			}
-			timer.Stop()
-			if poll != nil {
-				poll.Stop()
-			}
-		case payload := <-peer:
-			cancel()
-			if peerCancel != nil {
-				peerCancel()
-			}
-			timer.Stop()
-			if poll != nil {
-				poll.Stop()
-			}
-			if payload.ID != "" && payload.ID != id {
-				continue
-			}
-			if l.Store != nil && payload.Tenant != l.Store.CurrentTenant() {
-				continue
-			}
-		case <-pollC:
-			cancel()
-			if peerCancel != nil {
-				peerCancel()
-			}
-			timer.Stop()
-			if poll != nil {
-				poll.Stop()
-			}
+		case <-wake:
+		case <-poll:
 		case <-timer.C:
-			cancel()
-			if peerCancel != nil {
-				peerCancel()
-			}
-			if poll != nil {
-				poll.Stop()
-			}
-			got.UpToDate = true
-			return got, nil
+			expired = true
 		}
 	}
+}
+
+// resolveNow turns "now" into the offset of the current last message. Reading
+// "now" again after an append would skip the message that was appended.
+func (l *Local) resolveNow(ctx context.Context, id, offset string) (string, error) {
+	kind, _, err := store.ParseStreamOffset(offset)
+	if err != nil || kind != "now" {
+		return offset, err
+	}
+	stream, err := l.Head(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	return store.FormatStreamOffset(stream.NextSeq - 1), nil
 }
 
 func (l *Local) CloseStream(_ context.Context, id string) error {

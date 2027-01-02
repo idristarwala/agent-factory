@@ -19,6 +19,17 @@ func parseDeferredResult(result any) (map[string]any, bool) {
 	return ParseDeferredResult(result)
 }
 
+// refuseDeferred turns a pause into a refusal for callers that cannot wait: a
+// specialist or a code_mode script has no saved turn to resume.
+func (r *Runner) refuseDeferred(c model.Case, trace *model.ToolTrace) {
+	if _, paused := parseDeferredResult(trace.Result); !paused {
+		return
+	}
+	trace.IsError = true
+	trace.Result = "tool " + trace.ToolName + " needs approval and was not run; report what needs approval instead of waiting for it"
+	r.host.Event("tool_refused", map[string]any{"case_id": c.ID, "tool_name": trace.ToolName, "reason": "needs approval"})
+}
+
 func deferredKind(payload map[string]any) string {
 	kind := strings.TrimSpace(fmt.Sprint(payload["kind"]))
 	if kind == "" {
