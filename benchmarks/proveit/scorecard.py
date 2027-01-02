@@ -183,13 +183,27 @@ def classify_comparison(
     return "win" if lift > 0 else "loss"
 
 
-def write_csv(path: Path, columns: tuple[str, ...], rows: list[dict[str, Any]]) -> str:
+CSV_COLUMNS = {
+    "datasets.csv": DATASET_COLUMNS,
+    "baseline_lift.csv": LIFT_COLUMNS,
+    "false_discoveries.csv": FDR_COLUMNS,
+    "generality.csv": GENERALITY_COLUMNS,
+    "business_value.csv": BUSINESS_COLUMNS,
+    "learning_curves.csv": CURVE_COLUMNS,
+}
+
+
+def csv_text(columns: tuple[str, ...], rows: list[dict[str, Any]]) -> str:
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n")
     writer.writerow(columns)
     for row in rows:
         writer.writerow([format_cell(row.get(col)) for col in columns])
-    text = buf.getvalue()
+    return buf.getvalue()
+
+
+def write_csv(path: Path, columns: tuple[str, ...], rows: list[dict[str, Any]]) -> str:
+    text = csv_text(columns, rows)
     path.write_text(text, encoding="utf-8", newline="\n")
     return text
 
@@ -585,23 +599,13 @@ def build_scorecard(recorded: dict[str, Any], manifest: dict[str, Any]) -> tuple
 def write_artifacts(out_dir: Path, recorded: dict[str, Any], manifest: dict[str, Any], latest_copy: Path | None = None) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     scorecard, tables = build_scorecard(recorded, manifest)
-    csv_text = {}
-    columns = {
-        "datasets.csv": DATASET_COLUMNS,
-        "baseline_lift.csv": LIFT_COLUMNS,
-        "false_discoveries.csv": FDR_COLUMNS,
-        "generality.csv": GENERALITY_COLUMNS,
-        "business_value.csv": BUSINESS_COLUMNS,
-        "learning_curves.csv": CURVE_COLUMNS,
-    }
-    for name, rows in tables.items():
-        csv_text[name] = write_csv(out_dir / name, columns[name], rows)
+    written = {name: write_csv(out_dir / name, CSV_COLUMNS[name], rows) for name, rows in tables.items()}
     markdown = render_markdown(scorecard, tables)
     (out_dir / "SCORECARD.md").write_text(markdown, encoding="utf-8", newline="\n")
     (out_dir / "scorecard.json").write_text(canonical_json(scorecard), encoding="utf-8", newline="\n")
     (out_dir / "recorded.json").write_text(canonical_json(recorded), encoding="utf-8", newline="\n")
     manifest = dict(manifest)
-    manifest["csv_sha256"] = {name: sha256_text(text) for name, text in csv_text.items()}
+    manifest["csv_sha256"] = {name: sha256_text(text) for name, text in written.items()}
     manifest["scorecard_sha256"] = sha256_text(canonical_json(scorecard))
     manifest["markdown_sha256"] = sha256_text(markdown)
     (out_dir / "manifest.json").write_text(canonical_json(manifest), encoding="utf-8", newline="\n")
@@ -665,25 +669,29 @@ def verify_publication(
     scorecard = json.loads((scorecard_dir / "scorecard.json").read_text(encoding="utf-8"))
     recorded = json.loads((scorecard_dir / "recorded.json").read_text(encoding="utf-8"))
     rebuilt, tables = build_scorecard(recorded, manifest)
-    if not scorecard.get("complete"):
+    for key in sorted(set(rebuilt) | set(scorecard)):
+        if rebuilt.get(key) != scorecard.get(key):
+            errors.append(f"scorecard.json {key} is inconsistent with recorded results")
+    if not rebuilt["complete"]:
         errors.append("scorecard is incomplete")
-    missing = list((scorecard.get("gates") or {}).get("missing_datasets") or recorded.get("missing_datasets") or [])
+    missing = list(recorded.get("missing_datasets") or [])
     if missing:
         errors.append("missing datasets: " + ", ".join(missing))
-    if require_gates and not (scorecard.get("gates") or {}).get("fdr_passed"):
+    if require_gates and not rebuilt["gates"]["fdr_passed"]:
         errors.append("blocking FDR gate failed")
-    if require_gates and not (scorecard.get("gates") or {}).get("holdouts_complete", True):
+    if require_gates and not rebuilt["gates"]["holdouts_complete"]:
         errors.append("sealed holdout results are incomplete")
     for name, rows in tables.items():
         published = read_csv(scorecard_dir / name)
         if len(published) != len(rows):
             errors.append(f"{name} row count {len(published)} != recorded {len(rows)}")
-        expected_total = (scorecard.get("csv_totals") or {}).get(name)
-        if expected_total is not None and int(expected_total) != len(published):
-            errors.append(f"{name} totals are inconsistent with scorecard.json")
+        elif (scorecard_dir / name).read_text(encoding="utf-8") != csv_text(CSV_COLUMNS[name], rows):
+            errors.append(f"{name} values do not match recorded results")
         digest = sha256_file(scorecard_dir / name)
         recorded_digest = (manifest.get("csv_sha256") or {}).get(name)
-        if recorded_digest and recorded_digest != digest:
+        if not recorded_digest:
+            errors.append(f"{name} has no checksum in the manifest")
+        elif recorded_digest != digest:
             errors.append(f"{name} checksum does not match manifest")
     markdown = (scorecard_dir / "SCORECARD.md").read_text(encoding="utf-8")
     expected_md = render_markdown(rebuilt, tables)

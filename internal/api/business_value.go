@@ -69,7 +69,7 @@ func (s *Server) publicSubmissions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, confineWriteError(confErr))
 		return
 	}
-	in.OutDir = confined
+	in.OutDir, in.OutputRoot = confined, s.AllowedRoot
 	rec, err := s.fac(r).PreparePublicSubmission(actor(r).ID, in)
 	writeResult(w, rec, err)
 }
