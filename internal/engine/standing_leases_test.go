@@ -72,6 +72,11 @@ func TestStandingPermissionExecuteDoesNotDeadlockAndEnforcesLimit(t *testing.T) 
 	for _, dsn := range wave4Backends(t) {
 		f := openWave4(t, dsn, offline(), clock.NewFrozen())
 		d := define(t, f)
+		// Outcome caps, which autonomous domains have on, are not tested here.
+		d.GovernanceMode = model.GovernanceHybrid
+		if err := f.Store.Put("domain", d.ID, d); err != nil {
+			t.Fatal(err)
+		}
 		attach(f, d.ID)
 		fake := target.NewFake()
 		fake.State = map[string]any{"weight": 2}

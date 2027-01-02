@@ -90,6 +90,7 @@ python3 benchmarks/phase13/harness/pack_guard.py --binary ./agent-factory
 ./agent-factory load-domain examples/product-grouping
 ./agent-factory domain resolve examples/product-grouping --json
 ./agent-factory domain test examples/product-grouping
+./agent-factory domain waits product-grouping   # what can still wait for a person
 ./agent-factory --help
 python3 scripts/check_agent_docs.py
 python3 scripts/check_precheck.py

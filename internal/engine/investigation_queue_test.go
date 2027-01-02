@@ -434,6 +434,11 @@ func TestAResumedInvestigationKeepsItsWholeRequest(t *testing.T) {
 	worker := &openModel{wait: true, waiting: make(chan struct{})}
 	f := openQueue(t, path, worker)
 	d := defineWave1(t, f)
+	// Intake only waits for a person outside autonomous mode.
+	d.GovernanceMode = model.GovernanceHybrid
+	if err := f.save("domain", d.ID, d); err != nil {
+		t.Fatal(err)
+	}
 	check := func(f *Factory, run model.InvestigationRun, question string) {
 		t.Helper()
 		got := f.investigationRequest(run)
