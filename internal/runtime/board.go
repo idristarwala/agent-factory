@@ -125,15 +125,11 @@ func (r *Runner) PostBoardMessage(caseID string, in BoardPostInput) (model.CaseB
 	if err != nil {
 		return model.CaseBoardMessage{}, err
 	}
-	if kind == model.BoardKindSteer || kind == model.BoardKindHandoff {
-		_ = r.WakeMentioned(c, d, msg)
-	}
 	return msg, nil
 }
 
 func (r *Runner) AppendBoard(c model.Case, d model.Domain, authorID, role, kind, body string, mentions, refs []string, usage model.TokenUsage, dryRun bool) (model.CaseBoardMessage, error) {
 	r.swarmMu.Lock()
-	defer r.swarmMu.Unlock()
 	policy := NormalizeSwarmPolicy(d.SwarmPolicy, d.SpecialistPolicy)
 	state, _ := r.LoadSwarmState(c)
 	tokens := usage.TotalTokens
@@ -143,11 +139,13 @@ func (r *Runner) AppendBoard(c model.Case, d model.Domain, authorID, role, kind,
 	if state.Rounds >= policy.MaxBoardRounds {
 		state.CapReason = "max_board_rounds"
 		_ = r.SaveSwarmState(c, state, dryRun)
+		r.swarmMu.Unlock()
 		return model.CaseBoardMessage{}, r.host.Refuse("Board", "max_board_rounds reached")
 	}
 	if policy.MaxCaseTokens > 0 && state.Tokens+tokens > policy.MaxCaseTokens {
 		state.CapReason = "max_case_tokens"
 		_ = r.SaveSwarmState(c, state, dryRun)
+		r.swarmMu.Unlock()
 		return model.CaseBoardMessage{}, r.host.Refuse("Board", "max_case_tokens reached")
 	}
 	msg := model.CaseBoardMessage{
@@ -157,10 +155,12 @@ func (r *Runner) AppendBoard(c model.Case, d model.Domain, authorID, role, kind,
 	}
 	if dryRun {
 		msg.Seq = state.Rounds + 1
+		r.swarmMu.Unlock()
 		return msg, nil
 	}
 	saved, err := r.host.Store().AppendBoardMessage(msg)
 	if err != nil {
+		r.swarmMu.Unlock()
 		return model.CaseBoardMessage{}, err
 	}
 	state.Rounds++
@@ -168,8 +168,24 @@ func (r *Runner) AppendBoard(c model.Case, d model.Domain, authorID, role, kind,
 	state.Telemetry.BoardRounds = state.Rounds
 	state.Telemetry.CaseTokens = state.Tokens
 	_ = r.SaveSwarmState(c, state, false)
-	r.host.Event("case_board", map[string]any{"case_id": c.ID, "seq": saved.Seq, "kind": saved.Kind, "author_role": saved.AuthorRole, "mentions": saved.Mentions})
+	withinBudget := state.Rounds < policy.MaxBoardRounds && (policy.MaxCaseTokens <= 0 || state.Tokens < policy.MaxCaseTokens)
+	r.swarmMu.Unlock()
+
+	r.host.Event("case_board", map[string]any{
+		"case_id":       c.ID,
+		"domain_id":     c.DomainID,
+		"seq":           saved.Seq,
+		"kind":          saved.Kind,
+		"author_id":     saved.AuthorID,
+		"author_role":   saved.AuthorRole,
+		"mentions":      saved.Mentions,
+		"evidence_refs": saved.EvidenceRefs,
+		"body":          saved.Body,
+	})
 	r.PublishBoard(c.ID, saved)
+	if len(saved.Mentions) > 0 && withinBudget {
+		_ = r.WakeMentioned(c, d, saved)
+	}
 	return saved, nil
 }
 

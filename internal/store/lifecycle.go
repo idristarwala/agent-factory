@@ -92,14 +92,7 @@ func (s *Store) Retain(policy RetentionPolicy, now time.Time) ([]ArchiveResult, 
 		}
 		out = append(out, got)
 		streamCutoff := clock.Format(now.Add(-policy.EventsTTL))
-		streams, err := s.archiveQuery("stream_messages", `SELECT stream_id, seq, offset_token, body, created_at FROM stream_messages WHERE created_at < ?`, streamCutoff, policy, func(rows *sql.Rows) (map[string]any, error) {
-			var streamID, offset, body, created string
-			var seq int64
-			if err := rows.Scan(&streamID, &seq, &offset, &body, &created); err != nil {
-				return nil, err
-			}
-			return map[string]any{"stream_id": streamID, "seq": seq, "offset_token": offset, "body": body, "created_at": created}, nil
-		}, `DELETE FROM stream_messages WHERE created_at < ?`, streamCutoff)
+		streams, err := s.retainStreamMessages(streamCutoff, policy)
 		if err != nil {
 			return out, err
 		}

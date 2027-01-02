@@ -37,9 +37,49 @@ func StreamCaseID(caseID string) string {
 	return streamCasePrefix + caseID
 }
 
+func StreamCrossDomainID(topic string) string {
+	return streams.CrossDomainStreamID(topic)
+}
+
 func (f *Factory) StreamsBackend() streams.Backend {
 	f.initStreams()
 	return f.Streams
+}
+
+// StreamBus returns the tenant-scoped Durable Streams agent message bus for
+// this factory.
+func (f *Factory) StreamBus() *streams.Bus {
+	f.initStreams()
+	if local, ok := f.Streams.(*streams.Local); ok {
+		return streams.NewBus(local)
+	}
+	return streams.NewBus(streams.NewLocal(f.Store))
+}
+
+// PublishCrossDomain publishes a structured agent message to a tenant-scoped
+// cross-domain stream (refusing sealed labels or holdout keys).
+func (f *Factory) PublishCrossDomain(ctx context.Context, topic string, msg streams.AgentMessage) (model.StreamAppendResult, error) {
+	if msg.CreatedAt == "" {
+		msg.CreatedAt = f.Clock.NowISO()
+	}
+	return f.StreamBus().Publish(ctx, StreamCrossDomainID(topic), msg)
+}
+
+// ReadAgentStream reads unread messages for consumerID from streamID using
+// durable consumer offsets, checkpoints, context budgets, and as-of bounds.
+func (f *Factory) ReadAgentStream(ctx context.Context, streamID, consumerID string, opts streams.ReadOptions) (streams.ConsumerReadResult, error) {
+	return f.StreamBus().ReadForConsumer(ctx, streamID, consumerID, opts)
+}
+
+// CommitAgentStreamOffset durably commits the consumer's offset after the agent
+// has acted on the messages.
+func (f *Factory) CommitAgentStreamOffset(streamID, consumerID string, seq int64) (model.StreamConsumerOffset, error) {
+	return f.StreamBus().Commit(streamID, consumerID, seq, f.Clock.NowISO())
+}
+
+// CompactStreamCheckpoint appends a deterministic structured checkpoint to streamID.
+func (f *Factory) CompactStreamCheckpoint(ctx context.Context, streamID, modelSummary string) (model.StreamAppendResult, *streams.StreamCheckpoint, error) {
+	return f.StreamBus().CompactCheckpoint(ctx, streamID, modelSummary)
 }
 
 func (f *Factory) EnsureStream(id string) {
