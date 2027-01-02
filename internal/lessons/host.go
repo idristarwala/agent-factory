@@ -30,6 +30,10 @@ type State struct {
 	replicationMu      *sync.Mutex
 	replicationHoldout map[stateKey]heldReplication
 	replicationOrder   []stateKey
+	// policyMu keeps two outcomes from judging a change on the same window.
+	policyMu *sync.Mutex
+	// rollbackMu keeps one rollback from being sent twice at the same time.
+	rollbackMu *sync.Mutex
 }
 
 // stateKey keeps shared state apart by tenant, domain, and subject. Tenant
@@ -41,6 +45,8 @@ func NewState() *State {
 	return &State{
 		learnMu:            &sync.Mutex{},
 		learnedMu:          &sync.Mutex{},
+		policyMu:           &sync.Mutex{},
+		rollbackMu:         &sync.Mutex{},
 		learnedAt:          map[stateKey]time.Time{},
 		driftMu:            &sync.Mutex{},
 		replicationMu:      &sync.Mutex{},
