@@ -852,6 +852,7 @@ stateDiagram-v2
   proposed --> authorized: Authorize
   proposed --> pending_second_approval: Authorize when two people are required
   pending_second_approval --> authorized: Cosign by a distinct actor
+  pending_second_approval --> void: WithdrawAction or standing withdrawn
   proposed --> void: WithdrawAction or standing withdrawn
   authorized --> sent: Execute saves intention
   authorized --> shadowed: Execute in practice mode records payload and does not send
