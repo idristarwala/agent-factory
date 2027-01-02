@@ -42,3 +42,24 @@ func TestStripLeavesTheInputAlone(t *testing.T) {
 		t.Fatal("input changed")
 	}
 }
+
+func TestFindNamesAnAnswerKeyOrHeldOutDataAtAnyDepth(t *testing.T) {
+	for doc, want := range map[string]string{
+		`{"pattern":"stockout","rows":[{"demand":3}]}`:   "",
+		`{"rows":[[{"Ground-Truth":1}]]}`:                "Ground-Truth",
+		`{"result":{"holdout_labels":[1]}}`:              "holdout_labels",
+		`{"note":"{\"sealed label\":1}"}`:                "sealed label",
+		`{"note":"the holdout was clean","n":["{oops"]}`: "",
+	} {
+		if got, err := Find([]byte(doc)); err != nil || got != want {
+			t.Errorf("%s: %q, %v", doc, got, err)
+		}
+	}
+	if _, err := Find([]byte("not json")); err == nil {
+		t.Error("text that is not JSON passed")
+	}
+	// A dataset may have such a column, so an evaluated system still sees it.
+	if Key("holdout") {
+		t.Error("holdout is stripped from datasets")
+	}
+}
