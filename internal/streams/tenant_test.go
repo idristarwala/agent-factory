@@ -2,6 +2,7 @@ package streams
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,7 +20,7 @@ func TestLocalTenantViewsDoNotShareStreamsOrSubscribers(t *testing.T) {
 			t.Fatal(err)
 		}
 		root := NewLocal(st)
-		suffix := strings.ReplaceAll(t.Name(), "/", "-")
+		suffix := fmt.Sprintf("%s-%d", strings.ReplaceAll(t.Name(), "/", "-"), time.Now().UnixNano())
 		streamID := "shared-" + suffix
 		a := root.For(store.WithTenant(context.Background(), "tenant-a-"+suffix))
 		b := root.For(store.WithTenant(context.Background(), "tenant-b-"+suffix))
@@ -56,6 +57,33 @@ func TestLocalTenantViewsDoNotShareStreamsOrSubscribers(t *testing.T) {
 			t.Fatalf("%s tenant b body %s", dsn, got.Body)
 		}
 		_ = st.Close()
+	}
+}
+
+func TestLocalForScopesStoreAndInitializesMaps(t *testing.T) {
+	var missing *Local
+	if missing.For(context.Background()) != nil {
+		t.Fatal("nil local should stay nil")
+	}
+	st, err := store.Open(filepath.Join(t.TempDir(), "streams-for.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	bare := &Local{Store: st}
+	scoped := bare.For(store.WithTenant(context.Background(), "tenant-for"))
+	if scoped == nil || scoped.Store == nil || scoped.Store.CurrentTenant() != "tenant-for" {
+		t.Fatalf("scoped %#v", scoped)
+	}
+	if scoped.mu == nil || scoped.subs == nil {
+		t.Fatal("For should initialize subscriber state")
+	}
+	if _, _, err := scoped.Create(context.Background(), "for-stream", "", false, []byte(`{"ok":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	head, err := scoped.Head(context.Background(), "for-stream")
+	if err != nil || head.ID != "for-stream" {
+		t.Fatalf("head %#v %v", head, err)
 	}
 }
 
