@@ -122,8 +122,8 @@ func (l *Loop) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain, r
 			}
 			continue
 		}
-		if len(resp.ToolCalls) > 0 {
-			toolFindings, notes := l.executeDiscoveryToolCalls(d, req, records, keys, measure, resp.ToolCalls)
+		if calls := allowedDiscoveryToolCalls(l.discoveryToolDefs(d), resp.ToolCalls); len(calls) > 0 {
+			toolFindings, notes := l.executeDiscoveryToolCalls(d, req, records, keys, measure, calls)
 			scanNotes = append(scanNotes, notes...)
 			for _, hit := range toolFindings {
 				hit.Path = discoveryPathLoop
@@ -135,7 +135,7 @@ func (l *Loop) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain, r
 		found, tried, turnErr := l.runDiscoveryTurn(ctx, parsed, resp, d, req, records)
 		l.recordDiscoveryPlan(d.ID, partition, turn, parsed, found, turnErr)
 		if !tried {
-			if len(resp.ToolCalls) > 0 {
+			if len(allowedDiscoveryToolCalls(l.discoveryToolDefs(d), resp.ToolCalls)) > 0 {
 				continue
 			}
 			if plan.Turns > 0 {
@@ -533,14 +533,14 @@ func (l *Loop) promptDiscoveryLoop(ctx context.Context, d model.Domain, req Requ
 		snapshot["rules"] = rules
 	}
 	if lastErr != nil {
-		snapshot["previous_error"] = lastErr.Error()
+		snapshot["previous_error"] = redactDiscoveryError(lastErr)
 	}
 	var provider providers.Provider
 	if l != nil && l.Host != nil {
 		provider = l.Host.WorkerProvider()
 	}
 	instructions := discoveryLoopPrompt(d, req, keys, measure, turn)
-	reqComplete := providers.Request{
+	reqComplete := safeDiscoveryRequest(providers.Request{
 		Purpose:             discoveryLoopPurpose,
 		Instructions:        instructions,
 		Snapshot:            snapshot,
@@ -552,7 +552,7 @@ func (l *Loop) promptDiscoveryLoop(ctx context.Context, d model.Domain, req Requ
 		TemperatureSet:      req.TemperatureSet || req.Temperature != nil,
 		Seed:                req.Seed,
 		SkipTruncationRetry: true,
-	}
+	})
 	resp, err := l.completeDiscoveryTurn(ctx, provider, reqComplete, req.Budget)
 	if err != nil {
 		return resp, err
@@ -839,11 +839,11 @@ func (l *Loop) scanDiscoveryTools(d model.Domain, req Request, records []map[str
 		raw, err := l.callDiscoveryRegistryTool(d, tool.Name, args)
 		note := map[string]any{"tool": tool.Name, "ok": err == nil}
 		if err != nil {
-			note["error"] = err.Error()
+			note["error"] = redactDiscoveryError(err)
 			notes = append(notes, note)
 			continue
 		}
-		note["result"] = summarizeToolResult(raw)
+		note["result"] = safeToolNoteResult(raw)
 		notes = append(notes, note)
 		found = append(found, findingsFromToolResult(tool.Name, raw, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, Mechanism: "slice_difference"})...)
 		found = append(found, findingsFromForecastResult(tool.Name, raw, records, keys, measure)...)
@@ -868,11 +868,11 @@ func (l *Loop) executeDiscoveryToolCalls(d model.Domain, req Request, records []
 		raw, err := l.callDiscoveryRegistryTool(d, call.Function.Name, args)
 		note := map[string]any{"tool": call.Function.Name, "ok": err == nil}
 		if err != nil {
-			note["error"] = err.Error()
+			note["error"] = redactDiscoveryError(err)
 			notes = append(notes, note)
 			continue
 		}
-		note["result"] = summarizeToolResult(raw)
+		note["result"] = safeToolNoteResult(raw)
 		notes = append(notes, note)
 		found = append(found, findingsFromToolResult(call.Function.Name, raw, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, Mechanism: "slice_difference"})...)
 		found = append(found, findingsFromForecastResult(call.Function.Name, raw, records, keys, measure)...)
@@ -1439,7 +1439,7 @@ func (l *Loop) criticDiscoveryFindings(ctx context.Context, d model.Domain, req 
 	if provider == nil || provider.Name() == "offline" || providers.ModelOf(provider) == providers.ModelOf(worker) {
 		return kept
 	}
-	resp, err := budgetedComplete(ctx, provider, providers.Request{
+	resp, err := budgetedComplete(ctx, provider, safeDiscoveryRequest(providers.Request{
 		Purpose:             discoveryCriticPurpose,
 		Instructions:        `Check the mechanism named for each finding. The engine already measured the slice, effect, and p-value, so do not judge those. Block a finding only when the signals or the detectors contradict its mechanism, such as a rise named as a drop. When unsure, keep it. Return JSON {"blocked": [ids]}, with an empty list when every name fits.`,
 		Snapshot:            map[string]any{"question": req.Question, "findings": patternsToCritic(kept), "scan": scanNotes, "signals": signalMaps(signals), "detectors": detectorMaps(d.PatternVocab), "mechanisms": discoveryMechanisms(d)},
@@ -1448,7 +1448,7 @@ func (l *Loop) criticDiscoveryFindings(ctx context.Context, d model.Domain, req 
 		Temperature:         req.Temperature,
 		TemperatureSet:      req.TemperatureSet || req.Temperature != nil,
 		Seed:                req.Seed,
-	}, req.Budget)
+	}), req.Budget)
 	if err != nil || resp.Parsed == nil {
 		return kept
 	}

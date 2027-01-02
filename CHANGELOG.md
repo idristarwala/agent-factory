@@ -6,6 +6,10 @@
 
 - Discovery runs enforce `max_cost_usd` and `max_tokens` by reserving each model call's worst-case cost and tokens before the call. Timeouts keep that hold. Swarm accounting charges actual provider spend. Two turns with no new supported findings stop the loop and keep partial results. Cross-run memory stores code-verified findings, quirks, and failed hypotheses separately from LLM synthesis, scoped by tenant and domain. Confirmed memory keeps the measure. Only a real rejection is stored as failed; an inconclusive check is not. Hypothesis traces record cost, tokens, latency, queries, and the verification verdict. Providers accept `temperature` and `seed` for reproducible discovery and benchmark runs. See #868.
 
+### Security
+
+- Discovery prompts mask personal data and fence untrusted dataset text before any model call. Personal-data helpers detect emails, phones, SSNs, payment cards, customer names, street addresses, and loyalty IDs without changing secret-only `Text` and `Value`. Business measures such as `mobile_sessions` stay visible. Stored investigation runs, discovery events, and retention archives mask the same personal data and keep large integers exact. Injected instructions in dataset text cannot grant tools or change budgets. CodeMode accounts runtime-sized Starlark allocation against `MemoryMB`, charges full copies for `+`, and keeps list `+=` in place. SQL timeout and string-literal lexing stay with #860. See #871.
+
 ### Evaluation
 
 - The Heizen exception adapter downloads the public zip, checks the recorded sha256, and writes a date-split sample. Agent files hide the scoring labels. Planted repeats use shuffled ids and a paraphrase that also appears on original rows. The offline check reports the two planted supplier patterns against a frequency baseline, planted duplicate reports, and severity and resolution-kind majority baselines. CI uses the committed sample and makes no network or paid calls. See #832.
