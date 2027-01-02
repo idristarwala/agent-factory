@@ -326,19 +326,23 @@ func postgresDatabaseName(s *Store) string {
 // RotateSecrets re-encrypts stored webhook and session secrets under the current KEK.
 func (s *Store) RotateSecrets() (int, error) {
 	n := 0
-	rows, err := s.db.Query(`SELECT id, secret FROM inbound_triggers WHERE secret IS NOT NULL AND secret <> ''`)
+	rows, err := s.db.Query(`SELECT tenant_id, id, secret FROM inbound_triggers WHERE secret IS NOT NULL AND secret <> ''`)
 	if err != nil {
 		return 0, err
 	}
-	type pair struct{ id, secret string }
+	type pair struct{ tenant, id, secret string }
 	var items []pair
 	for rows.Next() {
 		var item pair
-		if err := rows.Scan(&item.id, &item.secret); err != nil {
+		if err := rows.Scan(&item.tenant, &item.id, &item.secret); err != nil {
 			_ = rows.Close()
 			return n, err
 		}
 		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return n, err
 	}
 	_ = rows.Close()
 	for _, item := range items {
@@ -346,7 +350,7 @@ func (s *Store) RotateSecrets() (int, error) {
 		if err != nil {
 			return n, err
 		}
-		if _, err := s.db.Exec(s.q(`UPDATE inbound_triggers SET secret = ? WHERE id = ?`), rotated, item.id); err != nil {
+		if _, err := s.db.Exec(s.q(`UPDATE inbound_triggers SET secret = ? WHERE tenant_id = ? AND id = ?`), rotated, item.tenant, item.id); err != nil {
 			return n, err
 		}
 		n++

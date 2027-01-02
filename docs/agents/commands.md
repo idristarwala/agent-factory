@@ -15,7 +15,7 @@ go vet ./...
 go test -race ./...
 ./agent-factory version
 ./agent-factory quickstart
-./agent-factory build --goal TEXT [--cases FILE] [--min-skill N] [--spending-limit USD | --unlimited] [--max-tokens N] [--ask-me]
+./agent-factory build --goal TEXT [--cases FILE] [--mode investigation] [--datasets FILE] [--min-skill N] [--spending-limit USD | --unlimited] [--max-tokens N] [--ask-me]
 ./agent-factory build --resume BUILD_ID --spending-limit USD
 ./agent-factory serve --addr 127.0.0.1:8765
 ./agent-factory serve --addr 127.0.0.1:8765 --no-workers
@@ -24,7 +24,7 @@ go test -race ./...
 ./agent-factory queue dlq
 ./agent-factory queue retry --id <id>
 ./agent-factory serve --targets-config .agent-factory/targets.yaml
-./agent-factory serve --http-target warehouse=http://127.0.0.1:9090/apply
+AGENT_FACTORY_EGRESS_ALLOWLIST=127.0.0.1 ./agent-factory serve --http-target warehouse=http://127.0.0.1:9090/apply
 ./agent-factory answer-question <id> --choice 0
 ./agent-factory feedback --case <id> --answer <answer> --words "why"
 ./agent-factory past-answers --domain <id>

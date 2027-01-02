@@ -25,7 +25,7 @@ func (f *Factory) rehydratePeople() error {
 		if person.ID == "" {
 			continue
 		}
-		f.People[person.ID] = person
+		f.People[f.mapKey(person.ID)] = person
 	}
 	return nil
 }
@@ -51,7 +51,7 @@ func (f *Factory) rememberLoadedDomain(d model.Domain, servers []domains.MCPServ
 	if f.Domains == nil {
 		f.Domains = map[string]LoadedDomain{}
 	}
-	f.Domains[d.ID] = loaded
+	f.Domains[f.mapKey(d.ID)] = loaded
 	f.mu.Unlock()
 }
 
@@ -60,14 +60,14 @@ func (f *Factory) markRuntimeReady(id string) {
 	if f.runtimeReady == nil {
 		f.runtimeReady = map[string]bool{}
 	}
-	f.runtimeReady[id] = true
+	f.runtimeReady[f.mapKey(id)] = true
 	f.mu.Unlock()
 }
 
 func (f *Factory) runtimeIsReady(id string) bool {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
-	return f.runtimeReady[id]
+	return f.runtimeReady[f.mapKey(id)]
 }
 
 func (f *Factory) ensureDomainRuntime(d model.Domain) error {
@@ -76,12 +76,12 @@ func (f *Factory) ensureDomainRuntime(d model.Domain) error {
 	}
 	loaded := f.loadedDomain(d.ID)
 	f.mu.RLock()
-	needBind := f.Declaratives[d.ID] == nil
+	needBind := f.Declaratives[f.mapKey(d.ID)] == nil
 	f.mu.RUnlock()
 	needMCP := false
 	if len(d.MCP) > 0 || len(loaded.MCP) > 0 {
 		f.mcpMu.Lock()
-		needMCP = f.mcpSess[d.ID] == nil
+		needMCP = f.mcpSess[f.mapKey(d.ID)] == nil
 		f.mcpMu.Unlock()
 	}
 	needTargets := false
@@ -131,7 +131,7 @@ func (f *Factory) restoreDomainRuntime(d model.Domain, failBind bool) error {
 	if f.Domains == nil {
 		f.Domains = map[string]LoadedDomain{}
 	}
-	f.Domains[d.ID] = loaded
+	f.Domains[f.mapKey(d.ID)] = loaded
 	f.mu.Unlock()
 
 	if len(d.PinnedAddons) > 0 {

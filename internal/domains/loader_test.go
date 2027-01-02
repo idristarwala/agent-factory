@@ -87,6 +87,28 @@ func TestUnknownForecastingToolRefused(t *testing.T) {
 	if err := domains.ValidateDefinition(d); err != nil {
 		t.Fatalf("a named tool was refused: %v", err)
 	}
+	d.PatternVocab.Tools = []string{"query_sql", "run_script", "score_anomalies"}
+	if err := domains.ValidateDefinition(d); err != nil {
+		t.Fatalf("an investigation tool was refused: %v", err)
+	}
+}
+
+func TestInvestigationDomainNeedsNoAllowedAnswers(t *testing.T) {
+	dir := t.TempDir()
+	body := "id: scan\ngoal: Find problems\ncase_definition: dataset\nskill: Investigate.\nh_max: 0.05\nexpert_time_limit: 40\nspending_limit: 10\npattern_vocab:\n  tasks: [investigation]\n  tools: [query_sql]\n"
+	if err := os.WriteFile(filepath.Join(dir, "domain.yaml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("Investigate the tables.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d, err := domains.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.AllowedAnswers) != 0 {
+		t.Fatalf("investigation domain gained answers: %v", d.AllowedAnswers)
+	}
 }
 
 func TestLoadDomainParsesMCPEnv(t *testing.T) {
@@ -122,6 +144,33 @@ mcp:
 	}
 	if loaded.MCP[0].InheritEnv {
 		t.Fatal("inherit_env should stay false")
+	}
+}
+
+func TestInvestigationPackLoadsWithoutCaseFields(t *testing.T) {
+	dir := t.TempDir()
+	body := `id: open-scan
+goal: Find unusual store sales
+pattern_vocab:
+  tasks: [investigation]
+  tools: [query_sql, run_script]
+spending_limit: 10
+`
+	if err := os.WriteFile(filepath.Join(dir, "domain.yaml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("# Investigate\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := domains.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.CaseDefinition != "dataset" || loaded.HMax <= 0 || loaded.ExpertTimeLimit <= 0 {
+		t.Fatalf("investigation defaults %#v", loaded)
+	}
+	if len(loaded.AllowedAnswers) != 0 {
+		t.Fatalf("answers %#v", loaded.AllowedAnswers)
 	}
 }
 

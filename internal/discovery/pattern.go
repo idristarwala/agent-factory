@@ -43,6 +43,7 @@ type Pattern struct {
 	// computed holds the rows a values query returned and readings the part that is
 	// tested, both for the rows of the discovery run.
 	computed, readings []map[string]any
+	peers              *peerFit
 }
 
 func asString(v any) string {

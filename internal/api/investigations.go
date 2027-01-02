@@ -22,7 +22,7 @@ func (s *Server) investigations(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		run, err := s.fac(r).StartInvestigation(in)
+		run, err := s.fac(r).StartInvestigationContext(r.Context(), in)
 		writeResult(w, run, err)
 	default:
 		writeMethod(w, "GET or POST /api/investigations")

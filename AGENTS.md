@@ -56,6 +56,7 @@ Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Nobody
 - PostgreSQL claims work with `FOR UPDATE SKIP LOCKED`. SQLite claims work under a write lock.
 - An outside action with no proof is `Unknown`. Recovery never resends blindly.
 - Feedback, lessons, and model output cannot widen authority.
+- Live store writes use the current tenant. A `tenant_id` inside a JSON body cannot place a record, lesson-usage row, or event in another tenant.
 - Explain reads the record. It never asks a model to invent a reason.
 - The foundation contains no names from one field of work. New domains are folders under `examples/` or a copy of one.
 
@@ -83,6 +84,7 @@ Agent Factory learns from plain-language corrections while people keep control o
 - `internal/runtime`: case advance, work leases, propose, the tool loop, deferred tools, and specialists
 - `internal/governance`: trust ladder, arbiter, approvals, rules, and related safeguards
 - `internal/steward`: BuildSwarm, ImproveSwarm, build budget, and unseen cases
+- `internal/investigate`: open-ended investigation tools and the dataset interface
 - `internal/scorecard`: Prove It scorecard build, verify, and publication checks
 - `internal/store`: SQLite and PostgreSQL
 - `internal/providers`: model providers

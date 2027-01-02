@@ -31,7 +31,13 @@ func privilegedMutation(r *http.Request) bool {
 
 func forbidWiderScopes(r *http.Request, requested []string) error {
 	p, _ := r.Context().Value(principalKey).(principal)
-	if p.Token.ID == "" || len(p.Token.Scopes) == 0 {
+	if p.Token.FullAuthority {
+		return nil
+	}
+	if p.Token.ID == "" {
+		return errs.Refuse("cannot mint a token wider than the caller token")
+	}
+	if len(p.Token.Scopes) == 0 {
 		return nil
 	}
 	if tokenHasScope(p.Token.Scopes, "*") {

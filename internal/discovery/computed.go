@@ -93,8 +93,9 @@ func parseBasis(row map[string]any) *Basis {
 
 // measureBasis works out the readings of a finding on these rows. Running it on
 // the holdout rows repeats the same measurement there. A comparison with the past
-// needs at least least points in time.
-func (l *Loop) measureBasis(ctx context.Context, hit *Pattern, d model.Domain, req Request, records []map[string]any, least int) error {
+// keeps the adjustment for the other rows that the discovery rows settled, because
+// a new one would hide or invent a change between the two.
+func (l *Loop) measureBasis(ctx context.Context, hit *Pattern, d model.Domain, req Request, records []map[string]any, later bool) error {
 	if hit.Basis == nil {
 		return nil
 	}
@@ -127,14 +128,29 @@ func (l *Loop) measureBasis(ctx context.Context, hit *Pattern, d model.Domain, r
 	if !basis.Past {
 		return nil
 	}
-	series := pastSeries(*hit, rows, fields, d.PatternVocab.TimeFields)
+	least := computedMinRows
+	if later {
+		least = holdoutMinReadings
+	}
+	series, err := pastSeries(hit, rows, fields, d.PatternVocab.TimeFields, later)
+	if err != nil {
+		return err
+	}
 	if len(series) < least {
-		return fmt.Errorf("the slice has %d points in time for %q and a comparison with its past needs %d: use shorter periods", len(series), hit.Measure, least)
+		return fmt.Errorf("the slice has %d points in time for %q and a comparison with its past needs %d: use days", len(series), hit.Measure, least)
 	}
 	hit.readings, hit.LevelShift = series, true
 	hit.PValue, hit.Effect = seriesChangeTest(*hit, series, hit.Measure, d.PatternVocab.TimeFields...)
 	hit.Support = len(series)
 	return nil
+}
+
+// MeasureFinding works out the readings of a finding that was stored without them.
+func (l *Loop) MeasureFinding(ctx context.Context, hit *Pattern, d model.Domain, req Request, records []map[string]any) error {
+	if hit.Basis == nil || hit.readings != nil {
+		return nil
+	}
+	return l.measureBasis(ctx, hit, d, req, records, false)
 }
 
 // computedRows checks what a values query returned. Every problem is reported in
@@ -266,9 +282,9 @@ func orderByTime(rows []map[string]any, fields, known []string) {
 // pastSeries is one reading for each moment of a slice. Movement the other rows
 // share, such as a weekly cycle or a busy season, is taken out when there are
 // enough of them, so that what is left is the slice's own.
-func pastSeries(hit Pattern, rows []map[string]any, fields, known []string) []map[string]any {
+func pastSeries(hit *Pattern, rows []map[string]any, fields, known []string, later bool) ([]map[string]any, error) {
 	if len(fields) == 0 {
-		return nil
+		return nil, fmt.Errorf("the rows with %q have no time column, so nothing shows a change", hit.Measure)
 	}
 	type cell struct {
 		sum float64
@@ -319,12 +335,20 @@ func pastSeries(hit Pattern, rows []map[string]any, fields, known []string) []ma
 			shared = false
 		}
 	}
-	if shared {
-		if slope, _, ok := linearFit(peers, values); ok && slope > 0 {
-			middle := meanOf(peers)
-			for i := range values {
-				values[i] -= slope * (peers[i] - middle)
+	if !later {
+		hit.peers = nil
+		if shared {
+			if slope, _, ok := linearFit(peers, values); ok && slope > 0 {
+				hit.peers = &peerFit{slope: slope, middle: meanOf(peers)}
 			}
+		}
+	}
+	if fit := hit.peers; fit != nil {
+		if !shared {
+			return nil, fmt.Errorf("the later rows do not have the other slices to compare with")
+		}
+		for i := range values {
+			values[i] -= fit.slope * (peers[i] - fit.middle)
 		}
 	}
 	name := timeColumn(known)
@@ -336,8 +360,11 @@ func pastSeries(hit Pattern, rows []map[string]any, fields, known []string) []ma
 		}
 		out[i] = row
 	}
-	return out
+	return out, nil
 }
+
+// peerFit is how a slice moves with the other rows.
+type peerFit struct{ slope, middle float64 }
 
 func dayOf(stamp string) string {
 	if len(stamp) > 10 && looksLikePeriod(stamp[:10]) {
@@ -350,7 +377,7 @@ func dayOf(stamp string) string {
 // the same thing.
 func (l *Loop) basisHoldout(ctx context.Context, cand Pattern, d model.Domain, req Request, holdout []map[string]any) (bool, Pattern, error) {
 	later := cand
-	if err := l.measureBasis(ctx, &later, d, req, holdout, holdoutMinReadings); err != nil {
+	if err := l.measureBasis(ctx, &later, d, req, holdout, true); err != nil {
 		return false, cand, err
 	}
 	out := cand
@@ -387,7 +414,7 @@ func (l *Loop) queryMakesTheDifference(ctx context.Context, hit Pattern, d model
 			break
 		}
 		mixed := hit
-		if err := (&Loop{}).measureBasis(ctx, &mixed, d, req, dealRows(records, hit.Slice, d.PatternVocab.TimeFields, draw), computedMinRows); err != nil {
+		if err := (&Loop{}).measureBasis(ctx, &mixed, d, req, dealRows(records, hit.Slice, d.PatternVocab.TimeFields, draw), false); err != nil {
 			continue
 		}
 		ran++

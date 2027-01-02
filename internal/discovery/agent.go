@@ -714,7 +714,8 @@ func executeDiscoverySQLOnLoop(ctx context.Context, loop *Loop, query string, re
 	if maxRows <= 0 {
 		maxRows = source.CatalogSQLMaxRows
 	}
-	if loaded := loop.lookupDiscoveryCatalog(records); loaded != nil {
+	callerSchema := schema
+	if loaded := loop.lookupDiscoveryCatalog(records, callerSchema); loaded != nil {
 		return queryDiscoveryCatalog(ctx, loaded, query, maxRows, schema)
 	}
 	if _, err := foldDiscoveryRecords(records); err != nil {
@@ -726,6 +727,7 @@ func executeDiscoverySQLOnLoop(ctx context.Context, loop *Loop, query string, re
 		if err != nil {
 			return nil, err
 		}
+		schema.TimeFields = callerSchema.TimeFields
 	}
 	folded, err := foldDiscoveryRecords(records)
 	if err != nil {
@@ -739,7 +741,7 @@ func executeDiscoverySQLOnLoop(ctx context.Context, loop *Loop, query string, re
 		}
 		catalogSchema = inferred
 	}
-	loaded, owned, err := loadDiscoveryCatalog(loop, records, folded, catalogSchema, schema)
+	loaded, owned, err := loadDiscoveryCatalog(loop, records, folded, catalogSchema, callerSchema)
 	if err != nil {
 		return nil, err
 	}

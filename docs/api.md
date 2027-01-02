@@ -13,10 +13,10 @@
 | --- | --- | --- |
 | GET | `/healthz` | Liveness |
 | GET | `/readyz` | Deep readiness: database, schema version, MCP health |
-| GET | `/metrics` | Prometheus scrape (`text/plain; version=0.0.4`); operator auth when credentials exist |
+| GET | `/metrics` | Prometheus scrape (`text/plain; version=0.0.4`); operator auth when credentials exist, and owner scope |
 | GET | `/api/v1/openapi.json` | Embedded OpenAPI 3.1 document covering every registered HTTP route |
 | GET | `/api/auth/oidc` | Public OIDC SSO configuration without secrets |
-| POST | `/api/auth/login` | Exchange an API token for an `HttpOnly` `SameSite=Strict` session cookie |
+| POST | `/api/auth/login` | Exchange an API token for an `HttpOnly` `SameSite=Strict` session cookie bound to that token's tenant and scopes |
 | GET | `/api/auth/me` | Authenticated principal and role |
 | POST | `/api/auth/logout` | End the session |
 | GET | `/api/auth/oidc/login` `/api/auth/oidc/callback` | Optional OIDC/SSO browser login mapped onto domain authorities |
@@ -69,6 +69,7 @@
 | GET/POST | `/api/domains/{id}/pipelines` | Read or replace downstream pipeline links |
 | GET/POST | `/api/addons` `/api/addons/{name}` | List, install, or inspect versioned add-ons |
 | POST | `/api/addons/{name}/review` `/pin` `/remove` | Review, pin, or remove an add-on |
+| DELETE | `/api/addons/{name}/remove` | Remove an add-on. Same owner or policy gate as POST |
 | GET/POST | `/api/domains/{id}/addons` | List or pin/unpin add-ons for one domain |
 | DELETE | `/api/domains/{id}/pins/{pin}` | Release a pin in one domain |
 
@@ -230,7 +231,7 @@
 | GET | `/api/metrics` | Alias. Same payload as `GET /api/status` |
 | GET | `/metrics` | Prometheus process metrics |
 | GET | `/api/shadow` `/api/shadow/{id}` `/api/shadow/summary` | Practice-mode records and comparison summary |
-| POST | `/api/shadow` | Alias. Same handler as `/api/shadow/outcomes` |
+| POST | `/api/shadow` `/api/shadow/{id}` | Alias. Same handler as `/api/shadow/outcomes` |
 | POST | `/api/shadow/outcomes` | Record real outcomes for shadow comparison |
 | GET | `/api/specialists` | Specialist-team status |
 | POST | `/api/specialists/baseline` | Replay recorded cases against the single-agent baseline |

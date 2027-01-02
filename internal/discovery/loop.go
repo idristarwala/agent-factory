@@ -494,7 +494,7 @@ func (x *exploration) finish(ctx context.Context, runErr error) (DiscoveryQueryP
 	combined := append([]Pattern{}, x.supported...)
 	combined = filterDiscoveryFindings(combined, x.records, x.plan)
 	combined = x.loop.criticDiscoveryFindings(ctx, x.domain, x.req, combined, x.scan, x.signals)
-	combined, rejected := verifyDiscoveryFindings(combined, x.records, x.plan)
+	combined, rejected := verifyDiscoveryFindings(onePerProblem(combined), x.records, x.plan)
 	x.loop.recordRejectedFindings(rejected)
 	if !x.worked {
 		x.plan.Path = discoveryPathLoop
@@ -721,7 +721,7 @@ func (l *Loop) readyClaim(ctx context.Context, hit *Pattern, d model.Domain, req
 		return nil
 	}
 	if hit.Basis != nil {
-		return l.measureBasis(ctx, hit, d, req, records, computedMinRows)
+		return l.measureBasis(ctx, hit, d, req, records, false)
 	}
 	if !anyMeasure(records, hit.Measure) {
 		return fmt.Errorf("no row has a number in the column %q: for a value that has to be computed, add the query that computes it under values", hit.Measure)
@@ -731,7 +731,7 @@ func (l *Loop) readyClaim(ctx context.Context, hit *Pattern, d model.Domain, req
 	}
 	change := *hit
 	change.Basis = &Basis{Past: true}
-	if err := l.measureBasis(ctx, &change, d, req, records, computedMinRows); err == nil {
+	if err := l.measureBasis(ctx, &change, d, req, records, false); err == nil {
 		*hit = change
 	}
 	return nil
@@ -1452,6 +1452,29 @@ func capDiscoveryFindings(found []Pattern) []Pattern {
 func VerifyDiscoveryFindings(found []Pattern, records []map[string]any, plan DiscoveryQueryPlan) []Pattern {
 	kept, _ := verifyDiscoveryFindings(found, records, plan)
 	return kept
+}
+
+// onePerProblem keeps the strongest of several findings with the same name for the
+// same slice, compared the same way. An agent often measures one problem twice.
+func onePerProblem(found []Pattern) []Pattern {
+	best := map[string]int{}
+	out := []Pattern{}
+	for _, hit := range found {
+		if hit.Basis == nil {
+			out = append(out, hit)
+			continue
+		}
+		key := hit.Mechanism + "|" + fmt.Sprint(hit.Slice) + "|" + fmt.Sprint(hit.Basis.Past)
+		at, seen := best[key]
+		switch {
+		case !seen:
+			best[key] = len(out)
+			out = append(out, hit)
+		case hit.PValue < out[at].PValue:
+			out[at] = hit
+		}
+	}
+	return out
 }
 
 // RejectedFinding is a candidate the verification gates dropped, with the reason.

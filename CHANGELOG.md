@@ -2,17 +2,6 @@
 
 ## Unreleased
 
-### Discovery
-
-- Discovery runs enforce `max_cost_usd` and `max_tokens` by reserving each model call's worst-case cost and tokens before the call. Timeouts keep that hold. Swarm accounting charges actual provider spend. Two turns with no new supported findings stop the loop and keep partial results. Cross-run memory stores code-verified findings, quirks, and failed hypotheses separately from LLM synthesis, scoped by tenant and domain. Confirmed memory keeps the measure. Only a real rejection is stored as failed; an inconclusive check is not. Hypothesis traces record cost, tokens, latency, queries, and the verification verdict. Providers accept `temperature` and `seed` for reproducible discovery and benchmark runs. See #868.
-- Investigation holdout is chronological when records have timestamps. Without timestamps, rows are held out inside each entity so a finding about that entity can still be checked. The interleaved row split is gone. See #867.
-- Discovery verification no longer lets a level shift or a tiny slice skip the effect-size floor, and the critic no longer drops a mechanism just because it is missing from `PatternVocab`. Each kept finding is checked against holiday, promo, and seasonal confounders, unit-of-measure mismatches, duplicates, missingness, out-of-sample stability, a placebo shuffle, and whether the query tests the stated claim. Holdout replication requires significance, effect size, and direction for a slice, and a significant change-point or a holdout that stays at the new level for a level shift or a past event. Support of two rows is not enough. A rejected finding keeps its reason. Existing FDR gates still apply. This also covers the self-verification work in #672. See #867.
-- Investigations load typed named tables through `internal/source`. Column types are inferred, mixed columns fall back to `TEXT` with a warning, SQL can join those tables, and the old silent 20,000-row cap is replaced by explicit row, byte, and time limits. Each table records its timestamp column and entity keys when they can be identified. Single-table `records` queries still work. `ReadOnlySQL` ignores comment markers, semicolons, and keywords inside string literals. Discovery SQL runs with `QueryContext`, a per-query timeout, and explicit row guardrails. Read-only checks use SQLite or PostgreSQL quoting from the opened connection, catalogs refuse attached databases, codes that do not round-trip stay text, trailing-zero prices stay numeric, and each investigation reuses its own catalog. Holdout checks and lesson replication close catalogs they open, and the catalog cache keys on the record slice rather than a JSON hash of every row. Investigations can load `sources` or confined `paths` larger than the 2 MiB request body. See #860.
-
-### Security
-
-- Discovery prompts mask personal data and fence untrusted dataset text before any model call. Personal-data helpers detect emails, phones, SSNs, payment cards, customer names, street addresses, and loyalty IDs without changing secret-only `Text` and `Value`. Business measures such as `mobile_sessions` stay visible. Stored investigation runs, discovery events, and retention archives mask the same personal data and keep large integers exact. Injected instructions in dataset text cannot grant tools or change budgets. CodeMode accounts runtime-sized Starlark allocation against `MemoryMB`, charges full copies for `+`, and keeps list `+=` in place. SQL timeout and string-literal lexing stay with #860. See #871.
-
 ### Steward
 
 - A stopped `agent-factory build` can continue with `build --resume BUILD_ID --spending-limit USD`. Finished rounds, the best design so far, the held-out split, and prior spend are kept. The new limit must be higher than what the build already spent, and that spend counts toward it. A practice round where most cases got no answer is tried again on resume. A scored round is kept if the build stops while it studies the mistakes. The build lease is an owner token and an expiry that the running build renews. See #840.
@@ -61,6 +50,7 @@
 
 ### Store
 
+- `RotateSecrets` updates each `inbound_triggers` row by `tenant_id` and `id`, so two tenants that share a trigger id keep their own webhook secrets. See #928.
 - Scheduler lease heartbeats, renewals, and releases now require the matching fencing token. A stale holder cannot extend or delete a newer lease. The retention loop uses a fencing token that is unique per process start. See #906.
 - PostgreSQL `ClaimWork` now emits `LIMIT 1 FOR UPDATE SKIP LOCKED`. Completing, failing, dead-lettering, and renewing a work lease update `work_queue` only when the fencing token still matches, so a stale worker cannot overwrite a job another worker has claimed. See #926.
 - Schema version 26 adds the append-only `outcome_audit` hash chain used by outcome-grounded autonomy. SQLite and PostgreSQL both migrate it up and down. See #673.

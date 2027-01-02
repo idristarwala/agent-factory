@@ -55,6 +55,10 @@ type InvestigationRequest struct {
 	ModelSeed       int64                       `json:"model_seed,omitempty"`
 	Tables          map[string][]map[string]any `json:"tables,omitempty"`
 	Paths           []string                    `json:"paths,omitempty"`
+	Datasets        map[string][]map[string]any `json:"datasets,omitempty"`
+	OpenEnded       bool                        `json:"open_ended,omitempty"`
+	HiddenColumns   []string                    `json:"hidden_columns,omitempty"`
+	Canaries        []string                    `json:"canaries,omitempty"`
 }
 
 func (f *Factory) compareRecordsTool() registeredTool {
@@ -91,6 +95,14 @@ func (f *Factory) handleCompareRecordsTool(name string, args map[string]any) (an
 
 // StartInvestigation opens a durable dataset investigation. Single-case Propose is unchanged.
 func (f *Factory) StartInvestigation(req InvestigationRequest) (model.InvestigationRun, error) {
+	return f.StartInvestigationContext(context.Background(), req)
+}
+
+// StartInvestigationContext opens a durable dataset investigation with the caller's context.
+func (f *Factory) StartInvestigationContext(ctx context.Context, req InvestigationRequest) (model.InvestigationRun, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if strings.TrimSpace(req.DomainID) == "" {
 		return model.InvestigationRun{}, f.refuse("Investigate", "domain_id is required")
 	}
@@ -144,14 +156,16 @@ func (f *Factory) StartInvestigation(req InvestigationRequest) (model.Investigat
 		return run, err
 	}
 	if req.Wait {
-		return f.runInvestigation(context.Background(), run.ID, req)
+		return f.runInvestigation(ctx, run.ID, req)
 	}
 	go func() {
 		scoped := f
+		bg := context.Background()
 		if tenant := f.Store.CurrentTenant(); tenant != "" {
-			scoped = f.WithTenant(store.WithTenant(context.Background(), tenant))
+			bg = store.WithTenant(bg, tenant)
+			scoped = f.WithTenant(bg)
 		}
-		_, _ = scoped.runInvestigation(context.Background(), run.ID, req)
+		_, _ = scoped.runInvestigation(bg, run.ID, req)
 	}()
 	return run, nil
 }
@@ -248,6 +262,10 @@ func (f *Factory) runInvestigation(ctx context.Context, id string, req Investiga
 	if len(req.Measures) > 1 {
 		outcome = req.Measures[1]
 	}
+	if req.OpenEnded {
+		return f.runOpenInvestigation(ctx, run, req)
+	}
+
 	if wantsSwarm(req) || run.Swarm {
 		if len(req.HoldoutRecords) == 0 && len(run.HoldoutRecords) > 0 {
 			req.HoldoutRecords = run.HoldoutRecords
@@ -349,7 +367,7 @@ func (f *Factory) materializeInvestigationDataset(req InvestigationRequest) ([]d
 			return nil, snap, err
 		}
 		src := f.sourceFor(req.DomainID)
-		decl := f.Declaratives[req.DomainID]
+		decl := f.Declaratives[f.mapKey(req.DomainID)]
 		for _, name := range req.Sources {
 			lookup := sourceLookup(src, source.Request{Fact: name, Input: req.Filters})
 			if lookup.Status != model.EvidencePresent {

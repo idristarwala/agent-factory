@@ -6,6 +6,14 @@ Most work in Agent Factory is one case at a time. These tools look at a whole da
 
 Pattern discovery is experimental. With live models it finds about three in four known patterns, and some findings are wrong, so treat a result as a lead to check. Measured results are in [Benchmarks](../benchmarks/README.md#pattern-discovery).
 
+The steward can also build an investigation swarm from a goal and named dataset tables, with no labeled cases:
+
+```bash
+./agent-factory build --goal "Find unusual store sales" --mode investigation --datasets tables.json
+```
+
+Those agents may run read-only SQL, sandboxed Starlark, and pattern tools. SQL writes, DDL, and `ATTACH` are refused. Each tool call counts against the budget.
+
 Load a domain that suits the data, then ask a question:
 
 ```bash
@@ -20,7 +28,7 @@ Load a domain that suits the data, then ask a question:
 
 Name the numeric column to explain with `--measure`. Without it, the column that the question names is used. If the question does not settle it, the run fails and lists the columns to choose from.
 
-An investigation returns ranked patterns, an explicit "no pattern" result, or an execution error. Each pattern names the affected slice, such as a store or a version, and the likely mechanism.
+An investigation returns ranked patterns, an explicit "no pattern" result, or an execution error. Each pattern names the affected slice, such as a store or a version, and the likely mechanism. An open-ended investigation (`open_ended: true`) stores unverified findings, and a run that never gives a final answer ends as `incomplete`.
 
 ### How a pattern is confirmed
 
@@ -32,9 +40,11 @@ An investigation returns ranked patterns, an explicit "no pattern" result, or an
 
 Confirmed patterns appear under **Advanced**, in **Patterns found**, for review. Approving one drafts a rule but does not activate it. Agent Factory checks confirmed patterns again over time and raises an alert when one stops holding.
 
+Each pattern also carries what the agent said about it and the query behind its numbers. A pattern can rest on a value the agent computed, such as a return rate from two tables, and that value is computed again on the later data before the pattern is confirmed.
+
 `max_cost_usd` and `max_tokens` limit what an investigation may spend, and `max_prompt_tokens` limits the size of each request to the model. Without a cost or token limit, an investigation stops at 1,000,000 tokens for each partition and round.
 
-Pass `"swarm": true` to `POST /api/investigations` to have several specialists share findings over multiple rounds within a fixed budget.
+Pass `"swarm": true` to `POST /api/investigations` to have several specialists share findings over multiple rounds within a fixed budget. Later rounds search again. Holdout records stay sealed until those rounds finish, then confirmation corrects for every comparison the run made.
 
 Findings from other tools can be submitted with `POST /api/findings`. They go through the same confirmation.
 

@@ -377,7 +377,7 @@ func TestAComputedFindingIsConfirmedOnLaterRows(t *testing.T) {
 		if err != nil || len(found) != 1 {
 			t.Fatalf("%s: %#v %v", name, found, err)
 		}
-		verdicts := f.confirmSwarmPatternVerdicts(context.Background(), model.Domain{ID: "pattern-discovery"}, model.InvestigationRun{ID: "run-" + name, DomainID: "pattern-discovery"}, "snap-"+name, found, discovery, holdout, model.DatasetSnapshot{})
+		verdicts := f.confirmSwarmPatternVerdicts(context.Background(), model.Domain{ID: "pattern-discovery"}, model.InvestigationRun{ID: "run-" + name, DomainID: "pattern-discovery"}, "snap-"+name, found, discovery, holdout, model.DatasetSnapshot{}, InvestigationRequest{})
 		if len(verdicts) != 1 || verdicts[0]["confirmed"] != (want.confirmed == 1) {
 			t.Fatalf("%s: %#v", name, verdicts)
 		}

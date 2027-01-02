@@ -8,7 +8,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/model"
 )
 
-func schemaV27SQL() []string {
+func schemaV28SQL() []string {
 	return []string{
 		`CREATE TABLE IF NOT EXISTS discovery_memory (
 			id TEXT NOT NULL,
@@ -39,7 +39,7 @@ func schemaV27SQL() []string {
 	}
 }
 
-func schemaV27DownSQL() []string {
+func schemaV28DownSQL() []string {
 	return []string{
 		`DROP INDEX IF EXISTS idx_discovery_traces_inv`,
 		`DROP TABLE IF EXISTS discovery_traces`,
@@ -49,12 +49,12 @@ func schemaV27DownSQL() []string {
 	}
 }
 
-func (s *Store) applySchemaV27() error {
-	return s.execAll(schemaV27SQL())
+func (s *Store) applySchemaV28() error {
+	return s.execAll(schemaV28SQL())
 }
 
-func (s *Store) MigrateDownV27() error {
-	return s.execAll(schemaV27DownSQL())
+func (s *Store) MigrateDownV28() error {
+	return s.execAll(schemaV28DownSQL())
 }
 
 // DeleteDiscoveryMemory removes one memory row for this tenant.
