@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -198,7 +199,7 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 				return nil, schemaErr
 			}
 		}
-		rows, err := executeDiscoverySQLSchemaContext(ctx, query, records, source.CatalogSQLMaxRows, schema)
+		rows, err := executeDiscoverySQLOnLoop(ctx, l, query, records, source.CatalogSQLMaxRows, schema)
 		if err != nil {
 			return nil, err
 		}
@@ -536,7 +537,36 @@ func sliceValueEqual(got, want any) bool {
 	if isBoolish(got) && isBoolish(want) {
 		return canonicalBool(got) == canonicalBool(want)
 	}
+	if plainNumericText(asString(got)) && plainNumericText(asString(want)) {
+		left, leftErr := strconv.ParseFloat(asString(got), 64)
+		right, rightErr := strconv.ParseFloat(asString(want), 64)
+		return leftErr == nil && rightErr == nil && left == right
+	}
 	return false
+}
+
+func plainNumericText(text string) bool {
+	if text == "" || strings.ContainsAny(text, "eE") {
+		return false
+	}
+	if text[0] == '-' {
+		text = text[1:]
+	}
+	parts := strings.Split(text, ".")
+	if len(parts) == 0 || len(parts) > 2 || parts[0] == "" {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" {
+			return false
+		}
+		for _, r := range part {
+			if r < '0' || r > '9' {
+				return false
+			}
+		}
+	}
+	return len(parts[0]) == 1 || parts[0][0] != '0'
 }
 
 func isBoolish(v any) bool {
@@ -612,6 +642,10 @@ func executeDiscoverySQLSchema(query string, records []map[string]any, maxRows i
 }
 
 func executeDiscoverySQLSchemaContext(ctx context.Context, query string, records []map[string]any, maxRows int, schema SQLSchema) ([]map[string]any, error) {
+	return executeDiscoverySQLOnLoop(ctx, nil, query, records, maxRows, schema)
+}
+
+func executeDiscoverySQLOnLoop(ctx context.Context, loop *Loop, query string, records []map[string]any, maxRows int, schema SQLSchema) ([]map[string]any, error) {
 	if err := sqlLooksReadOnly(query); err != nil {
 		return nil, err
 	}
@@ -640,9 +674,12 @@ func executeDiscoverySQLSchemaContext(ctx context.Context, query string, records
 		}
 		catalogSchema = inferred
 	}
-	loaded, err := cachedDiscoveryCatalog(folded, catalogSchema, schema)
+	loaded, owned, err := loadDiscoveryCatalog(loop, folded, catalogSchema, schema)
 	if err != nil {
 		return nil, err
+	}
+	if owned {
+		defer loaded.Close()
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -789,7 +826,6 @@ func (l *Loop) ReplicateDiscoveryHoldout(plan DiscoveryQueryPlan, cand Pattern, 
 		return HoldoutSupportsSlice(cand, holdout), cand, nil
 	}
 	found, err := l.ExecuteDiscoveryPlan(context.Background(), plan, d, req, holdout)
-	defer CloseDiscoveryCatalogs()
 	if err != nil {
 		return false, cand, err
 	}

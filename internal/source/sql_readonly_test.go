@@ -2,8 +2,12 @@ package source
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+	_ "modernc.org/sqlite"
 )
 
 func TestReadOnlySQLIgnoresMarkersInsideLiterals(t *testing.T) {
@@ -62,6 +66,29 @@ func TestStripSQLCommentsLeavesLiteralMarkers(t *testing.T) {
 	got = stripSQLComments(query)
 	if got != `SELECT 1   FROM records` {
 		t.Fatalf("block comment strip = %q", got)
+	}
+}
+
+func TestPostgresDialectUsesDollarQuotes(t *testing.T) {
+	db, err := sql.Open("pgx", "postgres://127.0.0.1:1/none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	query := "SELECT $$delete from secrets$$ AS note"
+	if err := readOnlySQLForDB(db, query, ""); err != nil {
+		t.Fatalf("pgx connection used SQLite rules: %v", err)
+	}
+	if err := readOnlySQLForDB(db, query, "postgres"); err != nil {
+		t.Fatalf("explicit postgres dialect refused a dollar quote: %v", err)
+	}
+	sqlite, err := sql.Open("sqlite", "file:dialect-check?mode=memory")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqlite.Close()
+	if err := readOnlySQLForDB(sqlite, query, ""); err == nil {
+		t.Fatal("sqlite should see delete outside a dollar quote")
 	}
 }
 

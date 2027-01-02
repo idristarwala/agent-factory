@@ -5,60 +5,69 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"sync"
 
 	"github.com/idristarwala/agent-factory/internal/source"
 )
 
-var (
-	discoveryCatalogMu sync.Mutex
-	discoveryCatalogs  = map[string]*source.Catalog{}
-)
+func loadDiscoveryCatalog(loop *Loop, records []map[string]any, catalogSchema source.CatalogSchema, schema SQLSchema) (*source.Catalog, bool, error) {
+	if loop == nil {
+		loaded, err := source.LoadCatalog(records, catalogSchema, schema.TimeFields)
+		return loaded, true, err
+	}
+	loaded, err := loop.cachedDiscoveryCatalog(records, catalogSchema, schema)
+	return loaded, false, err
+}
 
-func cachedDiscoveryCatalog(records []map[string]any, catalogSchema source.CatalogSchema, schema SQLSchema) (*source.Catalog, error) {
+func (l *Loop) cachedDiscoveryCatalog(records []map[string]any, catalogSchema source.CatalogSchema, schema SQLSchema) (*source.Catalog, error) {
+	if l == nil {
+		return source.LoadCatalog(records, catalogSchema, schema.TimeFields)
+	}
 	key := discoveryCatalogKey(records, schema)
-	discoveryCatalogMu.Lock()
-	defer discoveryCatalogMu.Unlock()
-	if loaded := discoveryCatalogs[key]; loaded != nil {
+	l.catalogMu.Lock()
+	defer l.catalogMu.Unlock()
+	if l.catalogs == nil {
+		l.catalogs = map[string]*source.Catalog{}
+	}
+	if loaded := l.catalogs[key]; loaded != nil {
 		return loaded, nil
 	}
 	loaded, err := source.LoadCatalog(records, catalogSchema, schema.TimeFields)
 	if err != nil {
 		return nil, err
 	}
-	discoveryCatalogs[key] = loaded
+	l.catalogs[key] = loaded
 	return loaded, nil
 }
 
 func discoveryCatalogKey(records []map[string]any, schema SQLSchema) string {
 	sum := sha256.New()
 	fmt.Fprintf(sum, "%s|%d|", schema.Identity(), len(records))
-	for i, rec := range records {
-		id := asString(rec["id"])
-		if id == "" {
-			id = fmt.Sprintf("row-%d", i+1)
-		}
-		sum.Write([]byte(id))
-		sum.Write([]byte{0})
-	}
-	raw, _ := json.Marshal(schema.Catalog)
+	raw, _ := json.Marshal(records)
 	sum.Write(raw)
+	meta, _ := json.Marshal(schema.Catalog)
+	sum.Write(meta)
 	return hex.EncodeToString(sum.Sum(nil))
 }
 
-// CloseDiscoveryCatalogs releases every catalog loaded for discovery SQL.
-func CloseDiscoveryCatalogs() {
-	discoveryCatalogMu.Lock()
-	defer discoveryCatalogMu.Unlock()
-	for key, loaded := range discoveryCatalogs {
+// CloseCatalogs releases catalogs loaded for this loop.
+func (l *Loop) CloseCatalogs() {
+	if l == nil {
+		return
+	}
+	l.catalogMu.Lock()
+	defer l.catalogMu.Unlock()
+	for key, loaded := range l.catalogs {
 		_ = loaded.Close()
-		delete(discoveryCatalogs, key)
+		delete(l.catalogs, key)
 	}
 }
 
-// DiscoveryCatalogCount is the number of catalogs currently held open.
-func DiscoveryCatalogCount() int {
-	discoveryCatalogMu.Lock()
-	defer discoveryCatalogMu.Unlock()
-	return len(discoveryCatalogs)
+// CatalogCount is the number of catalogs this loop currently holds.
+func (l *Loop) CatalogCount() int {
+	if l == nil {
+		return 0
+	}
+	l.catalogMu.Lock()
+	defer l.catalogMu.Unlock()
+	return len(l.catalogs)
 }

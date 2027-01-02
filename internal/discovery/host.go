@@ -41,8 +41,9 @@ type Host interface {
 type Loop struct {
 	Host Host
 
-	catalogMu sync.Mutex
-	catalogs  map[string]*source.Catalog
+	catalogMu      sync.Mutex
+	catalogs       map[string]*source.Catalog
+	RetainCatalogs bool
 }
 
 func (l *Loop) event(kind string, payload map[string]any) {

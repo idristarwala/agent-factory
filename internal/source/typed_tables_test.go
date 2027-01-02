@@ -164,6 +164,33 @@ func TestCatalogQueryStaysReadOnlyAndHonorsLimits(t *testing.T) {
 	}
 }
 
+func TestInferKeepsTrailingZeroPricesNumeric(t *testing.T) {
+	schema := InferTable("sales", []map[string]any{
+		{"id": "1", "price": "9.50"},
+		{"id": "2", "price": "10.00"},
+		{"id": "3", "price": "100.25"},
+	}, nil)
+	if columnType(schema, "price") != TypeReal {
+		t.Fatalf("price type = %s", columnType(schema, "price"))
+	}
+	catalog, err := LoadCatalog([]map[string]any{
+		{"id": "1", "price": "9.50"},
+		{"id": "2", "price": "10.00"},
+		{"id": "3", "price": "100.25"},
+	}, CatalogSchema{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer catalog.Close()
+	page, err := catalog.Query(context.Background(), `SELECT MAX(price) AS price FROM records`, CatalogQueryOptions(5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(page.Rows[0]["price"]) != "100.25" {
+		t.Fatalf("MAX(price) = %#v", page.Rows)
+	}
+}
+
 func TestInferKeepsCodesAndOriginalTimesAsText(t *testing.T) {
 	schema := InferTable("sales", []map[string]any{
 		{"id": "1", "code": "007", "sci": "1e3", "wide": "12345678901234567890", "flag": "true", "seen": "2024-01-02 10:00:00"},

@@ -301,6 +301,9 @@ func classifyString(text string) string {
 	if n, err := strconv.ParseInt(text, 10, 64); err == nil && strconv.FormatInt(n, 10) == text {
 		return "integer"
 	}
+	if integerDigits(text) {
+		return "text"
+	}
 	if n, err := strconv.ParseFloat(text, 64); err == nil && floatRoundTrip(text, n) {
 		return "real"
 	}
@@ -311,10 +314,56 @@ func classifyString(text string) string {
 }
 
 func floatRoundTrip(text string, n float64) bool {
-	if strings.ContainsAny(text, "eE") {
+	if !plainDecimal(text) {
 		return false
 	}
-	return strconv.FormatFloat(n, 'f', -1, 64) == text || strconv.FormatFloat(n, 'g', -1, 64) == text
+	parsed, err := strconv.ParseFloat(text, 64)
+	return err == nil && parsed == n
+}
+
+func integerDigits(text string) bool {
+	if text == "" {
+		return false
+	}
+	if text[0] == '-' {
+		text = text[1:]
+	}
+	if text == "" {
+		return false
+	}
+	for _, r := range text {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func plainDecimal(text string) bool {
+	if text == "" || strings.ContainsAny(text, "eE") {
+		return false
+	}
+	if text[0] == '-' {
+		text = text[1:]
+	}
+	if text == "" {
+		return false
+	}
+	parts := strings.Split(text, ".")
+	if len(parts) > 2 || parts[0] == "" {
+		return false
+	}
+	for _, part := range parts {
+		for _, r := range part {
+			if r < '0' || r > '9' {
+				return false
+			}
+		}
+	}
+	if len(parts[0]) > 1 && parts[0][0] == '0' {
+		return false
+	}
+	return true
 }
 
 func parseTime(text string) (time.Time, string, bool) {

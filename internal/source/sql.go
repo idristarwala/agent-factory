@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
 )
 
@@ -79,22 +79,27 @@ func isSQLIdent(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
 }
 
-func readOnlySQLForDB(db *sql.DB, query string) error {
-	if dialectOfDB(db) == dialectPostgres {
+func readOnlySQLForDB(db *sql.DB, query string, dialect string) error {
+	if dialect == "" {
+		dialect = dialectFromOpen(db)
+	}
+	if dialect == "postgres" || dialect == "pgx" {
 		return ReadOnlySQLPostgres(query)
 	}
 	return ReadOnlySQL(query)
 }
 
-func dialectOfDB(db *sql.DB) sqlDialect {
+// dialectFromOpen uses the driver chosen when the connection was opened.
+func dialectFromOpen(db *sql.DB) string {
 	if db == nil {
-		return dialectSQLite
+		return "sqlite"
 	}
-	name := strings.ToLower(fmt.Sprintf("%T", db.Driver()))
-	if strings.Contains(name, "pgx") || strings.Contains(name, "postgres") {
-		return dialectPostgres
+	switch db.Driver().(type) {
+	case *stdlib.Driver:
+		return "postgres"
+	default:
+		return "sqlite"
 	}
-	return dialectSQLite
 }
 
 func sqlDriver(dsn string) string {
@@ -118,7 +123,7 @@ func querySQL(db *sql.DB, query string, args []any, timeout time.Duration) ([]ma
 // Truncation is always reported in Meta.
 func QuerySQLDirect(ctx context.Context, db *sql.DB, query string, args []any, opt SQLReadOptions) (SQLPage, error) {
 	opt = opt.withCatalogDefaults()
-	if err := readOnlySQLForDB(db, query); err != nil {
+	if err := readOnlySQLForDB(db, query, opt.Dialect); err != nil {
 		return SQLPage{}, err
 	}
 	if ctx == nil {
@@ -216,6 +221,7 @@ type SQLReadOptions struct {
 	CursorKeys []string
 	OrderBy    []string
 	Paginate   bool
+	Dialect    string
 }
 
 func (o SQLReadOptions) withDefaults() SQLReadOptions {
@@ -246,7 +252,7 @@ func (o SQLReadOptions) withDefaults() SQLReadOptions {
 // QuerySQL reads a consistent snapshot, auto-paging until MaxRows or completion.
 func QuerySQL(ctx context.Context, db *sql.DB, query string, args []any, opt SQLReadOptions) (SQLPage, error) {
 	opt = opt.withDefaults()
-	if err := readOnlySQLForDB(db, query); err != nil {
+	if err := readOnlySQLForDB(db, query, opt.Dialect); err != nil {
 		return SQLPage{}, err
 	}
 	if ctx == nil {

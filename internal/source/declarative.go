@@ -129,6 +129,7 @@ func (d *Declarative) lookupSQL(spec Spec, req Request) Lookup {
 	page, err := QuerySQL(context.Background(), db, spec.Query, args, SQLReadOptions{
 		Timeout: timeout, PageSize: spec.PageSize, MaxRows: spec.MaxRows, MaxBytes: spec.MaxBytes,
 		Cursor: spec.Cursor, CursorKeys: spec.CursorKeys, OrderBy: spec.OrderBy, Paginate: spec.Cursor != "",
+		Dialect: sqlDriver(dsn),
 	})
 	if err != nil {
 		return failedLookup(spec.Name, provenance)

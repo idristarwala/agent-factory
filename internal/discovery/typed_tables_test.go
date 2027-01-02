@@ -78,7 +78,7 @@ func TestDiscoverySQLUsesSourceReadOnlyCatalog(t *testing.T) {
 	if strings.Contains(text, `sql.Open("sqlite"`) || strings.Contains(text, "CREATE TABLE records") {
 		t.Fatal("discovery still builds its own SQLite loader")
 	}
-	if !strings.Contains(text, "cachedDiscoveryCatalog") || !strings.Contains(mustRead(t, "catalog_cache.go"), "source.LoadCatalog") {
+	if !strings.Contains(text, "loadDiscoveryCatalog") || !strings.Contains(mustRead(t, "catalog_cache.go"), "source.LoadCatalog") {
 		t.Fatal("discovery SQL does not load through internal/source")
 	}
 	if !strings.Contains(mustRead(t, "preflight.go"), "source.ReadOnlySQL") {
@@ -120,21 +120,81 @@ func TestDiscoverySchemaRecordsTimestampAndEntityKeys(t *testing.T) {
 }
 
 func TestDiscoverySQLLoadsCatalogOncePerDataset(t *testing.T) {
-	CloseDiscoveryCatalogs()
+	loop := &Loop{RetainCatalogs: true}
 	records := []map[string]any{{"id": "1", "qty": 2}, {"id": "2", "qty": 3}}
 	before := source.CatalogLoads()
-	if _, err := executeDiscoverySQL(`SELECT COUNT(*) AS n FROM records`, records, 20); err != nil {
+	if _, err := executeDiscoverySQLOnLoop(context.Background(), loop, `SELECT COUNT(*) AS n FROM records`, records, 20, SQLSchema{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := executeDiscoverySQL(`SELECT qty FROM records WHERE id = '1'`, records, 20); err != nil {
+	if _, err := executeDiscoverySQLOnLoop(context.Background(), loop, `SELECT qty FROM records WHERE id = '1'`, records, 20, SQLSchema{}); err != nil {
 		t.Fatal(err)
 	}
 	if source.CatalogLoads() != before+1 {
 		t.Fatalf("catalog loads = %d, want one load for two queries", source.CatalogLoads()-before)
 	}
-	CloseDiscoveryCatalogs()
-	if DiscoveryCatalogCount() != 0 {
+	loop.CloseCatalogs()
+	if loop.CatalogCount() != 0 {
 		t.Fatal("catalogs were not closed")
+	}
+}
+
+func TestDiscoveryCatalogCacheDoesNotMixEqualIDs(t *testing.T) {
+	loop := &Loop{RetainCatalogs: true}
+	defer loop.CloseCatalogs()
+	first := []map[string]any{{"id": "1", "qty": 1}, {"id": "2", "qty": 2}}
+	second := []map[string]any{{"id": "1", "qty": 100}, {"id": "2", "qty": 200}}
+	rows, err := executeDiscoverySQLOnLoop(context.Background(), loop, `SELECT SUM(qty) AS n FROM records`, first, 20, SQLSchema{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asString(rows[0]["n"]) != "3" {
+		t.Fatalf("first sum = %#v", rows)
+	}
+	rows, err = executeDiscoverySQLOnLoop(context.Background(), loop, `SELECT SUM(qty) AS n FROM records`, second, 20, SQLSchema{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asString(rows[0]["n"]) != "300" {
+		t.Fatalf("second dataset reused the first catalog: %#v", rows)
+	}
+}
+
+func TestDiscoveryCatalogCloseDoesNotAffectAnotherLoop(t *testing.T) {
+	left := &Loop{RetainCatalogs: true}
+	right := &Loop{RetainCatalogs: true}
+	defer right.CloseCatalogs()
+	records := []map[string]any{{"id": "1", "qty": 4}}
+	if _, err := executeDiscoverySQLOnLoop(context.Background(), left, `SELECT SUM(qty) AS n FROM records`, records, 20, SQLSchema{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := executeDiscoverySQLOnLoop(context.Background(), right, `SELECT SUM(qty) AS n FROM records`, records, 20, SQLSchema{}); err != nil {
+		t.Fatal(err)
+	}
+	left.CloseCatalogs()
+	rows, err := executeDiscoverySQLOnLoop(context.Background(), right, `SELECT SUM(qty) AS n FROM records`, records, 20, SQLSchema{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asString(rows[0]["n"]) != "4" {
+		t.Fatalf("other loop catalog = %#v", rows)
+	}
+}
+
+func TestDiscoveryPriceComparisonsStayNumeric(t *testing.T) {
+	records := []map[string]any{
+		{"id": "a", "price": "9.50"},
+		{"id": "b", "price": "10.00"},
+		{"id": "c", "price": "100.25"},
+	}
+	rows, err := executeDiscoverySQL(`SELECT MAX(price) AS price FROM records`, records, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(rows[0]["price"]) != "100.25" {
+		t.Fatalf("MAX(price) = %#v", rows)
+	}
+	if !SliceMatches(map[string]any{"price": 9.5}, records[0]) {
+		t.Fatal("9.5 should match the row with 9.50")
 	}
 }
 

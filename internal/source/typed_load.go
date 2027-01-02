@@ -292,6 +292,7 @@ func (c *Catalog) Query(ctx context.Context, query string, opt SQLReadOptions) (
 	if c == nil || c.DB == nil {
 		return SQLPage{}, fmt.Errorf("catalog is closed")
 	}
+	opt.Dialect = "sqlite"
 	return QuerySQLDirect(ctx, c.DB, query, nil, opt)
 }
 

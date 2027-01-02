@@ -161,6 +161,14 @@ func (f *Factory) runInvestigation(ctx context.Context, id string, req Investiga
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(req.MaxWallMS)*time.Millisecond)
 	defer cancel()
+	loop := &discovery.Loop{Host: factoryDiscoveryHost{f: f}, RetainCatalogs: true}
+	ctx = context.WithValue(ctx, discoveryLoopKey{}, loop)
+	f.investMu.Lock()
+	if f.investLoops == nil {
+		f.investLoops = map[string]*discovery.Loop{}
+	}
+	f.investLoops[id] = loop
+	f.investMu.Unlock()
 	f.investMu.Lock()
 	if f.investCancel == nil {
 		f.investCancel = map[string]context.CancelFunc{}
@@ -171,7 +179,10 @@ func (f *Factory) runInvestigation(ctx context.Context, id string, req Investiga
 		f.investMu.Lock()
 		delete(f.investCancel, id)
 		f.investMu.Unlock()
-		discovery.CloseDiscoveryCatalogs()
+		if loop := f.investigationLoop(id); loop != nil {
+			loop.CloseCatalogs()
+			f.dropInvestigationLoop(id)
+		}
 	}()
 
 	run.Status, run.State = model.InvestigationRunning, model.InvestigationRunning

@@ -4,7 +4,7 @@
 
 ### Discovery
 
-- Investigations load typed named tables through `internal/source`. Column types are inferred, mixed columns fall back to `TEXT` with a warning, SQL can join those tables, and the old silent 20,000-row cap is replaced by explicit row, byte, and time limits. Each table records its timestamp column and entity keys when they can be identified. Single-table `records` queries still work. `ReadOnlySQL` ignores comment markers, semicolons, and keywords inside string literals. Discovery SQL runs with `QueryContext`, a per-query timeout, and explicit row guardrails. Read-only checks use SQLite or PostgreSQL quoting, catalogs refuse attached databases, codes that do not round-trip stay text, and one catalog is reused for an investigation. Investigations can load `sources` or confined `paths` larger than the 2 MiB request body. See #860.
+- Investigations load typed named tables through `internal/source`. Column types are inferred, mixed columns fall back to `TEXT` with a warning, SQL can join those tables, and the old silent 20,000-row cap is replaced by explicit row, byte, and time limits. Each table records its timestamp column and entity keys when they can be identified. Single-table `records` queries still work. `ReadOnlySQL` ignores comment markers, semicolons, and keywords inside string literals. Discovery SQL runs with `QueryContext`, a per-query timeout, and explicit row guardrails. Read-only checks use SQLite or PostgreSQL quoting from the opened connection, catalogs refuse attached databases, codes that do not round-trip stay text, trailing-zero prices stay numeric, and each investigation reuses its own catalog. Investigations can load `sources` or confined `paths` larger than the 2 MiB request body. See #860.
 
 ### Evaluation
 
