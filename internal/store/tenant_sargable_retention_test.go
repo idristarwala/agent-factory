@@ -634,3 +634,148 @@ func TestPutS3ObjectEgressAndTimeout(t *testing.T) {
 		t.Fatalf("stalled S3 upload took %v, expected <= 2s", elapsed)
 	}
 }
+
+func TestRetainDiscoveryFinalStatusesAndFinishedAt(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "retain_final_statuses.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer st.Close()
+
+	now := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
+	oldTime := now.Add(-72 * time.Hour)
+	freshTime := now.Add(-2 * time.Hour)
+
+	finalStatuses := []string{
+		model.InvestigationCompleted,
+		model.InvestigationIncomplete,
+		model.InvestigationCancelled,
+		model.InvestigationFailed,
+		model.InvestigationBudget,
+	}
+	for _, status := range finalStatuses {
+		seedDiscoveryTenantData(t, st, "fin-"+status, oldTime, status)
+	}
+	// Unknown status with finished_at set counts as finished; without finished_at stays active.
+	seedDiscoveryTenantData(t, st, "unk-finished", oldTime, "future_terminal_status")
+	if err := st.Put("investigation_run", "unk-finished-inv", map[string]any{
+		"id":          "unk-finished-inv",
+		"domain_id":   "d1",
+		"status":      "future_terminal_status",
+		"snapshot_id": "unk-finished-snap",
+		"created_at":  clock.Format(oldTime),
+		"finished_at": clock.Format(oldTime),
+	}); err != nil {
+		t.Fatalf("put unk-finished: %v", err)
+	}
+	seedDiscoveryTenantData(t, st, "unk-active", oldTime, "future_active_status")
+	seedDiscoveryTenantData(t, st, "queued-old", oldTime, model.InvestigationQueued)
+
+	// Long-running investigation created 72h ago but finished 2h ago must not expire yet.
+	seedDiscoveryTenantData(t, st, "recent-finish", oldTime, model.InvestigationCompleted)
+	if err := st.Put("investigation_run", "recent-finish-inv", map[string]any{
+		"id":          "recent-finish-inv",
+		"domain_id":   "d1",
+		"status":      model.InvestigationCompleted,
+		"snapshot_id": "recent-finish-snap",
+		"created_at":  clock.Format(oldTime),
+		"finished_at": clock.Format(freshTime),
+	}); err != nil {
+		t.Fatalf("put recent-finish: %v", err)
+	}
+
+	policy := RetentionPolicy{DiscoveryTTL: 24 * time.Hour, ArchiveDir: t.TempDir()}
+	if _, err := st.Retain(policy, now); err != nil {
+		t.Fatalf("retain: %v", err)
+	}
+
+	for _, status := range finalStatuses {
+		prefix := "fin-" + status
+		if got, _ := st.Get("investigation_run", prefix+"-inv"); got != nil {
+			t.Fatalf("expected final status %q run to be pruned", status)
+		}
+		if fnds, _ := st.ListFindings(prefix + "-inv"); len(fnds) != 0 {
+			t.Fatalf("expected final status %q findings to be pruned, got %d", status, len(fnds))
+		}
+		if parts, _ := st.ListPartitions(prefix + "-inv"); len(parts) != 0 {
+			t.Fatalf("expected final status %q partitions to be pruned, got %d", status, len(parts))
+		}
+	}
+	if got, _ := st.Get("investigation_run", "unk-finished-inv"); got != nil {
+		t.Fatalf("expected unknown status with finished_at to be pruned")
+	}
+	if got, _ := st.Get("investigation_run", "unk-active-inv"); got == nil {
+		t.Fatalf("expected unknown status without finished_at to be kept")
+	}
+	if got, _ := st.Get("investigation_run", "queued-old-inv"); got == nil {
+		t.Fatalf("expected queued run to be kept")
+	}
+	if got, _ := st.Get("investigation_run", "recent-finish-inv"); got == nil {
+		t.Fatalf("expected recently finished run to be kept based on finished_at")
+	}
+}
+
+func TestRetainDiscoveryPartialFailureRetriesAndClearsOrphans(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "retain_retry.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer st.Close()
+
+	now := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
+	oldTime := now.Add(-72 * time.Hour)
+	seedDiscoveryTenantData(t, st, "retry-run", oldTime, model.InvestigationCompleted)
+
+	// Seed an expired orphan finding whose parent run no longer exists.
+	if err := st.PutFinding(model.InvestigationFinding{
+		ID:              "orphan-fnd",
+		InvestigationID: "deleted-run-id",
+		DomainID:        "d1",
+		Round:           1,
+		AuthorID:        "a1",
+		Kind:            "slice",
+		ExecutionStatus: "ok",
+		CreatedAt:       clock.Format(oldTime),
+	}); err != nil {
+		t.Fatalf("put orphan finding: %v", err)
+	}
+
+	// Fail deletion halfway through retainDiscovery (at investigation_findings).
+	if _, err := st.db.Exec(`CREATE TRIGGER fail_findings_delete BEFORE DELETE ON investigation_findings BEGIN SELECT RAISE(ABORT, 'injected delete failure'); END;`); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+	policy := RetentionPolicy{DiscoveryTTL: 24 * time.Hour, ArchiveDir: t.TempDir()}
+	if _, err := st.Retain(policy, now); err == nil {
+		t.Fatalf("expected Retain to fail on injected findings delete error")
+	}
+	// Because investigation_run is deleted last, the run row must still be present.
+	if got, _ := st.Get("investigation_run", "retry-run-inv"); got == nil {
+		t.Fatalf("expected investigation_run row to remain after mid-pass failure")
+	}
+
+	// Remove fault and run Retain again; every remaining child, snapshot, run, and orphan must clear.
+	if _, err := st.db.Exec(`DROP TRIGGER fail_findings_delete`); err != nil {
+		t.Fatalf("drop trigger: %v", err)
+	}
+	if _, err := st.Retain(policy, now); err != nil {
+		t.Fatalf("second Retain pass failed: %v", err)
+	}
+	if got, _ := st.Get("investigation_run", "retry-run-inv"); got != nil {
+		t.Fatalf("expected investigation_run pruned on retry")
+	}
+	if got, _ := st.Get("dataset_snapshot", "retry-run-snap"); got != nil {
+		t.Fatalf("expected dataset_snapshot pruned on retry")
+	}
+	if hyps, _ := st.ListHypotheses("d1", "retry-run-inv"); len(hyps) != 0 {
+		t.Fatalf("expected hypotheses pruned on retry, got %d", len(hyps))
+	}
+	if fnds, _ := st.ListFindings("retry-run-inv"); len(fnds) != 0 {
+		t.Fatalf("expected findings pruned on retry, got %d", len(fnds))
+	}
+	if parts, _ := st.ListPartitions("retry-run-inv"); len(parts) != 0 {
+		t.Fatalf("expected partitions pruned on retry, got %d", len(parts))
+	}
+	if orphans, _ := st.ListFindings("deleted-run-id"); len(orphans) != 0 {
+		t.Fatalf("expected expired orphan finding pruned, got %d", len(orphans))
+	}
+}

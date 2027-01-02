@@ -252,12 +252,19 @@ func (s *Store) DistinctTenants() ([]string, error) {
 	return out, nil
 }
 
-func isFinishedInvestigationStatus(status string) bool {
-	switch strings.ToLower(strings.TrimSpace(status)) {
-	case model.InvestigationCompleted, model.InvestigationCancelled, model.InvestigationFailed, model.InvestigationBudget:
+func isFinishedInvestigation(run model.InvestigationRun) bool {
+	status := strings.ToLower(strings.TrimSpace(run.Status))
+	if status == "" {
+		status = strings.ToLower(strings.TrimSpace(run.State))
+	}
+	switch status {
+	case model.InvestigationCompleted, model.InvestigationIncomplete, model.InvestigationCancelled, model.InvestigationFailed, model.InvestigationBudget:
 		return true
-	default:
+	case model.InvestigationQueued, model.InvestigationRunning:
 		return false
+	default:
+		// Any future status counts as finished only when FinishedAt is recorded.
+		return strings.TrimSpace(run.FinishedAt) != ""
 	}
 }
 
@@ -269,6 +276,7 @@ func (s *Store) retainDiscovery(cutoff string, policy RetentionPolicy) ([]Archiv
 	if err != nil {
 		return nil, err
 	}
+	knownRunIDs := map[string]bool{}
 	finishedExpiredRuns := map[string]bool{}
 	finishedExpiredSnaps := map[string]bool{}
 	activeRunIDs := map[string]bool{}
@@ -280,18 +288,18 @@ func (s *Store) retainDiscovery(cutoff string, policy RetentionPolicy) ([]Archiv
 			_ = rows.Close()
 			return nil, err
 		}
+		knownRunIDs[id] = true
 		var run model.InvestigationRun
 		_ = json.Unmarshal([]byte(body), &run)
-		status := run.Status
-		if status == "" {
-			status = run.State
+		ageAt := strings.TrimSpace(run.FinishedAt)
+		if ageAt == "" {
+			ageAt = created.String
 		}
-		createdAt := created.String
-		if createdAt == "" {
-			createdAt = run.CreatedAt
+		if ageAt == "" {
+			ageAt = run.CreatedAt
 		}
-		if isFinishedInvestigationStatus(status) {
-			if createdAt != "" && createdAt < cutoff {
+		if isFinishedInvestigation(run) {
+			if ageAt != "" && ageAt < cutoff {
 				finishedExpiredRuns[id] = true
 				if run.SnapshotID != "" {
 					finishedExpiredSnaps[run.SnapshotID] = true
@@ -310,10 +318,137 @@ func (s *Store) retainDiscovery(cutoff string, policy RetentionPolicy) ([]Archiv
 	}
 	_ = rows.Close()
 
+	childEligible := func(invID, created string) bool {
+		if activeRunIDs[invID] {
+			return false
+		}
+		if finishedExpiredRuns[invID] {
+			return true
+		}
+		// Treat expired rows whose run no longer exists as orphans so a
+		// previous partial failure or pre-existing orphan is still cleaned up.
+		return !knownRunIDs[invID] && created != "" && created < cutoff
+	}
+
 	var out []ArchiveResult
 
-	// 1. dataset_snapshot: archive snapshots belonging to finished expired runs,
-	// or standalone expired snapshots not referenced by any active run.
+	// Archive and delete children and snapshots BEFORE the investigation_run
+	// row so that if any step fails midway, the run row remains and the next
+	// retention pass finishes cleaning up every remaining child.
+
+	// 1. hypothesis_ledger
+	hypRes, err := s.archiveFilteredRows(
+		"hypothesis_ledger",
+		`SELECT id, domain_id, investigation_id, fingerprint, snapshot_hash, status, body, created_at, updated_at FROM hypothesis_ledger`,
+		nil,
+		policy,
+		func(rows *sql.Rows) (string, map[string]any, bool, error) {
+			var id, domainID, invID, fp, snapHash, status, body, created, updated string
+			if err := rows.Scan(&id, &domainID, &invID, &fp, &snapHash, &status, &body, &created, &updated); err != nil {
+				return "", nil, false, err
+			}
+			if !childEligible(invID, created) {
+				return "", nil, false, nil
+			}
+			return id, map[string]any{
+				"id": id, "domain_id": domainID, "investigation_id": invID,
+				"fingerprint": fp, "snapshot_hash": snapHash, "status": status,
+				"body": jsonOrString(body), "created_at": created, "updated_at": updated,
+			}, true, nil
+		},
+		`DELETE FROM hypothesis_ledger WHERE id = ?`,
+	)
+	if err != nil {
+		return out, err
+	}
+	out = append(out, hypRes)
+
+	// 2. investigation_findings
+	fndRes, err := s.archiveFilteredRows(
+		"investigation_findings",
+		`SELECT id, investigation_id, domain_id, round, author_id, kind, execution_status, body, created_at FROM investigation_findings`,
+		nil,
+		policy,
+		func(rows *sql.Rows) (string, map[string]any, bool, error) {
+			var id, invID, domainID, authorID, kind, execStatus, body, created string
+			var round int
+			if err := rows.Scan(&id, &invID, &domainID, &round, &authorID, &kind, &execStatus, &body, &created); err != nil {
+				return "", nil, false, err
+			}
+			if !childEligible(invID, created) {
+				return "", nil, false, nil
+			}
+			return id, map[string]any{
+				"id": id, "investigation_id": invID, "domain_id": domainID,
+				"round": round, "author_id": authorID, "kind": kind,
+				"execution_status": execStatus, "body": jsonOrString(body), "created_at": created,
+			}, true, nil
+		},
+		`DELETE FROM investigation_findings WHERE id = ?`,
+	)
+	if err != nil {
+		return out, err
+	}
+	out = append(out, fndRes)
+
+	// 3. investigation_rounds
+	rndRes, err := s.archiveFilteredRows(
+		"investigation_rounds",
+		`SELECT id, investigation_id, round, body, created_at FROM investigation_rounds`,
+		nil,
+		policy,
+		func(rows *sql.Rows) (string, map[string]any, bool, error) {
+			var id, invID, body, created string
+			var round int
+			if err := rows.Scan(&id, &invID, &round, &body, &created); err != nil {
+				return "", nil, false, err
+			}
+			if !childEligible(invID, created) {
+				return "", nil, false, nil
+			}
+			return id, map[string]any{
+				"id": id, "investigation_id": invID, "round": round,
+				"body": jsonOrString(body), "created_at": created,
+			}, true, nil
+		},
+		`DELETE FROM investigation_rounds WHERE id = ?`,
+	)
+	if err != nil {
+		return out, err
+	}
+	out = append(out, rndRes)
+
+	// 4. investigation_partitions
+	partRes, err := s.archiveFilteredRows(
+		"investigation_partitions",
+		`SELECT id, investigation_id, partition_key, status, holder, fencing_token, lease_until, body, created_at, updated_at FROM investigation_partitions`,
+		nil,
+		policy,
+		func(rows *sql.Rows) (string, map[string]any, bool, error) {
+			var id, invID, partKey, status, body, created, updated string
+			var holder, fence, leaseUntil sql.NullString
+			if err := rows.Scan(&id, &invID, &partKey, &status, &holder, &fence, &leaseUntil, &body, &created, &updated); err != nil {
+				return "", nil, false, err
+			}
+			if status == "running" || !childEligible(invID, created) {
+				return "", nil, false, nil
+			}
+			return id, map[string]any{
+				"id": id, "investigation_id": invID, "partition_key": partKey,
+				"status": status, "holder": holder.String, "fencing_token": fence.String,
+				"lease_until": leaseUntil.String, "body": jsonOrString(body),
+				"created_at": created, "updated_at": updated,
+			}, true, nil
+		},
+		`DELETE FROM investigation_partitions WHERE id = ?`,
+	)
+	if err != nil {
+		return out, err
+	}
+	out = append(out, partRes)
+
+	// 5. dataset_snapshot: archive snapshots belonging to finished expired runs,
+	// or orphan/standalone expired snapshots not referenced by any active run.
 	snapRes, err := s.archiveFilteredRows(
 		"dataset_snapshot",
 		`SELECT kind, id, body, created_at FROM records WHERE kind = 'dataset_snapshot'`,
@@ -330,7 +465,7 @@ func (s *Store) retainDiscovery(cutoff string, policy RetentionPolicy) ([]Archiv
 			if activeRunSnaps[id] || (snap.RunID != "" && activeRunIDs[snap.RunID]) {
 				return "", nil, false, nil
 			}
-			eligible := finishedExpiredSnaps[id] || (snap.RunID != "" && finishedExpiredRuns[snap.RunID]) || (snap.RunID == "" && created.String != "" && created.String < cutoff)
+			eligible := finishedExpiredSnaps[id] || (snap.RunID != "" && finishedExpiredRuns[snap.RunID]) || (!knownRunIDs[snap.RunID] && created.String != "" && created.String < cutoff)
 			if !eligible {
 				return "", nil, false, nil
 			}
@@ -343,7 +478,8 @@ func (s *Store) retainDiscovery(cutoff string, policy RetentionPolicy) ([]Archiv
 	}
 	out = append(out, snapRes)
 
-	// 2. investigation_run: archive only finished expired runs.
+	// 6. investigation_run: archive only finished expired runs LAST so any
+	// earlier failure can safely retry on the next pass.
 	runRes, err := s.archiveFilteredRows(
 		"investigation_run",
 		`SELECT kind, id, body, created_at FROM records WHERE kind = 'investigation_run'`,
@@ -366,122 +502,6 @@ func (s *Store) retainDiscovery(cutoff string, policy RetentionPolicy) ([]Archiv
 		return out, err
 	}
 	out = append(out, runRes)
-
-	// 3. hypothesis_ledger: archive rows belonging to finished expired runs (or
-	// orphan expired rows not belonging to any active run).
-	hypRes, err := s.archiveFilteredRows(
-		"hypothesis_ledger",
-		`SELECT id, domain_id, investigation_id, fingerprint, snapshot_hash, status, body, created_at, updated_at FROM hypothesis_ledger`,
-		nil,
-		policy,
-		func(rows *sql.Rows) (string, map[string]any, bool, error) {
-			var id, domainID, invID, fp, snapHash, status, body, created, updated string
-			if err := rows.Scan(&id, &domainID, &invID, &fp, &snapHash, &status, &body, &created, &updated); err != nil {
-				return "", nil, false, err
-			}
-			if activeRunIDs[invID] {
-				return "", nil, false, nil
-			}
-			eligible := finishedExpiredRuns[invID] || (invID == "" && created < cutoff)
-			if !eligible {
-				return "", nil, false, nil
-			}
-			return id, map[string]any{
-				"id": id, "domain_id": domainID, "investigation_id": invID,
-				"fingerprint": fp, "snapshot_hash": snapHash, "status": status,
-				"body": jsonOrString(body), "created_at": created, "updated_at": updated,
-			}, true, nil
-		},
-		`DELETE FROM hypothesis_ledger WHERE id = ?`,
-	)
-	if err != nil {
-		return out, err
-	}
-	out = append(out, hypRes)
-
-	// 4. investigation_findings
-	fndRes, err := s.archiveFilteredRows(
-		"investigation_findings",
-		`SELECT id, investigation_id, domain_id, round, author_id, kind, execution_status, body, created_at FROM investigation_findings`,
-		nil,
-		policy,
-		func(rows *sql.Rows) (string, map[string]any, bool, error) {
-			var id, invID, domainID, authorID, kind, execStatus, body, created string
-			var round int
-			if err := rows.Scan(&id, &invID, &domainID, &round, &authorID, &kind, &execStatus, &body, &created); err != nil {
-				return "", nil, false, err
-			}
-			if activeRunIDs[invID] || !finishedExpiredRuns[invID] {
-				return "", nil, false, nil
-			}
-			return id, map[string]any{
-				"id": id, "investigation_id": invID, "domain_id": domainID,
-				"round": round, "author_id": authorID, "kind": kind,
-				"execution_status": execStatus, "body": jsonOrString(body), "created_at": created,
-			}, true, nil
-		},
-		`DELETE FROM investigation_findings WHERE id = ?`,
-	)
-	if err != nil {
-		return out, err
-	}
-	out = append(out, fndRes)
-
-	// 5. investigation_rounds
-	rndRes, err := s.archiveFilteredRows(
-		"investigation_rounds",
-		`SELECT id, investigation_id, round, body, created_at FROM investigation_rounds`,
-		nil,
-		policy,
-		func(rows *sql.Rows) (string, map[string]any, bool, error) {
-			var id, invID, body, created string
-			var round int
-			if err := rows.Scan(&id, &invID, &round, &body, &created); err != nil {
-				return "", nil, false, err
-			}
-			if activeRunIDs[invID] || !finishedExpiredRuns[invID] {
-				return "", nil, false, nil
-			}
-			return id, map[string]any{
-				"id": id, "investigation_id": invID, "round": round,
-				"body": jsonOrString(body), "created_at": created,
-			}, true, nil
-		},
-		`DELETE FROM investigation_rounds WHERE id = ?`,
-	)
-	if err != nil {
-		return out, err
-	}
-	out = append(out, rndRes)
-
-	// 6. investigation_partitions
-	partRes, err := s.archiveFilteredRows(
-		"investigation_partitions",
-		`SELECT id, investigation_id, partition_key, status, holder, fencing_token, lease_until, body, created_at, updated_at FROM investigation_partitions`,
-		nil,
-		policy,
-		func(rows *sql.Rows) (string, map[string]any, bool, error) {
-			var id, invID, partKey, status, body, created, updated string
-			var holder, fence, leaseUntil sql.NullString
-			if err := rows.Scan(&id, &invID, &partKey, &status, &holder, &fence, &leaseUntil, &body, &created, &updated); err != nil {
-				return "", nil, false, err
-			}
-			if activeRunIDs[invID] || !finishedExpiredRuns[invID] || status == "running" {
-				return "", nil, false, nil
-			}
-			return id, map[string]any{
-				"id": id, "investigation_id": invID, "partition_key": partKey,
-				"status": status, "holder": holder.String, "fencing_token": fence.String,
-				"lease_until": leaseUntil.String, "body": jsonOrString(body),
-				"created_at": created, "updated_at": updated,
-			}, true, nil
-		},
-		`DELETE FROM investigation_partitions WHERE id = ?`,
-	)
-	if err != nil {
-		return out, err
-	}
-	out = append(out, partRes)
 
 	// 7. observation_archive
 	obsRes, err := s.archiveQuery(
