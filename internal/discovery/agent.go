@@ -28,7 +28,17 @@ const discoverySpecialistPurpose = "discovery_specialist"
 // slice-level findings, and falls back to the pack detector only as a recorded
 // safety net. Invalid, empty, truncated, or nested plans stay inside the loop.
 func (l *Loop) RunDiscoverySpecialist(ctx context.Context, d model.Domain, req Request, records []map[string]any, partition string) (DiscoveryQueryPlan, []Pattern, error) {
+	if req.Budget == nil {
+		req.Budget = NewBudget(req.MaxCostUSD, req.MaxTokens, firstUnitCosts(req.UnitCosts, d.UnitCosts))
+	}
 	return l.runDiscoveryHypothesisLoop(ctx, d, req, records, partition)
+}
+
+func firstUnitCosts(asked, domain map[string]float64) map[string]float64 {
+	if len(asked) > 0 {
+		return asked
+	}
+	return domain
 }
 
 func (l *Loop) recordDiscoveryRecovery(domainID, partition string, plan DiscoveryQueryPlan) {

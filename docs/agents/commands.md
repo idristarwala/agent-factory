@@ -97,6 +97,7 @@ python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v
 make release-prep VERSION=1.9.0
 python3 scripts/check_prepared_scorecard.py
 ./agent-factory proveit catalog
+./agent-factory proveit discover --domain ID --records FILE --holdout FILE [--seed N] [--temperature T]
 ./agent-factory proveit scorecard
 ./agent-factory stats binomial --k 10 --n 10
 ./agent-factory pattern eval

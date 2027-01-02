@@ -1428,8 +1428,16 @@ func runProveIt(args []string, stdout, stderr io.Writer) int {
 		domainID := fs.String("domain", "pattern-discovery", "domain id")
 		recordsPath := fs.String("records", "", "JSON records for discovery")
 		holdoutPath := fs.String("holdout", "", "JSON records for holdout")
+		seed := fs.Int64("seed", 0, "sampling seed for a reproducible discovery run")
+		temperature := fs.Float64("temperature", -1, "sampling temperature; omitted when negative")
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
+		}
+		if *seed != 0 {
+			_ = os.Setenv("AGENT_FACTORY_DISCOVERY_SEED", fmt.Sprintf("%d", *seed))
+		}
+		if *temperature >= 0 {
+			_ = os.Setenv("AGENT_FACTORY_DISCOVERY_TEMPERATURE", fmt.Sprintf("%g", *temperature))
 		}
 		discovery, err := readJSONMaps(*recordsPath)
 		if err != nil {

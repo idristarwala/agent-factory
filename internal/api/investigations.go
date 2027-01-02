@@ -96,6 +96,13 @@ func (s *Server) investigationByID(w http.ResponseWriter, r *http.Request) {
 		}
 		rows, err := s.fac(r).ListInvestigationPartitions(id)
 		writeResult(w, rows, err)
+	case "traces":
+		if r.Method != http.MethodGet {
+			writeMethod(w, "GET /api/investigations/{id}/traces")
+			return
+		}
+		rows, err := s.fac(r).ListDiscoveryTraces(id)
+		writeResult(w, rows, err)
 	default:
 		if r.Method != http.MethodGet {
 			writeMethod(w, "GET /api/investigations/{id}")
