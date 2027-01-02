@@ -450,7 +450,10 @@ func (s *Store) Put(kind, id string, body any) error {
 			return s.putRawTx(tx, kind, id, raw)
 		})
 	}
-	hot := extractHotColumns(kind, id, raw, s.currentTenantID())
+	hot, err := s.liveHotColumns(kind, id, raw)
+	if err != nil {
+		return err
+	}
 	return s.retryBusy(func() error {
 		storedID := s.recordKey(id)
 		if err := s.refuseForeignRecord(kind, storedID); err != nil {
@@ -476,12 +479,15 @@ func (s *Store) PutTx(tx *sql.Tx, kind, id string, body any) error {
 }
 
 func (s *Store) putRawTx(tx *sql.Tx, kind, id string, raw []byte) error {
-	hot := extractHotColumns(kind, id, raw, s.currentTenantID())
+	hot, err := s.liveHotColumns(kind, id, raw)
+	if err != nil {
+		return err
+	}
 	storedID := s.recordKey(id)
 	if err := s.refuseForeignRecordTx(tx, kind, storedID); err != nil {
 		return err
 	}
-	_, err := tx.Exec(s.q(`INSERT INTO records(kind, id, body, domain_id, state, case_id, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	_, err = tx.Exec(s.q(`INSERT INTO records(kind, id, body, domain_id, state, case_id, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(tenant_id, kind, id) DO UPDATE SET body = excluded.body, domain_id = excluded.domain_id, state = excluded.state, case_id = excluded.case_id, created_at = excluded.created_at`),
 		kind, storedID, string(raw), emptyToNil(hot.DomainID), emptyToNil(hot.State), emptyToNil(hot.CaseID), emptyToNil(hot.CreatedAt), hot.TenantID)
 	if err != nil {
@@ -915,7 +921,10 @@ func (s *Store) AppendEvent(at, kind string, body map[string]any) error {
 		return err
 	}
 	return s.retryBusy(func() error {
-		hot := extractHotColumns("event", "", raw, s.currentTenantID())
+		hot, err := s.liveHotColumns("event", "", raw)
+		if err != nil {
+			return err
+		}
 		var last error
 		for attempt := 0; attempt < 8; attempt++ {
 			var seq int64
@@ -1118,24 +1127,30 @@ func (s *Store) Lookup(key string) (map[string]any, error) {
 	return existing, err
 }
 
+// Remember stores result for key and returns nil, or returns the result that is
+// already stored.
 func (s *Store) Remember(key string, result map[string]any) (map[string]any, error) {
+	raw, err := canonical.JSON(result)
+	if err != nil {
+		return nil, err
+	}
 	var existing map[string]any
-	err := s.Tx(func(tx *sql.Tx) error {
-		var body string
-		query, args := s.bindTenant(`SELECT result FROM idempotency WHERE key = ?`, []any{key}, "", true)
-		err := tx.QueryRow(s.q(query), args...).Scan(&body)
-		if err == nil {
-			return json.Unmarshal([]byte(body), &existing)
-		}
-		if err != sql.ErrNoRows {
-			return err
-		}
-		raw, err := canonical.JSON(result)
+	err = s.Tx(func(tx *sql.Tx) error {
+		existing = nil
+		res, err := tx.Exec(s.q(`INSERT INTO idempotency(key, result, created_at, tenant_id) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`),
+			key, string(raw), clock.Format(time.Now().UTC()), s.currentTenantID())
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(s.q(`INSERT INTO idempotency(key, result, created_at, tenant_id) VALUES (?, ?, ?, ?)`), key, string(raw), clock.Format(time.Now().UTC()), s.currentTenantID())
-		return err
+		if n, err := res.RowsAffected(); err != nil || n == 1 {
+			return err
+		}
+		var body string
+		query, args := s.bindTenant(`SELECT result FROM idempotency WHERE key = ?`, []any{key}, "", true)
+		if err := tx.QueryRow(s.q(query), args...).Scan(&body); err != nil {
+			return err
+		}
+		return json.Unmarshal([]byte(body), &existing)
 	})
 	return existing, err
 }
@@ -1238,9 +1253,10 @@ func (s *Store) HasCredential(actorID string) (bool, error) {
 }
 
 func (s *Store) PutSession(id, actorID, tokenHash, expiresAt, createdAt string) error {
-	_, err := s.db.Exec(s.q(`INSERT INTO sessions(id, actor_id, token_hash, expires_at, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT(tenant_id, id) DO UPDATE SET actor_id = excluded.actor_id, token_hash = excluded.token_hash, expires_at = excluded.expires_at`), id, actorID, tokenHash, expiresAt, createdAt, s.currentTenantID())
-	return err
+	return s.PutSessionAuth(SessionAuth{
+		ID: id, ActorID: actorID, TokenHash: tokenHash, ExpiresAt: expiresAt, CreatedAt: createdAt,
+		TenantID: s.currentTenantID(), FullAuthority: true,
+	})
 }
 
 func (s *Store) GetSession(id string) (actorID, tokenHash, expiresAt string, err error) {

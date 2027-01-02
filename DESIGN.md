@@ -87,7 +87,7 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 ### Freedom is granted, never assumed
 
-**Decision:** Standing permissions are explicit, limited, and revocable. Feedback, lessons, and model output cannot widen them.
+**Decision:** Standing permissions are explicit, limited, and revocable. Feedback, lessons, and model output cannot widen them. A browser session keeps the tenant and scopes of the token that created it. An empty credential is refused. OIDC re-login replaces IdP-mapped roles and keeps authorities granted outside the IdP.
 
 **Why:** A hostile record or a careless sentence must not become permission.
 
@@ -155,6 +155,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Why:** Sending twice can be worse than not sending at all.
 
+### Readback comes from the remote system
+
+**Decision:** HTTP action targets use the egress client. Delivery verification reads a configured readback URL or state tool. Local send caches are not proof, and they stay isolated per tenant.
+
+**Why:** A target that confirms its own last write can hide a failed delivery, and a shared cache can leak one tenant's send into another.
+
 ## Tools and context
 
 ### Capabilities load when needed
@@ -179,9 +185,9 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 ### Two databases, one behavior
 
-**Decision:** SQLite runs on one machine without setup. PostgreSQL runs on many nodes. Both pass the same safety tests. Tenant filters are applied on every store read and write, and lesson withdrawal uses an indexed usage table rather than a full record scan.
+**Decision:** SQLite runs on one machine without setup. PostgreSQL runs on many nodes. Both pass the same safety tests. Tenant filters are applied on every store read and write, factory runtime maps are keyed by tenant and id, and lesson withdrawal uses an indexed usage table rather than a full record scan. Live `Put`, `PutTx`, and `AppendEvent` stamp the store's current tenant. A disagreeing `tenant_id` in the JSON body is refused. Legacy schema backfill may still read a body `tenant_id` through a helper that live writes cannot call.
 
-**Why:** Trying the system should need nothing installed, and production should need no rewrite.
+**Why:** Trying the system should need nothing installed, and production should need no rewrite. A body field must not move a write into another tenant.
 
 ### Five strict boundaries
 
@@ -205,9 +211,21 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 ### Statistics come from the records
 
-**Decision:** Agents propose patterns. The engine computes every p-value and effect size from the data, corrects for the number of ideas tried, and confirms on held-back records. Detectors, profiling, SQL and Starlark checks, and the bounded hypothesis loop live in `internal/discovery`. The engine keeps investigation storage, swarm coordination, and the model and tool host.
+**Decision:** Agents propose patterns. The engine computes every p-value and effect size from the data, corrects for the number of ideas tried, and confirms on held-back records. Holdout is chronological when records have timestamps. Without timestamps, rows are held out inside each entity so a finding about that entity can still be checked. The split is never an interleaved row split. A finding must also survive confounder, data-quality, out-of-sample, placebo, and query-faithfulness checks. A mechanism outside the pack list is kept unless the critic rejects it with a recorded reason. Detectors, profiling, SQL and Starlark checks, and the bounded hypothesis loop live in `internal/discovery`. Discovery SQL loads typed named tables through `internal/source` instead of a separate all-TEXT SQLite table. The engine keeps investigation storage, swarm coordination, and the model and tool host. Discovery prompts receive redacted, fenced data: personal values are masked, and untrusted free text cannot grant tools or change budgets. Swarm search stays on the discovery split; holdout rows are used only after the last round.
 
-**Why:** Searching for long enough always finds something. Numbers reported by a model are not evidence.
+**Why:** Searching for long enough always finds something. Numbers reported by a model are not evidence. An interleaved holdout leaks later rows into discovery, and a pack vocabulary must not hide a real unnamed problem. A later round that can see holdout rows, or an FDR family that counts only the survivors, would confirm noise.
+
+### Discovery spend is reserved before the call
+
+**Decision:** A discovery run reserves the worst-case cost and tokens of each model call before the call, stops when `max_cost_usd` or `max_tokens` would be crossed, and records the actual spend. Cross-run memory keeps code-verified claims apart from LLM synthesis.
+
+**Why:** A longer search without a hard stop can spend without bound, and a model sentence is not a verified finding.
+
+### Investigation tools sit behind a dataset interface
+
+**Decision:** Open-ended investigation reads tables through `internal/investigate`. The current implementation loads named record tables. SQL is read-only, scripts stay in the CodeMode sandbox with no network, and every tool call counts against the budget. The steward may grant those tools, and a tool it may not grant is refused. Only caller-declared hidden columns are omitted. Findings from an open investigation stay unverified until a holdout check confirms them. The case swarm and the dataset investigation share the run record, budget guard, and tool host, and they keep separate agent loops. A later typed multi-table layer can replace the records implementation without changing the tools.
+
+**Why:** Agents cannot find unlabeled problems if they can only forecast or classify one labeled case. Binding the tools to an interface keeps this work independent of the data-layer rewrite.
 
 ### Governance stays ordinary code
 
@@ -277,6 +295,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Why:** `internal/engine` held the steward loop together with case execution, which made the package large and caused merge conflicts. The steward can change a design without owning case runtime.
 
+### A stopped build can continue
+
+**Decision:** A build saves its practice split, finished rounds, best design, and spend as it goes. `agent-factory build --resume BUILD_ID --spending-limit USD` continues that build when the new limit is higher than the money already spent. Prior spend counts toward the new limit. Finished rounds are not designed or charged again. This works after a budget stop, a cancel, a timeout, or a crash that left the saved record behind.
+
+**Why:** Restarting a build throws away paid rounds. Raising the budget has to continue the same work.
+
 ### Scorecard rendering lives outside the engine
 
 **Decision:** Prove It scorecard formatting, verification, and publication scans live in `internal/scorecard`. The engine still locks the evaluator, writes the run record, and exposes the same CLI and API methods.
@@ -288,6 +312,18 @@ This record explains the main choices in Agent Factory, why they were made, and 
 **Decision:** The owner can set both how much a goal build may spend and how many tokens it may use. A larger spending limit raises the default token cap in the same proportion. The spending limit remains the hard stop on money, and the build reports which limit stopped it.
 
 **Why:** A fixed token cap stopped design work after a larger spending limit had been set, so the extra budget could not be used.
+
+### Score exception sensing in three steps
+
+**Decision:** The exception-sensing eval scores detection and dedup, attribution, and routing as separate steps. Routing covers severity, owner role, and resolution kind. Each step is reported next to a simple baseline. Heizen severity and resolution kind use a text majority fitted on train descriptions. The per-code majority looks up the held-out code, so it is reported as `oracle_code_majority`. Without recorded answers, governance routing accuracy is not scored.
+
+**Why:** A single accuracy number hides a detector that finds the right rows and still routes them to the wrong owner. A baseline that reads a hidden label is not a fair comparison.
+
+### Route exception answers by governance mode
+
+**Decision:** `examples/exception-sensing` answers with detection, dedup, root cause, severity, owner role, and resolution kind. In hybrid and human-governed mode, a `judgment` resolution or severity `1` waits for a person. Autonomous mode keeps the ordinary review queue and does not hold those answers.
+
+**Why:** A judgment call and the most severe exceptions need a person when the domain is governed. Autonomous mode still records the answer and leaves review to the ordinary queue.
 
 ### Keep holdouts sealed
 
@@ -329,9 +365,9 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 ### Unknown routes are refused
 
-**Decision:** One generated table holds the permissions, limits, and path rules for every route. CI fails if a route is missing.
+**Decision:** One generated table holds the permissions, limits, and path rules for every route. CI fails if a route is missing. A registered path called with a method that is not in the table returns `405`. Owner-scoped and policy-scoped routes require owner or policy authority, including for browser sessions and unscoped tokens, unless the handler already checks a caller's own tokens and sessions or a domain's decide or policy grant.
 
-**Why:** A new route must not ship without protection.
+**Why:** A new route must not ship without protection, and an extra method on a known path must not skip that protection.
 
 ### Explanations read the record
 

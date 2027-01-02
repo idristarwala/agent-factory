@@ -230,11 +230,11 @@ func (f *Factory) refreshDomainRuntime(d model.Domain) error {
 		return err
 	}
 	f.mcpMu.Lock()
-	if sess := f.mcpSess[d.ID]; sess != nil {
+	if sess := f.mcpSess[f.mapKey(d.ID)]; sess != nil {
 		for _, client := range sess.clients {
 			_ = client.Close()
 		}
-		delete(f.mcpSess, d.ID)
+		delete(f.mcpSess, f.mapKey(d.ID))
 	}
 	f.mcpMu.Unlock()
 	return f.connectDomainMCP(runtime)
@@ -318,7 +318,7 @@ func (f *Factory) pinnedHTTPTools(d model.Domain) []registeredTool {
 	return out
 }
 
-func (f *Factory) callAddonHTTPTool(d model.Domain, name string, args map[string]any) (any, error) {
+func (f *Factory) callAddonHTTPTool(ctx context.Context, d model.Domain, name string, args map[string]any) (any, error) {
 	pins, _ := f.Store.ListAddonPins(d.ID)
 	for _, pin := range pins {
 		addon, err := f.Store.GetAddon(pin.AddonName, pin.Version)
@@ -332,13 +332,13 @@ func (f *Factory) callAddonHTTPTool(d model.Domain, name string, args map[string
 			if !tool.ReadOnly {
 				return nil, f.refuse("tool", "mutating add-on tools are blocked")
 			}
-			return f.invokeHTTPTool(tool, args)
+			return f.invokeHTTPTool(ctx, tool, args)
 		}
 	}
 	return nil, fmt.Errorf("unknown add-on tool %s", name)
 }
 
-func (f *Factory) invokeHTTPTool(tool model.AddonTool, args map[string]any) (any, error) {
+func (f *Factory) invokeHTTPTool(ctx context.Context, tool model.AddonTool, args map[string]any) (any, error) {
 	method := tool.Method
 	if method == "" {
 		method = http.MethodPost
@@ -348,7 +348,7 @@ func (f *Factory) invokeHTTPTool(tool model.AddonTool, args map[string]any) (any
 		raw, _ := json.Marshal(args)
 		body = bytes.NewReader(raw)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	ctx, span := obs.Start(ctx, "addon.http")
 	defer span.End()

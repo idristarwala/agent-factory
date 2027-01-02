@@ -57,6 +57,7 @@ func (s *Server) learningCurves(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	in.OutputRoot = s.AllowedRoot
 	report, err := s.fac(r).RunLearningCurveReplay(in)
 	writeResult(w, report, err)
 }

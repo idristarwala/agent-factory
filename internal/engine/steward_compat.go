@@ -34,6 +34,18 @@ func (f *Factory) BuildSwarm(ctx context.Context, in BuildSwarmInput) (model.Swa
 	return f.stewardBuilder().BuildSwarm(ctx, in)
 }
 
+// ResumeSwarmBuild continues a stopped build with a higher spending limit.
+// Money already spent counts toward the new limit.
+func (f *Factory) ResumeSwarmBuild(ctx context.Context, id, actorID string, spendingLimit float64) (model.SwarmBuild, error) {
+	return f.ResumeSwarmBuildWith(ctx, id, actorID, spendingLimit, 0, nil)
+}
+
+// ResumeSwarmBuildWith continues a stopped build and may raise its token limit
+// or answer questions the steward asked.
+func (f *Factory) ResumeSwarmBuildWith(ctx context.Context, id, actorID string, spendingLimit float64, maxTokens int, answers map[string]string) (model.SwarmBuild, error) {
+	return f.stewardBuilder().ResumeSwarmBuild(ctx, id, actorID, steward.ResumeOptions{SpendingLimit: spendingLimit, MaxTokens: maxTokens, Answers: answers})
+}
+
 // StartSwarmBuild checks the request, then builds in the background.
 func (f *Factory) StartSwarmBuild(in BuildSwarmInput) (model.SwarmBuild, error) {
 	return f.stewardBuilder().StartSwarmBuild(in)
@@ -140,6 +152,15 @@ func (h factoryStewardHost) StewardProvider() providers.Provider {
 }
 func (h factoryStewardHost) GetDomain(id string) (model.Domain, error) { return h.f.getDomain(id) }
 func (h factoryStewardHost) Save(kind, id string, value any) error     { return h.f.save(kind, id, value) }
+func (h factoryStewardHost) ClaimBuildLease(id, token string, ttl time.Duration) (bool, error) {
+	return h.f.Store.ClaimBuildLease(id, token, ttl, h.f.Clock.Now())
+}
+func (h factoryStewardHost) RenewBuildLease(id, token string, ttl time.Duration) (bool, error) {
+	return h.f.Store.RenewBuildLease(id, token, ttl, h.f.Clock.Now())
+}
+func (h factoryStewardHost) ReleaseBuildLease(id, token string) error {
+	return h.f.Store.ReleaseBuildLease(id, token)
+}
 func (h factoryStewardHost) Get(kind, id string) (map[string]any, error) {
 	return h.f.Store.Get(kind, id)
 }
@@ -217,6 +238,9 @@ func (h factoryStewardHost) RequireRuleAuthority(actorID string, d model.Domain)
 }
 func (h factoryStewardHost) CallCost(usage providers.Usage, modelID string) float64 {
 	return usageCostModel(model.Domain{}, usage, 0, modelID)
+}
+func (h factoryStewardHost) StartDatasetInvestigation(ctx context.Context, domainID, question string, datasets map[string][]map[string]any) (model.InvestigationRun, error) {
+	return h.f.StartDatasetInvestigation(ctx, domainID, question, datasets)
 }
 
 // requireBuilder allows only an owner to build or change a team.

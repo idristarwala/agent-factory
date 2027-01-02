@@ -17,7 +17,7 @@ Run `agent-factory --help` for the full list. A command that takes flags prints 
 
 | Command | Purpose |
 | --- | --- |
-| `build --goal TEXT --cases FILE [--rule TEXT] [--reply Q=A] [--max-agents N] [--rounds N] [--min-skill N] [--spending-limit USD \| --unlimited] [--max-tokens N] [--ask-me]` | Let the steward design, test, and correct the agents a goal needs, from past cases with known answers. For numeric goals, `--min-skill` is the margin over repeating today's value (default 0.10). `--spending-limit` is the USD cap for the build and the new domain. Omitted uses `AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD`, or $25. `--unlimited` means no spending limit; the token limit still applies. `--max-tokens` is the token cap for the build. Omitted uses `AGENT_FACTORY_DEFAULT_BUILD_TOKENS`, or 3,000,000, scaled up when the spending limit is above the factory default. The spending limit remains the hard stop on money. `--ask-me` lets a person settle past answers that look wrong |
+| `build --goal TEXT --cases FILE [--rule TEXT] [--reply Q=A] [--max-agents N] [--rounds N] [--min-skill N] [--spending-limit USD \| --unlimited] [--max-tokens N] [--ask-me]` / `build --goal TEXT --mode investigation --datasets FILE` | Let the steward design, test, and correct the agents a goal needs, from past cases with known answers. `build --resume BUILD_ID --spending-limit USD` continues a stopped build. The new limit must be higher than what the build already spent, and that spend counts toward it. A practice round where most cases got no answer is tried again. For numeric goals, `--min-skill` is the margin over repeating today's value (default 0.10). `--spending-limit` is the USD cap for the build and the new domain. Omitted uses `AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD`, or $25. `--unlimited` means no spending limit; the token limit still applies. `--max-tokens` is the token cap for the build. Omitted uses `AGENT_FACTORY_DEFAULT_BUILD_TOKENS`, or 3,000,000, scaled up when the spending limit is above the factory default. The spending limit remains the hard stop on money. `--ask-me` lets a person settle past answers that look wrong |
 | `run --domain ID --cases FILE` | Answer new cases and print one JSON result per line |
 | `feedback --case ID --answer TEXT --words TEXT` | Correct a result and say why. The reason can become a rule |
 | `rules --domain ID [--add TEXT] [--learn] [--approve ID] [--pause ID] [--choose ID]` | List the rules with their source and score, or change them |
@@ -109,5 +109,5 @@ Run `agent-factory --help` for the full list. A command that takes flags prints 
 | `generality [--root DIR]` | Score domain packs from different fields |
 | `learning-curve [--dataset NAME] [--scenario NAME] [--months N]` | Compare a learning copy with a frozen one over time |
 | `business-value --input FILE` | Estimate retail value from predictions |
-| `benchmark-submit --input FILE` | Write local files for a public benchmark |
+| `benchmark-submit --input FILE` | Write local files for a public benchmark, inside `AGENT_FACTORY_ALLOWED_ROOT` or the current directory |
 | `challenge-intake --path DIR` | Validate a submitted domain pack |

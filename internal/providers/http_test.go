@@ -462,6 +462,62 @@ func TestRoleRoutingAndFallback(t *testing.T) {
 	if providers.ModelOf(roles.For("judge")) != "judge-model" {
 		t.Fatalf("judge model=%s", providers.ModelOf(roles.For("judge")))
 	}
+	if providers.ModelOf(roles.For("arbiter")) != "judge-model" {
+		t.Fatalf("unset arbiter should use the judge route, got %s", providers.ModelOf(roles.For("arbiter")))
+	}
+	t.Setenv("AGENT_FACTORY_ARBITER_MAX_TOKENS", "2000")
+	roles = providers.BindRoles(live)
+	if providers.ModelOf(roles.For("arbiter")) != "judge-model" {
+		t.Fatalf("arbiter max tokens alone changed the model to %s", providers.ModelOf(roles.For("arbiter")))
+	}
+	t.Setenv("AGENT_FACTORY_JUDGE_HEADERS", `{"X-Gateway-Key":"judge-gateway"}`)
+	var gotHeader, gotModel string
+	headerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotHeader = r.Header.Get("X-Gateway-Key")
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		gotModel, _ = body["model"].(string)
+		writeOpenAI(w, `{"verdict":"approve","reason":"ok","confidence":0.9}`)
+	}))
+	defer headerSrv.Close()
+	t.Setenv("AGENT_FACTORY_JUDGE_BASE_URL", headerSrv.URL)
+	roles = providers.BindRoles(live)
+	if _, err := roles.For("arbiter").Complete(context.Background(), providers.Request{}); err != nil {
+		t.Fatal(err)
+	}
+	if gotHeader != "judge-gateway" || gotModel != "judge-model" {
+		t.Fatalf("arbiter dropped the judge route: header %q model %q", gotHeader, gotModel)
+	}
+	t.Setenv("AGENT_FACTORY_JUDGE_HEADERS", "")
+	t.Setenv("AGENT_FACTORY_JUDGE_BASE_URL", "")
+	t.Setenv("AGENT_FACTORY_ARBITER_MAX_TOKENS", "")
+	t.Setenv("AGENT_FACTORY_ARBITER_MODEL", "arbiter-model")
+	roles = providers.BindRoles(live)
+	if providers.ModelOf(roles.For("arbiter")) != "arbiter-model" {
+		t.Fatalf("arbiter model=%s", providers.ModelOf(roles.For("arbiter")))
+	}
+	if providers.ModelOf(roles.For("judge")) != "judge-model" {
+		t.Fatalf("judge changed when arbiter was set: %s", providers.ModelOf(roles.For("judge")))
+	}
+	var called string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		called, _ = body["model"].(string)
+		writeOpenAI(w, `{"verdict":"approve","reason":"ok","confidence":0.9}`)
+	}))
+	defer srv.Close()
+	t.Setenv("AGENT_FACTORY_ARBITER_PROVIDER", "openai-compatible")
+	t.Setenv("AGENT_FACTORY_ARBITER_BASE_URL", srv.URL)
+	t.Setenv("AGENT_FACTORY_ARBITER_API_KEY", "k")
+	t.Setenv("AGENT_FACTORY_ARBITER_MODEL", "arbiter-model")
+	roles = providers.BindRoles(live)
+	if _, err := roles.For("arbiter").Complete(context.Background(), providers.Request{}); err != nil {
+		t.Fatal(err)
+	}
+	if called != "arbiter-model" {
+		t.Fatalf("arbiter called %q", called)
+	}
 	if roles.For("unknown").Name() != live.Name() {
 		t.Fatal("unknown role should use default")
 	}

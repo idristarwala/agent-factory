@@ -41,6 +41,7 @@ export OPENAI_COMPATIBLE_MODEL=google/gemini-2.5-flash-lite
 export AGENT_FACTORY_WORKER_MODEL=google/gemini-2.5-flash-lite
 export AGENT_FACTORY_STEWARD_MODEL=anthropic/claude-haiku-5.5
 export AGENT_FACTORY_JUDGE_MODEL=anthropic/claude-haiku-5.5
+export AGENT_FACTORY_ARBITER_MODEL=openai/gpt-6.3-astra
 ```
 
 Gemini models need tool schemas in Gemini's accepted subset. Agent Factory rewrites those schemas for the native Gemini provider and for OpenAI-compatible Gemini model names such as `google/gemini-3.8-flash`. Other models on the same gateway keep the original JSON Schema.
@@ -128,7 +129,7 @@ The chosen spending limit is stored on the build record and becomes the new doma
 | `AGENT_FACTORY_ARTIFACT_ROOT` | Folder that `artifact` done-criteria checks read from, one subfolder per case or investigation. Default `.agent-factory/artifacts` |
 | `AGENT_FACTORY_ALLOWED_ROOT` | Folder that HTTP callers may load files from. Unset means inline payloads only |
 | `AGENT_FACTORY_ALLOWED_ORIGINS` | Extra browser origins that may change data |
-| `AGENT_FACTORY_EGRESS_ALLOWLIST` | Private hosts that tools and add-ons may reach |
+| `AGENT_FACTORY_EGRESS_ALLOWLIST` | Private hosts that tools, add-ons, and HTTP action targets may reach |
 | `AGENT_FACTORY_MCP_COMMAND_ALLOWLIST` | Local MCP commands that HTTP-loaded domains may start |
 | `AGENT_FACTORY_READ_ONLY_TOOLS` | Tools that HTTP-loaded domains may treat as read-only |
 | `AGENT_FACTORY_TRUSTED_PROXIES` | Proxies allowed to set `X-Forwarded-Proto` |
@@ -161,6 +162,6 @@ Set how long to keep each kind of row with `AGENT_FACTORY_RETENTION_EVENTS`, `_W
 | Setting | Purpose |
 | --- | --- |
 | `AGENT_FACTORY_LOG_LEVEL`, `AGENT_FACTORY_LOG_FORMAT=json` | Log level and structured output |
-| `GET /metrics` | Prometheus metrics. Needs an operator credential |
+| `GET /metrics` | Prometheus metrics for the work queue, model calls, investigations, sandbox limits, and redactions. Needs an operator credential |
 | `GET /healthz`, `GET /readyz` | Liveness and readiness checks |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Sends OpenTelemetry traces |

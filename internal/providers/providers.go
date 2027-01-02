@@ -54,6 +54,12 @@ type Request struct {
 	// Patience is how long one call may take when its reply is expected to be
 	// longer than the provider's own timeout allows. A shorter value is ignored.
 	Patience time.Duration `json:"-"`
+	// Temperature is sent when TemperatureSet is true. A nil pointer with
+	// TemperatureSet still sends 0, so a reproducible run can pin greedy decoding.
+	Temperature    *float64 `json:"temperature,omitempty"`
+	TemperatureSet bool     `json:"-"`
+	// Seed is sent to providers that accept a sampling seed. Zero means unset.
+	Seed int64 `json:"seed,omitempty"`
 }
 
 // ImagePart is one validated image passed to a multimodal provider.
@@ -241,6 +247,9 @@ func (o *Offline) Complete(_ context.Context, req Request) (Response, error) {
 		ConfigurationID: req.ConfigurationID,
 		Images:          append([]ImagePart{}, req.Images...),
 		DecisionMemory:  append([]string{}, req.DecisionMemory...),
+		Temperature:     req.Temperature,
+		TemperatureSet:  req.TemperatureSet,
+		Seed:            req.Seed,
 	}
 	o.mu.Lock()
 	o.Calls = append(o.Calls, safe)
@@ -519,7 +528,11 @@ func (p *httpProvider) completeWithLearning(ctx context.Context, req Request, ad
 	if first {
 		obs.Logger(ctx).Info("learned model capability constraint", "provider", p.kind, "model", p.model, "capability", capability)
 	}
-	return p.completeWithLearning(ctx, AdaptRequest(req, capability, window), true)
+	adaptedReq := AdaptRequest(req, capability, window)
+	if capability == CapParam {
+		adaptedReq = DropRefusedSampling(adaptedReq, detail)
+	}
+	return p.completeWithLearning(ctx, adaptedReq, true)
 }
 
 func (p *httpProvider) completeUnguarded(ctx context.Context, req Request) (Response, error) {
@@ -789,6 +802,7 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 			}
 			config["format"] = map[string]any{"type": "json_schema", "schema": req.JSONSchema}
 		}
+		applySampling(payload, req, "anthropic", p.model)
 		headers["x-api-key"] = p.key
 		headers["anthropic-version"] = "2023-06-01"
 		if anthropicHasMemoryTool(req.Tools) {
@@ -828,6 +842,7 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 		if thinking := geminiThinking(p.model, p.effort(req), p.tokenBudget(req)); thinking != nil {
 			payload["generationConfig"].(map[string]any)["thinkingConfig"] = thinking
 		}
+		applySampling(payload["generationConfig"].(map[string]any), req, "gemini", p.model)
 		if p.key != "" {
 			headers["x-goog-api-key"] = p.key
 		}
@@ -863,12 +878,49 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 				payload["reasoning"] = map[string]any{"effort": effort}
 			}
 		}
+		applySampling(payload, req, "openai", p.model)
 		if p.key != "" {
 			headers["Authorization"] = "Bearer " + p.key
 		}
 		p.applyExtraHeaders(headers)
 		return p.base + "/chat/completions", payload, headers
 	}
+}
+
+// applySampling copies temperature and seed onto a provider payload when the
+// caller set them. Gemini keeps both under generationConfig. Anthropic accepts
+// temperature and has no seed field.
+func applySampling(payload map[string]any, req Request, kind, model string) {
+	if payload == nil {
+		return
+	}
+	if (req.TemperatureSet || req.Temperature != nil) && samplingTemperatureOK(kind, model) {
+		temp := 0.0
+		if req.Temperature != nil {
+			temp = *req.Temperature
+		}
+		payload["temperature"] = temp
+	}
+	if req.Seed != 0 && samplingSeedOK(kind, model) {
+		payload["seed"] = req.Seed
+	}
+}
+
+func samplingTemperatureOK(kind, model string) bool {
+	if kind == "anthropic" && ofFamily(model, "claude-sonnet-5", "claude-opus-5", "claude-haiku-5", "claude-fable-5") {
+		return false
+	}
+	if IsReasoningModel(model) && (kind == "openai" || strings.Contains(strings.ToLower(model), "openai/")) {
+		return false
+	}
+	return true
+}
+
+func samplingSeedOK(kind, model string) bool {
+	if kind == "anthropic" || kind == responsesKind {
+		return false
+	}
+	return true
 }
 
 func openaiMessages(req Request, prompt string) []map[string]any {

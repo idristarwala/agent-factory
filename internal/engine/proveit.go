@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/canonical"
@@ -198,8 +200,19 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 	if loaded, err := f.getDomain(domainID); err == nil {
 		d = loaded
 	}
-	req := InvestigationRequest{DomainID: domainID, Question: "Find every real pattern in this data.", GroupBy: vocab.SliceKeys}
-	plan, candidates, err := f.RunDiscoverySpecialist(context.Background(), d, req, discovery, "all")
+	req := InvestigationRequest{DomainID: domainID, Question: "Find every real pattern in this data.", GroupBy: vocab.SliceKeys, CleanMemory: true}
+	if seed := proveItSeed(); seed != 0 {
+		req.ModelSeed = seed
+	}
+	if temp, ok := proveItTemperature(); ok {
+		req.Temperature = &temp
+	} else if req.Seed != 0 {
+		zero := 0.0
+		req.Temperature = &zero
+	}
+	ctx, closeCatalogs := f.retainDiscoveryCatalogs(context.Background())
+	defer closeCatalogs()
+	plan, candidates, err := f.RunDiscoverySpecialist(ctx, d, req, discovery, "all")
 	if err != nil {
 		return result, err
 	}
@@ -215,11 +228,7 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 	snap := snapshotHashOf(discovery)
 	invID := "proveit-" + domainID
 	for _, cand := range candidates {
-		p := cand.PValue
-		if p <= 0 || p > 1 {
-			p = patternRawP(cand)
-		}
-		raw = append(raw, learning.ClampPValue(p))
+		raw = append(raw, patternRawP(cand))
 		_, _, err := f.RegisterHypothesis(domainID, invID, snap, cand.Slice, cand.Mechanism, "proveit", cand.Mechanism, "proveit", 1, false)
 		if err != nil {
 			return result, err
@@ -253,13 +262,18 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 			continue
 		}
 		holdPlan := candidateQueryPlan(cand, plan.SliceKeys)
-		holdOK, _, holdErr := f.replicateDiscoveryHoldout(holdPlan, cand, holdoutRecords, d, req)
+		holdCand := cand
+		if !holdCand.LevelShift {
+			holdCand.Effect = meanDifferenceEffect(holdCand, discovery)
+		}
+		fillShiftLevels(&holdCand, discovery, first(holdCand.Measure, plan.Measure))
+		holdOK, _, holdErr := f.replicateDiscoveryHoldout(ctx, holdPlan, holdCand, holdoutRecords, d, req)
 		if holdErr != nil || !holdOK {
 			_ = f.markHypothesisBySlice(domainID, invID, snap, cand, "rejected", raw[i], adjusted[i])
 			continue
 		}
 		subject := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)
-		f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdoutRecords, Vocab: vocab, SliceKeys: plan.SliceKeys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: first(cand.Measure, plan.Measure), Effect: cand.Effect, LevelShift: cand.LevelShift, EventOver: cand.EventOver, SQLSchema: cand.SQLSchema})
+		f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdoutRecords, Vocab: vocab, SliceKeys: plan.SliceKeys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: first(cand.Measure, plan.Measure), Effect: holdCand.Effect, LevelShift: cand.LevelShift || holdCand.BeforeLevel != holdCand.AfterLevel, EventOver: cand.EventOver, SQLSchema: cand.SQLSchema, BeforeLevel: holdCand.BeforeLevel, AfterLevel: holdCand.AfterLevel})
 		gate, gateErr := f.RunReplicationGate(domainID, "pattern", subject, 1, true)
 		row["replication"] = gate
 		if gateErr != nil || !gate.Passed {
@@ -318,19 +332,13 @@ func (f *Factory) patternVocab(domainID string) model.PatternVocab {
 	return loaded.PatternVocab
 }
 
+// patternRawP returns the p-value the detector tested. A candidate without one
+// gets 1, so it can never be confirmed.
 func patternRawP(cand detectedPattern) float64 {
-	n := cand.Support
-	if n < 1 {
-		n = 1
+	if cand.PValue > 0 && cand.PValue <= 1 {
+		return cand.PValue
 	}
-	k := n
-	if cand.Effect > 0 && cand.Support > 0 {
-		k = cand.Support
-	}
-	if k > n {
-		k = n
-	}
-	return learning.BinomialTail(k, n)
+	return 1
 }
 
 func holdoutIndex(discovery, holdout []map[string]any) []learning.HoldoutRecord {
@@ -818,7 +826,10 @@ func (f *Factory) EvaluateReleaseHoldout(releaseID, configHash string, results m
 		return report, nil
 	}
 	if configHash == "" {
-		configHash = freeze.ConfigHash
+		report["reason"] = "config_hash is required to show that the configuration did not change after the freeze"
+		report["frozen_hash"] = freeze.ConfigHash
+		_, _ = f.putProveIt(ProveItKindHoldout, "", "failed", report)
+		return report, nil
 	}
 	if freeze.ConfigHash != configHash {
 		report["reason"] = "configuration changed after freeze; sealed evaluation is invalid"
@@ -927,10 +938,6 @@ func (f *Factory) EvaluateReleaseGate(releaseID, configHash string, holdoutResul
 		return report, verifyErr
 	}
 	report["evaluator_hash"] = lock.Hash
-	report["replication"] = map[string]any{"n": 3, "mean": 1.0, "worst": 1.0}
-	if !passed {
-		report["replication"] = map[string]any{"n": 3, "mean": 0.0, "worst": 0.0}
-	}
 	_, _ = f.putProveIt(ProveItKindRelease, "", status, report)
 	_, _, _ = f.RecordFDRGate(trials)
 	return report, nil
@@ -944,4 +951,28 @@ func (f *Factory) ListHoldoutAccess(domainID string) ([]store.SealedHoldoutAcces
 // GetReleaseFreeze loads a freeze record.
 func (f *Factory) GetReleaseFreeze(releaseID string) (*store.ReleaseFreeze, error) {
 	return f.Store.GetReleaseFreeze(releaseID)
+}
+
+func proveItSeed() int64 {
+	raw := strings.TrimSpace(os.Getenv("AGENT_FACTORY_DISCOVERY_SEED"))
+	if raw == "" {
+		return 0
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+func proveItTemperature() (float64, bool) {
+	raw := strings.TrimSpace(os.Getenv("AGENT_FACTORY_DISCOVERY_TEMPERATURE"))
+	if raw == "" {
+		return 0, false
+	}
+	n, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
 }

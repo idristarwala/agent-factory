@@ -314,8 +314,11 @@ func sessionOrToken(r *http.Request) string {
 
 func (s *Server) requireScope(r *http.Request, scope string) error {
 	p, _ := r.Context().Value(principalKey).(principal)
-	if p.Token.ID == "" {
+	if p.Token.FullAuthority {
 		return nil
+	}
+	if p.Token.ID == "" {
+		return errs.NewForbidden("token scope does not allow " + scope)
 	}
 	if s.fac(r).TokenAllows(p.Token, scope) {
 		return nil

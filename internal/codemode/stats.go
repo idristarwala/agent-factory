@@ -110,6 +110,7 @@ func (s *evalState) accountBytes(n int) error {
 	defer s.mu.Unlock()
 	s.allocated += n
 	if s.maxAlloc > 0 && s.allocated > s.maxAlloc {
+		s.outOfMemory = true
 		return fmt.Errorf("code_mode exceeded %d MB allocation cap", s.maxAlloc/(1024*1024))
 	}
 	return nil

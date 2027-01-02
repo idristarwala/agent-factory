@@ -15,6 +15,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/redact"
 	"github.com/idristarwala/agent-factory/internal/secrets"
 )
 
@@ -208,6 +209,7 @@ func (s *Store) archiveQuery(kind, query, cutoff string, policy RetentionPolicy,
 			_ = gz.Close()
 			return ArchiveResult{}, err
 		}
+		item = redactArchiveItem(item)
 		raw, err := json.Marshal(item)
 		if err != nil {
 			_ = gz.Close()
@@ -324,19 +326,23 @@ func postgresDatabaseName(s *Store) string {
 // RotateSecrets re-encrypts stored webhook and session secrets under the current KEK.
 func (s *Store) RotateSecrets() (int, error) {
 	n := 0
-	rows, err := s.db.Query(`SELECT id, secret FROM inbound_triggers WHERE secret IS NOT NULL AND secret <> ''`)
+	rows, err := s.db.Query(`SELECT tenant_id, id, secret FROM inbound_triggers WHERE secret IS NOT NULL AND secret <> ''`)
 	if err != nil {
 		return 0, err
 	}
-	type pair struct{ id, secret string }
+	type pair struct{ tenant, id, secret string }
 	var items []pair
 	for rows.Next() {
 		var item pair
-		if err := rows.Scan(&item.id, &item.secret); err != nil {
+		if err := rows.Scan(&item.tenant, &item.id, &item.secret); err != nil {
 			_ = rows.Close()
 			return n, err
 		}
 		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return n, err
 	}
 	_ = rows.Close()
 	for _, item := range items {
@@ -344,7 +350,7 @@ func (s *Store) RotateSecrets() (int, error) {
 		if err != nil {
 			return n, err
 		}
-		if _, err := s.db.Exec(s.q(`UPDATE inbound_triggers SET secret = ? WHERE id = ?`), rotated, item.id); err != nil {
+		if _, err := s.db.Exec(s.q(`UPDATE inbound_triggers SET secret = ? WHERE tenant_id = ? AND id = ?`), rotated, item.tenant, item.id); err != nil {
 			return n, err
 		}
 		n++
@@ -391,4 +397,27 @@ func (s *Store) ActiveEncryptionKey() (id, wrappedDEK, kekID string, err error) 
 
 func putS3(policy RetentionPolicy, key string, payload []byte) error {
 	return putS3Object(policy, key, payload)
+}
+
+func redactArchiveItem(item map[string]any) map[string]any {
+	if item == nil {
+		return item
+	}
+	for _, key := range []string{"body", "payload", "result"} {
+		switch raw := item[key].(type) {
+		case json.RawMessage:
+			if decoded, err := redact.DecodeJSON(raw); err == nil {
+				item[key] = decoded
+			}
+		case string:
+			if decoded, err := redact.DecodeJSON([]byte(raw)); err == nil {
+				item[key] = decoded
+			}
+		}
+	}
+	safe, _ := redact.PersonalValue(item).(map[string]any)
+	if safe == nil {
+		return item
+	}
+	return safe
 }

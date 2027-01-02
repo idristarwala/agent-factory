@@ -2,6 +2,7 @@ package publicbench
 
 import (
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -32,53 +33,71 @@ type ChallengePack struct {
 
 // IntakeChallenge validates a declarative domain pack and rejects unsafe content.
 func IntakeChallenge(root string) (ChallengePack, error) {
-	info, err := os.Stat(root)
+	pack, _, err := readChallenge(root)
+	return pack, err
+}
+
+// SnapshotChallenge validates the pack at root and writes the bytes it checked
+// into dst, so the files that run are the files that were checked.
+func SnapshotChallenge(root, dst string) (ChallengePack, error) {
+	pack, contents, err := readChallenge(root)
+	if err != nil {
+		return ChallengePack{}, err
+	}
+	for _, rel := range pack.Files {
+		path := filepath.Join(dst, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return ChallengePack{}, err
+		}
+		if err := os.WriteFile(path, contents[rel], 0o600); err != nil {
+			return ChallengePack{}, err
+		}
+	}
+	return pack, nil
+}
+
+func readChallenge(root string) (ChallengePack, map[string][]byte, error) {
+	root = filepath.Clean(root)
+	info, err := os.Lstat(root)
+	if err == nil && info.Mode()&fs.ModeSymlink != 0 {
+		return ChallengePack{}, nil, fmt.Errorf("symlinks are refused")
+	}
 	if err != nil || !info.IsDir() {
-		return ChallengePack{}, fmt.Errorf("challenge pack must be a directory")
+		return ChallengePack{}, nil, fmt.Errorf("challenge pack must be a directory")
 	}
-	required := []string{"domain.yaml", "schema.json", "policies.yaml", "SKILL.md"}
-	for _, name := range required {
-		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
-			return ChallengePack{}, fmt.Errorf("invalid schemas: missing %s", name)
-		}
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return ChallengePack{}, nil, err
 	}
-	license := ""
-	for _, name := range []string{"LICENSE", "LICENSE.md", "LICENSE.txt"} {
-		if raw, err := os.ReadFile(filepath.Join(root, name)); err == nil && len(strings.TrimSpace(string(raw))) > 0 {
-			license = name
-			break
-		}
-	}
-	if license == "" {
-		return ChallengePack{}, fmt.Errorf("missing licenses")
-	}
+	defer dir.Close()
 	var files []string
-	var total int64
+	contents := map[string][]byte{}
+	budget := int64(maxChallengeBytes)
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("symlinks are refused")
+		}
 		if d.IsDir() {
 			return nil
 		}
-		rel, _ := filepath.Rel(root, path)
-		files = append(files, rel)
-		st, err := d.Info()
-		if err != nil {
-			return err
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("only regular files are accepted")
 		}
-		total += st.Size()
-		if total > maxChallengeBytes {
-			return fmt.Errorf("pack exceeds size limits")
-		}
-		ext := strings.ToLower(filepath.Ext(path))
-		if execExt[ext] {
+		if execExt[strings.ToLower(filepath.Ext(path))] {
 			return fmt.Errorf("executable payloads are refused")
 		}
-		raw, err := os.ReadFile(path)
+		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
 		}
+		raw, err := readWithin(dir, rel, budget)
+		if err != nil {
+			return err
+		}
+		budget -= int64(len(raw))
 		if secretRE.Match(raw) {
 			return fmt.Errorf("secrets are refused")
 		}
@@ -86,15 +105,50 @@ func IntakeChallenge(root string) (ChallengePack, error) {
 		if strings.Contains(lower, "os.system") || strings.Contains(lower, "subprocess") || strings.Contains(lower, "eval(") {
 			return fmt.Errorf("executable payloads are refused")
 		}
+		files = append(files, rel)
+		contents[rel] = raw
 		return nil
 	})
 	if err != nil {
-		return ChallengePack{}, err
+		return ChallengePack{}, nil, err
+	}
+	for _, name := range []string{"domain.yaml", "schema.json", "policies.yaml", "SKILL.md"} {
+		if _, ok := contents[name]; !ok {
+			return ChallengePack{}, nil, fmt.Errorf("invalid schemas: missing %s", name)
+		}
+	}
+	license := ""
+	for _, name := range []string{"LICENSE", "LICENSE.md", "LICENSE.txt"} {
+		if len(strings.TrimSpace(string(contents[name]))) > 0 {
+			license = name
+			break
+		}
+	}
+	if license == "" {
+		return ChallengePack{}, nil, fmt.Errorf("missing licenses")
 	}
 	return ChallengePack{
 		ID: filepath.Base(root), Name: filepath.Base(root), Path: root,
 		License: license, Status: "accepted", Files: files,
-	}, nil
+	}, contents, nil
+}
+
+// readWithin reads one pack file. The opened root refuses a path that leaves the
+// pack, even if the file was swapped for a link after it was listed.
+func readWithin(dir *os.Root, rel string, limit int64) ([]byte, error) {
+	file, err := dir.Open(rel)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > limit {
+		return nil, fmt.Errorf("pack exceeds size limits")
+	}
+	return raw, nil
 }
 
 // IsolatedEnv returns an environment with secrets stripped for challenge eval.

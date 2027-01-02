@@ -36,12 +36,15 @@ type Credential struct {
 }
 
 // Resolver looks up a live access token for a declared connector.
-type Resolver func(provider string, scopes []string) (Credential, error)
+// tenant and domain are the lease's bound identity; empty means the default tenant.
+type Resolver func(provider, tenant, domain string, scopes []string) (Credential, error)
 
 type lease struct {
 	id        string
 	token     string
 	provider  string
+	tenant    string
+	domain    string
 	scopes    []string
 	expires   time.Time
 	hits      []time.Time
@@ -114,6 +117,11 @@ func (b *TokenBroker) UnixPath() string {
 
 // Mint creates a 32-byte lease bound to one provider and scope set.
 func (b *TokenBroker) Mint(provider string, scopes []string, ttl time.Duration) (id, token string, err error) {
+	return b.MintFor(provider, "", "", scopes, ttl)
+}
+
+// MintFor creates a lease bound to one provider, tenant, domain, and scope set.
+func (b *TokenBroker) MintFor(provider, tenant, domain string, scopes []string, ttl time.Duration) (id, token string, err error) {
 	if b == nil {
 		return "", "", fmt.Errorf("token broker is not running")
 	}
@@ -136,6 +144,7 @@ func (b *TokenBroker) Mint(provider string, scopes []string, ttl time.Duration) 
 	id = "lease_" + hex.EncodeToString(idRaw)
 	item := &lease{
 		id: id, token: token, provider: provider,
+		tenant: strings.TrimSpace(tenant), domain: strings.TrimSpace(domain),
 		scopes: append([]string{}, scopes...), expires: time.Now().Add(ttl),
 		rateLimit: defaultRateLimit,
 	}
@@ -235,7 +244,7 @@ func (b *TokenBroker) handleToken(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "credential resolver is not configured", http.StatusServiceUnavailable)
 		return
 	}
-	cred, err := b.resolver(item.provider, item.scopes)
+	cred, err := b.resolver(item.provider, item.tenant, item.domain, item.scopes)
 	if err != nil {
 		http.Error(w, "credential unavailable", http.StatusBadGateway)
 		return

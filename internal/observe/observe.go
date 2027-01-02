@@ -94,17 +94,17 @@ func (s *Service) observe(ctx context.Context, caseID string, names []string, re
 				return model.Snapshot{}, err
 			}
 		}
-		s.rememberSubmittedEvidence(&c, records)
+		s.rememberSubmittedEvidence(&c, records, now)
 	} else {
 		if len(c.SubmittedEvidence) == 0 {
-			s.rememberSnapshotEvidence(&c)
+			s.rememberSnapshotEvidence(ctx, &c)
 		}
 		for _, name := range names {
-			if err := saveFact(s.reuseRetainedLookup(c, lookupReq(name))); err != nil {
+			if err := saveFact(s.reuseRetainedLookup(ctx, c, lookupReq(name))); err != nil {
 				return model.Snapshot{}, err
 			}
 		}
-		for name, kept := range s.retainedFactsByName(c) {
+		for name, kept := range s.retainedFactsByName(ctx, c) {
 			seen := false
 			for _, existing := range names {
 				if existing == name {

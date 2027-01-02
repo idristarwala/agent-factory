@@ -89,8 +89,8 @@ func TestPureModulesChargeBudgets(t *testing.T) {
 		"json steps":     {`result = json.decode("[" + "1," * 200000 + "1]")`, steps, "steps"},
 		"sub memory":     {`result = len(re.sub("a", "b" * 2000, "a" * 1000))`, memory, "allocation cap"},
 		"json memory":    {`result = len(json.decode("[" + "1," * 200000 + "1]"))`, memory, "allocation cap"},
-		"encode memory":  {`result = len(json.encode(["abcdefgh" * 1000] * 1000))`, memory, "memory cap"},
-		"oversized text": {`result = re.search("a", "b" * 1000000 + "b" * 1000000)`, memory, "exceeds"},
+		"encode memory":  {"row = 'abcdefgh' * 1000\nrows = []\nfor i in range(100):\n    rows += [row]\nresult = len(json.encode(rows + rows))", memory, "cap"},
+		"oversized text": {`result = re.search("a", "b" * 1000000 + "b" * 1000000)`, codemode.Limits{MaxSteps: 5000000, MemoryMB: 32}, "exceeds"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -8,7 +8,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/source"
 )
 
-func submittedFromInline(records []InlineEvidence) []model.SubmittedEvidence {
+func submittedFromInline(records []InlineEvidence, now string) []model.SubmittedEvidence {
 	out := make([]model.SubmittedEvidence, 0, len(records))
 	for _, rec := range records {
 		status := rec.Status
@@ -32,7 +32,7 @@ func submittedFromInline(records []InlineEvidence) []model.SubmittedEvidence {
 			sens = model.SensitivityInternal
 		}
 		out = append(out, model.SubmittedEvidence{
-			Name: rec.Name, Status: status, Value: value, Source: src, Sensitivity: sens, Provenance: prov,
+			Name: rec.Name, Status: status, Value: value, Source: src, Sensitivity: sens, Provenance: prov, ObservedAt: now,
 		})
 	}
 	return out
@@ -44,9 +44,24 @@ func submittedFromFacts(facts []model.Evidence) []model.SubmittedEvidence {
 		out = append(out, model.SubmittedEvidence{
 			Name: fact.Name, Status: fact.Status, Value: fact.Value, Source: fact.Source,
 			Sensitivity: fact.Sensitivity, Provenance: fact.Provenance,
+			ObservedAt: fact.ObservedAt, AvailableAt: fact.AvailableAt, EventAt: fact.EventAt,
 		})
 	}
 	return out
+}
+
+// submittedAsOf returns the submitted evidence that ctx may see. In an as-of
+// run that leaves out what was observed after the cutoff.
+func (s *Service) submittedAsOf(ctx context.Context, c model.Case) []model.SubmittedEvidence {
+	facts := make([]model.Evidence, 0, len(c.SubmittedEvidence))
+	for _, item := range c.SubmittedEvidence {
+		facts = append(facts, model.Evidence{
+			CaseID: c.ID, Name: item.Name, Status: item.Status, Value: item.Value, Source: item.Source,
+			Sensitivity: item.Sensitivity, Provenance: item.Provenance,
+			ObservedAt: item.ObservedAt, AvailableAt: item.AvailableAt, EventAt: item.EventAt,
+		})
+	}
+	return submittedFromFacts(s.Host.FilterEvidenceAsOf(ctx, facts))
 }
 
 func lookupFromSubmitted(item model.SubmittedEvidence) source.Lookup {
@@ -65,13 +80,13 @@ func lookupFromFact(fact model.Evidence) source.Lookup {
 	}
 }
 
-func (s *Service) retainedFactsByName(c model.Case) map[string]source.Lookup {
+func (s *Service) retainedFactsByName(ctx context.Context, c model.Case) map[string]source.Lookup {
 	out := map[string]source.Lookup{}
 	for _, snapID := range []string{c.SnapshotID, c.RetainedSnapshotID} {
 		if snapID == "" {
 			continue
 		}
-		facts, err := s.SnapshotFacts(snapID)
+		facts, err := s.snapshotFacts(ctx, snapID)
 		if err != nil {
 			continue
 		}
@@ -85,7 +100,7 @@ func (s *Service) retainedFactsByName(c model.Case) map[string]source.Lookup {
 			}
 		}
 	}
-	for _, item := range c.SubmittedEvidence {
+	for _, item := range s.submittedAsOf(ctx, c) {
 		current, exists := out[item.Name]
 		if !exists || (current.Status != model.EvidencePresent && item.Status == model.EvidencePresent) {
 			out[item.Name] = lookupFromSubmitted(item)
@@ -94,29 +109,29 @@ func (s *Service) retainedFactsByName(c model.Case) map[string]source.Lookup {
 	return out
 }
 
-func (s *Service) reuseRetainedLookup(c model.Case, lookup source.Lookup) source.Lookup {
+func (s *Service) reuseRetainedLookup(ctx context.Context, c model.Case, lookup source.Lookup) source.Lookup {
 	if lookup.Status != model.EvidenceUnknown {
 		return lookup
 	}
-	retained := s.retainedFactsByName(c)
+	retained := s.retainedFactsByName(ctx, c)
 	if kept, ok := retained[lookup.Name]; ok && kept.Status != model.EvidenceUnknown {
 		return kept
 	}
 	return lookup
 }
 
-func (s *Service) rememberSubmittedEvidence(c *model.Case, records []InlineEvidence) {
+func (s *Service) rememberSubmittedEvidence(c *model.Case, records []InlineEvidence, now string) {
 	if c == nil || len(records) == 0 {
 		return
 	}
-	c.SubmittedEvidence = submittedFromInline(records)
+	c.SubmittedEvidence = submittedFromInline(records, now)
 }
 
-func (s *Service) rememberSnapshotEvidence(c *model.Case) {
+func (s *Service) rememberSnapshotEvidence(ctx context.Context, c *model.Case) {
 	if c == nil || c.SnapshotID == "" {
 		return
 	}
-	facts, err := s.SnapshotFacts(c.SnapshotID)
+	facts, err := s.snapshotFacts(ctx, c.SnapshotID)
 	if err != nil || len(facts) == 0 {
 		return
 	}
@@ -150,7 +165,7 @@ func (s *Service) caseEvidenceMissing(ctx context.Context, c model.Case) (bool, 
 	for _, fact := range facts {
 		current[fact.Name] = fact
 	}
-	prior := s.retainedFactsByName(c)
+	prior := s.retainedFactsByName(ctx, c)
 	var lost []string
 	for name, kept := range prior {
 		if kept.Status != model.EvidencePresent {

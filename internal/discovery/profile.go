@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/learning"
+	"github.com/idristarwala/agent-factory/internal/source"
 )
 
 const (
@@ -144,6 +145,22 @@ func tableMaps(tables []DiscoveryTable) []map[string]any {
 			dims[dim] = vals
 		}
 		row := map[string]any{"table": table.Name, "rows": len(table.Rows), "time_column": table.Time, "slice_columns": dims, "measures": table.Measures}
+		if schema := inferredTableSchema(table); schema.Name != "" {
+			row["timestamp_column"] = schema.TimestampColumn
+			row["timestamp_known"] = schema.TimestampKnown
+			if schema.TimestampWarning != "" {
+				row["timestamp_warning"] = schema.TimestampWarning
+			}
+			row["entity_keys"] = schema.EntityKeys
+			row["entity_keys_known"] = schema.EntityKeysKnown
+			if schema.EntityKeysWarning != "" {
+				row["entity_keys_warning"] = schema.EntityKeysWarning
+			}
+			row["column_types"] = schema.Columns
+			if len(schema.Warnings) > 0 {
+				row["schema_warnings"] = schema.Warnings
+			}
+		}
 		if len(table.Rows) > 0 {
 			row["example"] = table.Rows[0]
 		}
@@ -153,6 +170,14 @@ func tableMaps(tables []DiscoveryTable) []map[string]any {
 		out = append(out, row)
 	}
 	return out
+}
+
+func inferredTableSchema(table DiscoveryTable) source.TableSchema {
+	name := table.Name
+	if name == "" {
+		name = "records"
+	}
+	return source.InferTable(name, table.Rows, nil)
 }
 
 // tableSeries shows the values of a table that holds one series, in time order,

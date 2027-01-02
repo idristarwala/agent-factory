@@ -3,12 +3,15 @@ package codemode
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 
 	"go.starlark.net/starlark"
 	"go.starlark.net/syntax"
+
+	"github.com/idristarwala/agent-factory/internal/obs"
 )
 
 const (
@@ -36,10 +39,12 @@ type evalState struct {
 	maxCalls        int
 	maxAlloc        int
 	allocated       int
+	seenLists       map[uintptr]bool
 	maxRows         int
 	stepsCharged    int
 	maxChargedSteps int
 	regexes         map[string]compiledRegex
+	outOfMemory     bool
 	mu              sync.Mutex
 }
 
@@ -87,7 +92,8 @@ func Parse(script string) error {
 
 // EvalPure runs a Starlark script with caller-supplied globals and no tool host.
 // The interpreter exposes no filesystem, network, process, eval, or call APIs.
-// Every global the script set is returned, except functions it defined.
+// Every global the script set is returned, except functions it defined. When the
+// script sets result, a helper variable that is too large to copy out is left out.
 func EvalPure(ctx context.Context, script string, vars map[string]any, limits Limits) (Result, error) {
 	limits = limits.withDefaults()
 	script = strings.TrimSpace(script)
@@ -113,11 +119,19 @@ func EvalPure(ctx context.Context, script string, vars map[string]any, limits Li
 	// multiply past the memory cap.
 	conv := newConverter(state.maxAlloc)
 	exported := map[string]any{}
-	for name, item := range globals {
-		if hiddenGlobal(name, item) {
+	names := globals.Keys()
+	if _, ok := globals["result"]; ok {
+		names = append([]string{"result"}, names...)
+	}
+	for _, name := range names {
+		item := globals[name]
+		if _, done := exported[name]; done || hiddenGlobal(name, item) {
 			continue
 		}
 		value, err := conv.convert(item, 0)
+		if _, answered := exported["result"]; answered && errors.Is(err, errValueTooLarge) {
+			continue
+		}
 		if err != nil {
 			return Result{}, err
 		}
@@ -221,7 +235,7 @@ func evalStarlark(ctx context.Context, script string, allowed []string, host Hos
 	return got, err
 }
 
-func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, host Host, limits Limits, vars map[string]any) (Result, *evalState, starlark.StringDict, error) {
+func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, host Host, limits Limits, vars map[string]any) (result Result, final *evalState, raw starlark.StringDict, err error) {
 	allow := map[string]bool{}
 	for _, name := range allowed {
 		allow[name] = true
@@ -235,8 +249,14 @@ func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, h
 		maxRows:         limits.MaxRows,
 		maxChargedSteps: limits.MaxSteps,
 	}
+	defer func() {
+		if err != nil {
+			state.countLimit(ctx, err)
+		}
+	}()
 	src := prepareStarlark(script)
 	if err := guardStarlarkAlloc(src); err != nil {
+		state.outOfMemory = true
 		return Result{}, nil, nil, fmt.Errorf("code_mode: %w", err)
 	}
 	thread := &starlark.Thread{
@@ -268,6 +288,30 @@ func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, h
 	for name, module := range pureModules(state) {
 		predeclared[name] = module
 	}
+	predeclared[codemodeMulName] = starlark.NewBuiltin(codemodeMulName, state.builtinMul)
+	predeclared[codemodeAddName] = starlark.NewBuiltin(codemodeAddName, state.builtinAdd)
+	predeclared[codemodeAppendName] = starlark.NewBuiltin(codemodeAppendName, state.builtinAppend)
+	predeclared[codemodeExtendName] = starlark.NewBuiltin(codemodeExtendName, state.builtinExtend)
+	predeclared[codemodeIAddName] = starlark.NewBuiltin(codemodeIAddName, state.builtinIAdd)
+	predeclared[codemodeModName] = starlark.NewBuiltin(codemodeModName, state.builtinMod)
+	predeclared[codemodeMethodName] = starlark.NewBuiltin(codemodeMethodName, state.builtinMethod)
+	predeclared[codemodeGetattrName] = starlark.NewBuiltin(codemodeGetattrName, state.builtinGetattr)
+	predeclared[codemodeStrName] = starlark.NewBuiltin(codemodeStrName, state.builtinStr)
+	predeclared[codemodeReprName] = starlark.NewBuiltin(codemodeReprName, state.builtinRepr)
+	predeclared[codemodeListName] = starlark.NewBuiltin(codemodeListName, state.builtinList)
+	predeclared[codemodeTupleName] = starlark.NewBuiltin(codemodeTupleName, state.builtinTuple)
+	predeclared[codemodeSortedName] = starlark.NewBuiltin(codemodeSortedName, state.builtinSorted)
+	predeclared[codemodeInvokeName] = starlark.NewBuiltin(codemodeInvokeName, state.builtinInvoke)
+	predeclared[codemodeSliceName] = starlark.NewBuiltin(codemodeSliceName, state.builtinSlice)
+	predeclared[codemodeSetName] = starlark.NewBuiltin(codemodeSetName, state.builtinSet)
+	predeclared[codemodeStoredName] = starlark.NewBuiltin(codemodeStoredName, state.builtinStored)
+	predeclared[codemodeIndexName] = starlark.NewBuiltin(codemodeIndexName, state.builtinIndexUpdate)
+	predeclared["getattr"] = starlark.NewBuiltin("getattr", state.builtinGetattr)
+	predeclared["str"] = starlark.NewBuiltin("str", state.builtinStr)
+	predeclared["repr"] = starlark.NewBuiltin("repr", state.builtinRepr)
+	predeclared["list"] = starlark.NewBuiltin("list", state.builtinList)
+	predeclared["tuple"] = starlark.NewBuiltin("tuple", state.builtinTuple)
+	predeclared["sorted"] = starlark.NewBuiltin("sorted", state.builtinSorted)
 	if host != nil && len(allowed) > 0 {
 		predeclared["call"] = starlark.NewBuiltin("call", state.builtinCall)
 	}
@@ -282,7 +326,7 @@ func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, h
 		}
 	}
 	opts := starlarkFileOptions()
-	globals, err := starlark.ExecFileOptions(opts, thread, "code_mode.star", src, predeclared)
+	globals, err := execGuardedStarlark(opts, thread, src, predeclared)
 	if err != nil {
 		if ctx.Err() != nil {
 			return Result{}, nil, nil, fmt.Errorf("code_mode timeout: %w", ctx.Err())
@@ -434,6 +478,21 @@ func (s *evalState) builtinCall(_ *starlark.Thread, _ *starlark.Builtin, args st
 	return toStarlark(value)
 }
 
+// countLimit records which sandbox limit ended a script, if one did.
+func (s *evalState) countLimit(ctx context.Context, err error) {
+	s.mu.Lock()
+	outOfMemory := s.outOfMemory
+	s.mu.Unlock()
+	switch {
+	case outOfMemory:
+		obs.IncSandboxLimit(obs.SandboxStarlark, obs.SandboxMemory)
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		obs.IncSandboxLimit(obs.SandboxStarlark, obs.SandboxTimeout)
+	case strings.HasSuffix(err.Error(), fmt.Sprintf("exceeded %d steps", s.maxChargedSteps)), strings.Contains(err.Error(), "exceeded analytics step budget"):
+		obs.IncSandboxLimit(obs.SandboxStarlark, obs.SandboxSteps)
+	}
+}
+
 func (s *evalState) account(value any) error {
 	raw, err := json.Marshal(value)
 	if err != nil {
@@ -443,6 +502,7 @@ func (s *evalState) account(value any) error {
 	defer s.mu.Unlock()
 	s.allocated += len(raw)
 	if s.maxAlloc > 0 && s.allocated > s.maxAlloc {
+		s.outOfMemory = true
 		return fmt.Errorf("code_mode exceeded %d MB allocation cap", s.maxAlloc/(1024*1024))
 	}
 	return nil

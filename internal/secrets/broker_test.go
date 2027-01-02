@@ -13,7 +13,10 @@ import (
 )
 
 func TestTokenBrokerLeaseLifecycle(t *testing.T) {
-	broker, err := StartBroker(func(provider string, scopes []string) (Credential, error) {
+	broker, err := StartBroker(func(provider, tenant, domain string, scopes []string) (Credential, error) {
+		_ = tenant
+		_ = domain
+		_ = scopes
 		return Credential{AccessToken: "short-lived-" + provider, ExpiresIn: 60}, nil
 	})
 	if err != nil {
@@ -61,6 +64,37 @@ func TestTokenBrokerLeaseLifecycle(t *testing.T) {
 		t.Fatalf("revoked status %d", revoked.StatusCode)
 	}
 	_ = revoked.Body.Close()
+}
+
+func TestTokenBrokerMintForPassesTenantAndDomain(t *testing.T) {
+	var gotTenant, gotDomain string
+	broker, err := StartBroker(func(provider, tenant, domain string, scopes []string) (Credential, error) {
+		gotTenant, gotDomain = tenant, domain
+		_ = scopes
+		return Credential{AccessToken: provider + "/" + tenant + "/" + domain, ExpiresIn: 60}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = broker.Close() })
+
+	_, token, err := broker.MintFor("warehouse", "acme", "shop", []string{"read"}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok := postToken(t, broker.URL(), token, "warehouse", []string{"read"})
+	if ok.StatusCode != 200 {
+		t.Fatalf("status %d", ok.StatusCode)
+	}
+	var body map[string]any
+	_ = json.NewDecoder(ok.Body).Decode(&body)
+	_ = ok.Body.Close()
+	if gotTenant != "acme" || gotDomain != "shop" {
+		t.Fatalf("resolver tenant=%q domain=%q", gotTenant, gotDomain)
+	}
+	if body["access_token"] != "warehouse/acme/shop" {
+		t.Fatalf("body %#v", body)
+	}
 }
 
 func TestSanitizeEnvDropsRefreshTokens(t *testing.T) {

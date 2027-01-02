@@ -15,12 +15,14 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/checks"
 	"github.com/idristarwala/agent-factory/internal/clock"
+	"github.com/idristarwala/agent-factory/internal/discovery"
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/done"
 	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/governance"
 	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/investigate"
 	"github.com/idristarwala/agent-factory/internal/lessons"
 	"github.com/idristarwala/agent-factory/internal/mcp"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -44,8 +46,10 @@ type Factory struct {
 	// designMu is held only while a saved swarm design is read and written back.
 	designMu *sync.Mutex
 	// build is the budget a steward build's throwaway factory pays from.
-	build              *steward.Budget
-	Store              *store.Store
+	build *steward.Budget
+	Store *store.Store
+	// WithoutSkills loads domains without their SKILL.md, for skill ablation runs.
+	WithoutSkills      bool
 	Provider           providers.Provider
 	Roles              providers.RoleSet
 	Clock              clock.Clock
@@ -86,6 +90,8 @@ type Factory struct {
 	loopMu             *sync.Mutex
 	investMu           *sync.Mutex
 	investCancel       map[string]context.CancelFunc
+	investLoops        map[string]*discovery.Loop
+	investBudget       map[string]*investigate.Budget
 	swarmMu            *sync.Mutex
 	ReplicationScorer  func(ReplicationRequest) model.ReplicationRun
 	lessonsMu          *sync.Mutex
@@ -278,6 +284,8 @@ func openWith(st *store.Store, provider providers.Provider, clk clock.Clock) (*F
 		mcpSess: map[string]*mcpSession{}, boardSubs: map[string][]chan model.CaseBoardMessage{},
 		tokenSinks: map[string]providers.TokenHandler{}, runtimeReady: map[string]bool{},
 		investCancel: map[string]context.CancelFunc{},
+		investBudget: map[string]*investigate.Budget{},
+		investLoops:  map[string]*discovery.Loop{},
 		ruleMu:       &sync.Mutex{}, designMu: &sync.Mutex{},
 		mcpMu: &sync.Mutex{}, mu: &sync.RWMutex{}, boardMu: &sync.Mutex{}, tokenMu: &sync.Mutex{}, loopMu: &sync.Mutex{},
 		lessonsMu: &sync.Mutex{}, lessonsState: lessons.NewState(),
@@ -318,6 +326,9 @@ func (f *Factory) WithTenant(ctx context.Context) *Factory {
 	if f.Store != nil {
 		clone.Store = f.Store.For(ctx)
 	}
+	if local, ok := f.Streams.(*streams.Local); ok {
+		clone.Streams = local.For(ctx)
+	}
 	return &clone
 }
 
@@ -335,6 +346,9 @@ func (f *Factory) shareRuntimeMaps() {
 		}
 		if f.CustomSources == nil {
 			f.CustomSources = map[string]source.Source{}
+		}
+		if f.investLoops == nil {
+			f.investLoops = map[string]*discovery.Loop{}
 		}
 		if f.Declaratives == nil {
 			f.Declaratives = map[string]*source.Declarative{}
@@ -364,6 +378,9 @@ func (f *Factory) shareRuntimeMaps() {
 		f.investMu.Lock()
 		if f.investCancel == nil {
 			f.investCancel = map[string]context.CancelFunc{}
+		}
+		if f.investBudget == nil {
+			f.investBudget = map[string]*investigate.Budget{}
 		}
 		f.investMu.Unlock()
 	}
@@ -533,6 +550,9 @@ func (f *Factory) save(kind string, id string, obj any) error {
 			obj = d
 		}
 	}
+	if kind == "investigation_run" || kind == "dataset_snapshot" {
+		obj = redact.PersonalValue(obj)
+	}
 	return f.Store.Put(kind, id, obj)
 }
 
@@ -561,6 +581,11 @@ func (f *Factory) event(kind string, body map[string]any) {
 	safe, _ := redact.Value(body).(map[string]any)
 	if safe == nil {
 		safe = map[string]any{}
+	}
+	if strings.HasPrefix(kind, "discovery_") || strings.HasPrefix(kind, "investigation_") {
+		if personal, ok := redact.PersonalValue(safe).(map[string]any); ok {
+			safe = personal
+		}
 	}
 	_ = f.Store.AppendEvent(f.Clock.NowISO(), kind, safe)
 	if !streamsDisabled() {
@@ -651,7 +676,7 @@ func (f *Factory) getLesson(id string) (model.Lesson, error) {
 
 func (f *Factory) RegisterPerson(p model.Person) error {
 	f.mu.Lock()
-	f.People[p.ID] = p
+	f.People[f.mapKey(p.ID)] = p
 	f.mu.Unlock()
 	return f.save("person", p.ID, p)
 }
@@ -661,20 +686,22 @@ func (f *Factory) RegisterSource(domainID string, src source.Source) {
 	if f.CustomSources == nil {
 		f.CustomSources = map[string]source.Source{}
 	}
-	f.CustomSources[domainID] = src
-	f.Sources[domainID] = source.Bind(src, f.Declaratives[domainID])
+	key := f.mapKey(domainID)
+	f.CustomSources[key] = src
+	f.Sources[key] = source.Bind(src, f.Declaratives[key])
 	f.mu.Unlock()
 }
 func (f *Factory) RegisterTarget(name string, t target.Target) {
 	f.mu.Lock()
-	f.Targets[name] = t
+	f.Targets[f.mapKey(name)] = t
 	f.mu.Unlock()
 }
 
 func (f *Factory) UnregisterTarget(name string) {
 	f.mu.Lock()
-	item := f.Targets[name]
-	delete(f.Targets, name)
+	key := f.mapKey(name)
+	item := f.Targets[key]
+	delete(f.Targets, key)
 	f.mu.Unlock()
 	closeTarget(item)
 }
@@ -683,7 +710,11 @@ func (f *Factory) ListTargetNames() []string {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	names := make([]string, 0, len(f.Targets))
-	for name := range f.Targets {
+	for key := range f.Targets {
+		if !f.ownsMapKey(key) {
+			continue
+		}
+		_, name := splitTenantMapKey(key)
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -693,24 +724,24 @@ func (f *Factory) ListTargetNames() []string {
 func (f *Factory) sourceFor(domainID string) source.Source {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
-	return f.Sources[domainID]
+	return f.Sources[f.mapKey(domainID)]
 }
 
 func (f *Factory) targetFor(name string) target.Target {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
-	return f.Targets[name]
+	return f.Targets[f.mapKey(name)]
 }
 
 func (f *Factory) loadedDomain(id string) LoadedDomain {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
-	return f.Domains[id]
+	return f.Domains[f.mapKey(id)]
 }
 
 func (f *Factory) person(id string) (model.Person, error) {
 	f.mu.RLock()
-	if p, ok := f.People[id]; ok {
+	if p, ok := f.People[f.mapKey(id)]; ok {
 		f.mu.RUnlock()
 		return p, nil
 	}
@@ -722,7 +753,7 @@ func (f *Factory) person(id string) (model.Person, error) {
 	p, err := decode[model.Person](raw)
 	if err == nil {
 		f.mu.Lock()
-		f.People[id] = p
+		f.People[f.mapKey(id)] = p
 		f.mu.Unlock()
 	}
 	return p, err
@@ -793,7 +824,7 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 			return model.Domain{}, model.Configuration{}, err
 		}
 	}
-	if len(in.AllowedAnswers) == 0 && len(in.AnswerFields) == 0 {
+	if len(in.AllowedAnswers) == 0 && len(in.AnswerFields) == 0 && !investigate.IsInvestigationTask(in.PatternVocab.Tasks) {
 		return model.Domain{}, model.Configuration{}, f.refuse("Define", "allowed_answers or answer_fields is required")
 	}
 	if err := checks.ValidateAll(in.Checks); err != nil {
@@ -1106,6 +1137,10 @@ func (f *Factory) newConfiguration(d model.Domain, parent *model.Configuration, 
 	if d.Skill != "" {
 		instructions += "\n" + d.Skill
 	}
+	arbiterModel := providers.ModelOf(f.ProviderFor(providers.RoleArbiter))
+	if modelID := strings.TrimSpace(d.Arbiter.Model); modelID != "" {
+		arbiterModel = modelID
+	}
 	return model.Configuration{
 		ID: ids.New("cfg"), DomainID: d.ID, Version: version, Goal: d.Goal, Instructions: instructions,
 		Models: map[string]any{
@@ -1113,6 +1148,7 @@ func (f *Factory) newConfiguration(d model.Domain, parent *model.Configuration, 
 			"worker":   providers.ModelOf(f.ProviderFor(providers.RoleWorker)),
 			"steward":  providers.ModelOf(f.ProviderFor(providers.RoleSteward)),
 			"judge":    providers.ModelOf(f.ProviderFor(providers.RoleJudge)),
+			"arbiter":  arbiterModel,
 		}, Tools: append([]string{}, d.AllowedActions...),
 		Checks: checks, Team: configurationTeam(d), ActiveLessonIDs: append([]string{}, lessons...),
 		PackID: d.PackID, PackVersion: d.PackVersion, CreatedAt: f.Clock.NowISO(), ParentID: parentID,
@@ -1175,6 +1211,7 @@ func (f *Factory) LoadDomainDefinitionAs(callerID string, loaded *domains.Domain
 	if loaded == nil {
 		return model.Domain{}, model.Configuration{}, f.refuse("Define", "domain definition is required")
 	}
+	domains.FillInvestigationDefaults(loaded)
 	if loaded.ID == "" || loaded.Goal == "" || loaded.CaseDefinition == "" {
 		return model.Domain{}, model.Configuration{}, fmt.Errorf("domain manifest is missing id, goal, or case_definition")
 	}
@@ -1184,7 +1221,7 @@ func (f *Factory) LoadDomainDefinitionAs(callerID string, loaded *domains.Domain
 	if err := model.CheckSpending(loaded.SpendingLimit, loaded.UnlimitedSpending); err != nil {
 		return model.Domain{}, model.Configuration{}, err
 	}
-	if len(loaded.AllowedAnswers) == 0 && len(loaded.AnswerFields) == 0 {
+	if len(loaded.AllowedAnswers) == 0 && len(loaded.AnswerFields) == 0 && !investigate.IsInvestigationTask(loaded.PatternVocab.Tasks) {
 		return model.Domain{}, model.Configuration{}, fmt.Errorf("allowed_answers or answer_fields is required")
 	}
 	if strings.TrimSpace(loaded.Skill) == "" {
@@ -1203,6 +1240,7 @@ func (f *Factory) LoadDomainDefinitionFromAPI(callerID string, loaded *domains.D
 	if loaded == nil {
 		return model.Domain{}, model.Configuration{}, f.refuse("Define", "domain definition is required")
 	}
+	domains.FillInvestigationDefaults(loaded)
 	if loaded.ID == "" || loaded.Goal == "" || loaded.CaseDefinition == "" {
 		return model.Domain{}, model.Configuration{}, fmt.Errorf("domain manifest is missing id, goal, or case_definition")
 	}
@@ -1212,7 +1250,7 @@ func (f *Factory) LoadDomainDefinitionFromAPI(callerID string, loaded *domains.D
 	if err := model.CheckSpending(loaded.SpendingLimit, loaded.UnlimitedSpending); err != nil {
 		return model.Domain{}, model.Configuration{}, err
 	}
-	if len(loaded.AllowedAnswers) == 0 && len(loaded.AnswerFields) == 0 {
+	if len(loaded.AllowedAnswers) == 0 && len(loaded.AnswerFields) == 0 && !investigate.IsInvestigationTask(loaded.PatternVocab.Tasks) {
 		return model.Domain{}, model.Configuration{}, fmt.Errorf("allowed_answers or answer_fields is required")
 	}
 	if strings.TrimSpace(loaded.Skill) == "" {
@@ -1230,6 +1268,11 @@ func (f *Factory) LoadDomainDefinitionFromAPI(callerID string, loaded *domains.D
 func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people []model.Person, fromHTTP bool) (model.Domain, model.Configuration, error) {
 	if fromHTTP && len(loaded.ActionTargets) > 0 {
 		return model.Domain{}, model.Configuration{}, f.refuse("Define", "HTTP API cannot configure action targets; use operator serve flags or a targets config file")
+	}
+	if f.WithoutSkills {
+		stripped := *loaded
+		stripped.Skill = ""
+		loaded = &stripped
 	}
 	if len(people) == 0 {
 		auths := []string{"owner"}
@@ -1292,7 +1335,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		return d, cfg, err
 	}
 	f.mu.Lock()
-	f.Domains[d.ID] = LoadedDomain{
+	f.Domains[f.mapKey(d.ID)] = LoadedDomain{
 		ID: loaded.ID, Version: loaded.Version, Hash: loaded.Hash, Skill: loaded.Skill, Rules: loaded.OfflineRules,
 		MCP: loaded.MCP, Dir: loaded.Dir, MaxToolSteps: loaded.MaxToolSteps, MaxTurns: loaded.MaxTurns,
 		MCPReadOnly: loaded.MCPReadOnly, MutatingTools: loaded.MutatingTools, ReadOnlyTools: loaded.ReadOnlyTools,

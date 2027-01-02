@@ -273,6 +273,7 @@ func materialize(merged *mergedPack) (*Domain, error) {
 	if err := json.Unmarshal(encoded, &d); err != nil {
 		return nil, fmt.Errorf("merged domain: %w", err)
 	}
+	FillInvestigationDefaults(&d)
 	if err := validateLoaded(&d); err != nil {
 		return nil, err
 	}

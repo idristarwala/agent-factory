@@ -17,6 +17,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/store"
 )
 
 func (f *Factory) UpsertTrigger(actorID string, tr model.InboundTrigger) (model.InboundTrigger, error) {
@@ -141,6 +142,14 @@ func (f *Factory) IngestWebhook(domainID, triggerID, signature, timestamp, idemp
 }
 
 func (f *Factory) IngestWebhookContext(ctx context.Context, domainID, triggerID, signature, timestamp, idempotencyKey string, body []byte) (model.TriggerRun, error) {
+	if tenant, ok, findErr := f.Store.FindTriggerTenant(domainID, triggerID); findErr != nil {
+		return model.TriggerRun{}, findErr
+	} else if ok {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		f = f.WithTenant(store.WithTenant(ctx, tenant))
+	}
 	tr, err := f.Store.GetTrigger(triggerID)
 	if err != nil {
 		return model.TriggerRun{}, err
@@ -288,7 +297,7 @@ func (f *Factory) StartScheduler(stop <-chan struct{}) *sync.WaitGroup {
 		defer wg.Done()
 		defer ticker.Stop()
 		defer heartbeat.Stop()
-		defer func() { _ = f.Store.ReleaseLease(schedulerLeaseName, holder) }()
+		defer func() { _ = f.Store.ReleaseLease(schedulerLeaseName, holder, fence) }()
 		// Learning makes slow model calls, so it runs beside the lease heartbeat.
 		learnCtx, stopLearning := context.WithCancel(context.Background())
 		var learning atomic.Bool

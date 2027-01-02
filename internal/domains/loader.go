@@ -462,6 +462,7 @@ func loadStandalone(pack *packFiles) (*Domain, error) {
 	}
 	// Policies come first so that the limits they set are checked too.
 	applyPolicyLimits(manifest, pack.Policies)
+	FillInvestigationDefaults(manifest)
 	if err := validateLoaded(manifest); err != nil {
 		return nil, err
 	}
@@ -506,7 +507,7 @@ func validateLoaded(d *Domain) error {
 	if err := model.CheckSpending(d.SpendingLimit, d.UnlimitedSpending); err != nil {
 		return err
 	}
-	if len(d.AllowedAnswers) == 0 && len(d.AnswerFields) == 0 {
+	if len(d.AllowedAnswers) == 0 && len(d.AnswerFields) == 0 && !investigationTask(d.PatternVocab.Tasks) {
 		return fmt.Errorf("allowed_answers or answer_fields is required")
 	}
 	return ValidateDefinition(d)
@@ -985,8 +986,8 @@ func validatePatternVocab(d *Domain) error {
 		seen[name] = true
 	}
 	for _, name := range d.PatternVocab.Tools {
-		if !slices.Contains(forecast.ToolNames(), name) {
-			return fmt.Errorf("pattern_vocab.tools: %q is not a forecasting tool", name)
+		if !slices.Contains(forecast.ToolNames(), name) && !investigationTool(name) {
+			return fmt.Errorf("pattern_vocab.tools: %q is not a forecasting or investigation tool", name)
 		}
 	}
 	for _, det := range d.PatternVocab.Detectors {

@@ -1,6 +1,7 @@
 package codemode
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 
@@ -24,6 +25,10 @@ type converter struct {
 	active    map[uintptr]bool
 }
 
+// errValueTooLarge means that a value needs more than the memory cap once every
+// shared part of it is copied out.
+var errValueTooLarge = errors.New("code_mode value exceeds the memory cap")
+
 func newConverter(maxBytes int) *converter {
 	if maxBytes <= 0 {
 		maxBytes = DefaultMemoryMB * 1024 * 1024
@@ -40,7 +45,7 @@ func (s *evalState) fromStarlark(v starlark.Value) (any, error) {
 func (c *converter) charge(n int) error {
 	c.remaining -= n
 	if c.remaining < 0 {
-		return fmt.Errorf("code_mode value exceeds the memory cap")
+		return errValueTooLarge
 	}
 	return nil
 }

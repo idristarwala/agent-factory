@@ -262,6 +262,17 @@ func (h *fakeHost) NamedForecastTools(d model.Domain, names []string) []Register
 	return nil
 }
 
+func (h *fakeHost) InvestigationBuiltinTools(model.Domain) []RegisteredTool { return nil }
+func (h *fakeHost) NamedInvestigationTools(model.Domain, []string) []RegisteredTool {
+	return nil
+}
+func (h *fakeHost) HandleInvestigationTool(context.Context, model.Case, model.Domain, string, map[string]any) (any, bool, error) {
+	return nil, false, nil
+}
+func (h *fakeHost) StartDatasetInvestigation(context.Context, string, string) (model.InvestigationRun, error) {
+	return model.InvestigationRun{}, nil
+}
+
 func (h *fakeHost) AdvertiseTools(tools []RegisteredTool) []providers.ToolDef {
 	return nil
 }
@@ -305,7 +316,7 @@ func (h *fakeHost) HandleWikiTool(c model.Case, d model.Domain, name string, arg
 	return nil, false, nil
 }
 
-func (h *fakeHost) CallAddonHTTPTool(d model.Domain, name string, args map[string]any) (any, error) {
+func (h *fakeHost) CallAddonHTTPTool(ctx context.Context, d model.Domain, name string, args map[string]any) (any, error) {
 	return nil, nil
 }
 

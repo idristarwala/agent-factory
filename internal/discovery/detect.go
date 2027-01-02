@@ -323,12 +323,18 @@ func holdoutSupportsFound(p Pattern, holdout []map[string]any, found []Pattern) 
 			continue
 		}
 		if sliceContains(hit.Slice, p.Slice) || sliceContains(p.Slice, hit.Slice) {
-			if p.Effect == 0 || hit.Effect == 0 || (p.Effect > 0) == (hit.Effect > 0) {
-				return hit.PValue <= learning.DefaultAlpha || hit.Support >= 2
+			if !queryHitSignificant(hit) {
+				continue
+			}
+			if p.Effect != 0 && hit.Effect != 0 && (p.Effect > 0) != (hit.Effect > 0) {
+				continue
+			}
+			if holdoutFindingConfirms(p, holdout) {
+				return true
 			}
 		}
 	}
-	if HoldoutEffectAgrees(p, holdout) {
+	if holdoutFindingConfirms(p, holdout) {
 		return true
 	}
 	matched := 0
@@ -388,19 +394,22 @@ func HoldoutEffectAgrees(p Pattern, holdout []map[string]any) bool {
 	if len(in) < 2 {
 		return false
 	}
-	if len(out) < 1 {
-		return len(in) >= 8
+	if p.LevelShift || len(out) < 2 {
+		return levelShiftHoldoutConfirms(p, holdout)
 	}
 	// Two ordinary averages always differ a little, and half the time in the right
 	// direction. The difference must be significant and large enough to matter.
-	if len(out) >= 2 && (learning.WelchTTest(in, out) > learning.DefaultAlpha || !learning.PassesEffectSize(in, out, learning.DefaultEffectD, learning.DefaultCliff)) {
+	if learning.WelchTTest(in, out) > learning.DefaultAlpha || !learning.PassesEffectSize(in, out, learning.DefaultEffectD, learning.DefaultCliff) {
 		return false
 	}
 	effect := meanOf(in) - meanOf(out)
-	if p.Effect == 0 {
-		return abs(effect) > 0
+	if effect == 0 {
+		return false
 	}
-	return (effect > 0) == (p.Effect > 0) && abs(effect) > 0
+	if p.Effect != 0 && (effect > 0) != (p.Effect > 0) {
+		return false
+	}
+	return true
 }
 
 func holdoutHasField(holdout []map[string]any, field string) bool {
