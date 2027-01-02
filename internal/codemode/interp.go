@@ -231,6 +231,18 @@ func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, h
 	predeclared[codemodeIAddName] = starlark.NewBuiltin(codemodeIAddName, state.builtinIAdd)
 	predeclared[codemodeModName] = starlark.NewBuiltin(codemodeModName, state.builtinMod)
 	predeclared[codemodeMethodName] = starlark.NewBuiltin(codemodeMethodName, state.builtinMethod)
+	predeclared[codemodeGetattrName] = starlark.NewBuiltin(codemodeGetattrName, state.builtinGetattr)
+	predeclared[codemodeStrName] = starlark.NewBuiltin(codemodeStrName, state.builtinStr)
+	predeclared[codemodeReprName] = starlark.NewBuiltin(codemodeReprName, state.builtinRepr)
+	predeclared[codemodeListName] = starlark.NewBuiltin(codemodeListName, state.builtinList)
+	predeclared[codemodeTupleName] = starlark.NewBuiltin(codemodeTupleName, state.builtinTuple)
+	predeclared[codemodeSortedName] = starlark.NewBuiltin(codemodeSortedName, state.builtinSorted)
+	predeclared["getattr"] = starlark.NewBuiltin("getattr", state.builtinGetattr)
+	predeclared["str"] = starlark.NewBuiltin("str", state.builtinStr)
+	predeclared["repr"] = starlark.NewBuiltin("repr", state.builtinRepr)
+	predeclared["list"] = starlark.NewBuiltin("list", state.builtinList)
+	predeclared["tuple"] = starlark.NewBuiltin("tuple", state.builtinTuple)
+	predeclared["sorted"] = starlark.NewBuiltin("sorted", state.builtinSorted)
 	if vars == nil {
 		predeclared["call"] = starlark.NewBuiltin("call", state.builtinCall)
 	}

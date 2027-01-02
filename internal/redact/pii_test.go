@@ -61,11 +61,32 @@ func TestPersonalValueMasksNamesAndKeepsChannelCounts(t *testing.T) {
 		"store_address":         "warehouse dock",
 		"by_channel":            map[string]any{"mobile": 42, "email": 12},
 		"evidence":              map[string]any{"name": "customer_name", "value": "Ada Lovelace"},
+		"cust_name":             "Ada Lovelace",
+		"passenger_name":        "Grace Hopper",
+		"loyaltyid":             "LOY-1",
+		"cardnumber":            "4111111111111111",
+		"email_open_rate":       0.42,
+		"mobile_sessions":       18,
+		"phone_orders":          7,
+		"email_sent":            11,
+		"email_campaign":        "spring",
+		"phone_model":           "pixel",
+		"loyalty_tier":          "gold",
+		"street_count":          4,
+		"order_id":              int64(9007199254740993),
 	}).(map[string]any)
-	for _, key := range []string{"customerName", "Customer Fname", "Customer Lname", "Customer Street", "guest_name", "customer_phone_number", "emails", "loyalty_id"} {
+	for _, key := range []string{"customerName", "Customer Fname", "Customer Lname", "Customer Street", "guest_name", "customer_phone_number", "emails", "loyalty_id", "cust_name", "passenger_name", "loyaltyid", "cardnumber"} {
 		if got[key] != "[redacted]" {
 			t.Fatalf("%s=%#v", key, got[key])
 		}
+	}
+	for _, key := range []string{"email_open_rate", "mobile_sessions", "phone_orders", "email_sent", "email_campaign", "phone_model", "loyalty_tier", "street_count"} {
+		if got[key] == "[redacted]" {
+			t.Fatalf("business column %s was hidden: %#v", key, got[key])
+		}
+	}
+	if got["order_id"] != int64(9007199254740993) {
+		t.Fatalf("large integer changed: %#v", got["order_id"])
 	}
 	if got["store_id"] != "S2" || got["sku"] != "SKU-G1" || got["ip_address"] != "10.0.0.8" || got["store_address"] != "warehouse dock" {
 		t.Fatalf("analytical fields changed: %#v", got)

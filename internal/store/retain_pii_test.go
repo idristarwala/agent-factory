@@ -19,7 +19,7 @@ func TestRetainArchiveMasksPersonalData(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	email := "archive.person@example.com"
 	if err := st.AppendEvent("2020-01-01T00:00:00.000000000Z", "investigation_completed", map[string]any{
-		"customer_email": email, "sales_qty": 4,
+		"customer_email": email, "sales_qty": 4, "order_id": int64(9007199254740993),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -55,5 +55,8 @@ func TestRetainArchiveMasksPersonalData(t *testing.T) {
 	}
 	if !strings.Contains(string(body), "sales_qty") {
 		t.Fatalf("archive lost analytical fields: %s", body)
+	}
+	if !strings.Contains(string(body), "9007199254740993") {
+		t.Fatalf("archive lost exact integer: %s", body)
 	}
 }

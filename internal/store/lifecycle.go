@@ -402,13 +402,11 @@ func redactArchiveItem(item map[string]any) map[string]any {
 	for _, key := range []string{"body", "payload", "result"} {
 		switch raw := item[key].(type) {
 		case json.RawMessage:
-			var decoded any
-			if json.Unmarshal(raw, &decoded) == nil {
+			if decoded, err := redact.DecodeJSON(raw); err == nil {
 				item[key] = decoded
 			}
 		case string:
-			var decoded any
-			if json.Unmarshal([]byte(raw), &decoded) == nil {
+			if decoded, err := redact.DecodeJSON([]byte(raw)); err == nil {
 				item[key] = decoded
 			}
 		}

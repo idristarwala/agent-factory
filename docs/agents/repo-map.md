@@ -12,7 +12,7 @@ Read this when you need more than the short map in `AGENTS.md`.
 - `internal/governance` — trust ladder, arbiter, approvals, rules, critic reviews, quorum, and standing permissions. It does not import `internal/engine`. The engine supplies store, clock, model routing, and throwaway rule scoring. The pack guard scans that folder for pack ids and pack-unique names.
 - `internal/steward` — BuildSwarm, ImproveSwarm, the build spending budget, unseen practice cases, and past-answer checks. The engine still tries designs in throwaway factories and adopts the result.
 - `internal/scorecard` — Prove It scorecard build, CSV and Markdown rendering, publication scans, and directory verification. It does not import `internal/engine`
-- `internal/codemode` — in-process Starlark CodeMode evaluator with gas, allocation, and timeout caps. Runtime-sized repeats and list growth count against `MemoryMB`.
+- `internal/codemode` — in-process Starlark CodeMode evaluator with gas, allocation, and timeout caps. Runtime-sized repeats, copies, and converted values count against `MemoryMB`.
 - `internal/streams` — Durable Streams backend (local SQLite/PostgreSQL by default, optional HTTP adapter)
 - `internal/store` — SQLite WAL and PostgreSQL, with tenant-scoped queries and indexed `lesson_usage`. Files are named by topic, such as `wiki.go` and `outcome_audit.go`.
 - `internal/providers` — OpenAI, Anthropic, Gemini, xAI, OpenAI-compatible, offline; strict `json_schema`, token streaming, fallback chains, and the USD pricing catalog

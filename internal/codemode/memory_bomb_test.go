@@ -71,6 +71,38 @@ func TestStarlarkReplaceUpperAndFormatRespectMemoryCap(t *testing.T) {
 	}
 }
 
+func TestStarlarkJoinFormatAndPercentEstimateRepeatedGrowth(t *testing.T) {
+	limits := codemode.Limits{Timeout: 3 * time.Second, MemoryMB: 8, MaxSteps: 200000}
+	cases := []string{
+		"s = 'x' * 100000\nresult = s.join(['a'] * 1000)",
+		"s = 'x' * 100000\nresult = ('{0}' * 1000).format(s)",
+		"s = 'x' * 100000\nresult = ('%(a)s' * 1000) % {'a': s}",
+	}
+	for _, script := range cases {
+		_, err := codemode.EvalPure(context.Background(), script, nil, limits)
+		if err == nil {
+			t.Fatalf("expected memory cap for %q", script)
+		}
+	}
+}
+
+func TestStarlarkCopiesAndConvertedBuiltinsRespectMemoryCap(t *testing.T) {
+	limits := codemode.Limits{Timeout: 3 * time.Second, MemoryMB: 8, MaxSteps: 200000}
+	cases := []string{
+		"s = 'x' * 100000\nresult = [s + 'y' for i in range(300)]",
+		"s = 'x' * 100000\nresult = [str([s]) for i in range(300)]",
+		"s = 'x' * 100000\ng = s.replace\nresult = [g('x', 'y') for i in range(300)]",
+		"s = 'x' * 100000\ng = getattr(s, 'upper')\nresult = [g() for i in range(300)]",
+		"result = list(range(3000000))",
+	}
+	for _, script := range cases {
+		_, err := codemode.EvalPure(context.Background(), script, nil, limits)
+		if err == nil {
+			t.Fatalf("expected memory cap for %q", script)
+		}
+	}
+}
+
 func fmtLen(v any) int {
 	switch n := v.(type) {
 	case int:

@@ -9,13 +9,19 @@ import (
 )
 
 const (
-	codemodeMulName    = "__codemode_mul"
-	codemodeAddName    = "__codemode_add"
-	codemodeAppendName = "__codemode_append"
-	codemodeExtendName = "__codemode_extend"
-	codemodeIAddName   = "__codemode_iadd"
-	codemodeModName    = "__codemode_mod"
-	codemodeMethodName = "__codemode_method"
+	codemodeMulName     = "__codemode_mul"
+	codemodeAddName     = "__codemode_add"
+	codemodeAppendName  = "__codemode_append"
+	codemodeExtendName  = "__codemode_extend"
+	codemodeIAddName    = "__codemode_iadd"
+	codemodeModName     = "__codemode_mod"
+	codemodeMethodName  = "__codemode_method"
+	codemodeGetattrName = "__codemode_getattr"
+	codemodeStrName     = "__codemode_str"
+	codemodeReprName    = "__codemode_repr"
+	codemodeListName    = "__codemode_list"
+	codemodeTupleName   = "__codemode_tuple"
+	codemodeSortedName  = "__codemode_sorted"
 )
 
 var guardedStringMethods = map[string]bool{
@@ -121,6 +127,22 @@ func rewriteExpr(expr syntax.Expr) syntax.Expr {
 		for i, arg := range e.Args {
 			e.Args[i] = rewriteExpr(arg)
 		}
+		if ident, ok := e.Fn.(*syntax.Ident); ok {
+			switch ident.Name {
+			case "getattr":
+				ident.Name = codemodeGetattrName
+			case "str":
+				ident.Name = codemodeStrName
+			case "repr":
+				ident.Name = codemodeReprName
+			case "list":
+				ident.Name = codemodeListName
+			case "tuple":
+				ident.Name = codemodeTupleName
+			case "sorted":
+				ident.Name = codemodeSortedName
+			}
+		}
 		if dot, ok := e.Fn.(*syntax.DotExpr); ok && dot.Name != nil {
 			switch dot.Name.Name {
 			case "append":
@@ -129,7 +151,7 @@ func rewriteExpr(expr syntax.Expr) syntax.Expr {
 				return callBuiltinArgs(codemodeExtendName, append([]syntax.Expr{dot.X}, e.Args...), e.Lparen)
 			}
 			if guardedStringMethods[dot.Name.Name] {
-				args := []syntax.Expr{dot.X, &syntax.Literal{Token: syntax.STRING, Raw: `"` + dot.Name.Name + `"`, Value: dot.Name.Name}}
+				args := []syntax.Expr{dot.X, stringLiteral(dot.Name.Name)}
 				args = append(args, e.Args...)
 				return callBuiltinArgs(codemodeMethodName, args, e.Lparen)
 			}
@@ -143,6 +165,10 @@ func rewriteExpr(expr syntax.Expr) syntax.Expr {
 		}
 	case *syntax.DotExpr:
 		e.X = rewriteExpr(e.X)
+		if e.Name != nil && guardedAttr(e.Name.Name) {
+			return callBuiltinArgs(codemodeGetattrName, []syntax.Expr{e.X, stringLiteral(e.Name.Name)}, e.Dot)
+		}
+		return e
 	case *syntax.IndexExpr:
 		e.X = rewriteExpr(e.X)
 		e.Y = rewriteExpr(e.Y)
@@ -188,6 +214,14 @@ func rewriteExpr(expr syntax.Expr) syntax.Expr {
 		e.Body = rewriteExpr(e.Body)
 	}
 	return expr
+}
+
+func guardedAttr(name string) bool {
+	return name == "append" || name == "extend" || guardedStringMethods[name]
+}
+
+func stringLiteral(value string) syntax.Expr {
+	return &syntax.Literal{Token: syntax.STRING, Raw: `"` + value + `"`, Value: value}
 }
 
 func callBuiltin(name string, x, y syntax.Expr, pos syntax.Position) syntax.Expr {
@@ -239,11 +273,7 @@ func (s *evalState) builtinAdd(_ *starlark.Thread, _ *starlark.Builtin, args sta
 		return nil, err
 	}
 	if growsMemory(out) {
-		growth := starlarkBytes(out) - starlarkBytes(x)
-		if growth < 16 {
-			growth = 16
-		}
-		if err := s.charge(growth); err != nil {
+		if err := s.charge(starlarkBytes(out)); err != nil {
 			return nil, err
 		}
 	}
@@ -268,7 +298,20 @@ func (s *evalState) builtinIAdd(thread *starlark.Thread, _ *starlark.Builtin, ar
 		}
 		return list, nil
 	}
-	return s.builtinAdd(thread, nil, args, kwargs)
+	out, err := starlark.Binary(syntax.PLUS, x, y)
+	if err != nil {
+		return nil, err
+	}
+	if growsMemory(out) {
+		growth := starlarkBytes(out) - starlarkBytes(x)
+		if growth < 16 {
+			growth = 16
+		}
+		if err := s.charge(growth); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 func (s *evalState) builtinMod(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
@@ -277,7 +320,7 @@ func (s *evalState) builtinMod(_ *starlark.Thread, _ *starlark.Builtin, args sta
 		return nil, err
 	}
 	if str, ok := x.(starlark.String); ok {
-		if err := s.reserve(len(str) + starlarkBytes(y) + 64); err != nil {
+		if err := s.reserve(percentGrowth(string(str), y)); err != nil {
 			return nil, err
 		}
 	}
@@ -301,7 +344,7 @@ func (s *evalState) builtinMethod(thread *starlark.Thread, _ *starlark.Builtin, 
 	if !ok {
 		return nil, fmt.Errorf("code_mode method name must be a string")
 	}
-	if err := s.reserve(methodGrowth(args[0], name, args[2:])); err != nil {
+	if err := s.reserve(methodGrowth(args[0], name, args[2:], kwargs)); err != nil {
 		return nil, err
 	}
 	receiver, ok := args[0].(starlark.HasAttrs)
@@ -324,7 +367,7 @@ func (s *evalState) builtinMethod(thread *starlark.Thread, _ *starlark.Builtin, 
 	return out, nil
 }
 
-func methodGrowth(recv starlark.Value, name string, args starlark.Tuple) int {
+func methodGrowth(recv starlark.Value, name string, args starlark.Tuple, kwargs []starlark.Tuple) int {
 	base := starlarkBytes(recv)
 	switch name {
 	case "replace":
@@ -339,10 +382,144 @@ func methodGrowth(recv starlark.Value, name string, args starlark.Tuple) int {
 		}
 		return base
 	case "join":
-		return base + starlarkBytes(args)
+		return joinGrowth(recv, args)
+	case "format":
+		format, _ := starlark.AsString(recv)
+		return formatGrowth(format, args, kwargs)
 	default:
 		return base
 	}
+}
+
+func joinGrowth(sep starlark.Value, args starlark.Tuple) int {
+	if len(args) == 0 {
+		return 0
+	}
+	sepLen := starlarkBytes(sep)
+	n := 0
+	total := 0
+	eachItem(args[0], func(item starlark.Value) {
+		n++
+		total += starlarkBytes(item)
+	})
+	if n > 1 {
+		extra := mulCap(sepLen, n-1)
+		if extra < 0 || total > int(^uint(0)>>1)-extra {
+			return -1
+		}
+		total += extra
+	}
+	return total
+}
+
+func formatGrowth(format string, args starlark.Tuple, kwargs []starlark.Tuple) int {
+	n := countFormatFields(format)
+	largest := largestArgBytes(args, kwargs)
+	extra := mulCap(n, largest)
+	if extra < 0 || len(format) > int(^uint(0)>>1)-extra {
+		return -1
+	}
+	return len(format) + extra
+}
+
+func percentGrowth(format string, arg starlark.Value) int {
+	n := countPercentFields(format)
+	largest := starlarkBytes(arg)
+	eachItem(arg, func(item starlark.Value) {
+		if size := starlarkBytes(item); size > largest {
+			largest = size
+		}
+	})
+	if dict, ok := arg.(*starlark.Dict); ok {
+		for _, item := range dict.Items() {
+			if size := starlarkBytes(item[1]); size > largest {
+				largest = size
+			}
+		}
+	}
+	extra := mulCap(n, largest)
+	if extra < 0 || len(format) > int(^uint(0)>>1)-extra {
+		return -1
+	}
+	return len(format) + extra
+}
+
+func countFormatFields(format string) int {
+	n := 0
+	for i := 0; i < len(format); i++ {
+		if format[i] != '{' {
+			continue
+		}
+		if i+1 < len(format) && format[i+1] == '{' {
+			i++
+			continue
+		}
+		n++
+	}
+	return n
+}
+
+func countPercentFields(format string) int {
+	n := 0
+	for i := 0; i < len(format); i++ {
+		if format[i] != '%' {
+			continue
+		}
+		if i+1 < len(format) && format[i+1] == '%' {
+			i++
+			continue
+		}
+		n++
+	}
+	return n
+}
+
+func largestArgBytes(args starlark.Tuple, kwargs []starlark.Tuple) int {
+	largest := 0
+	for _, arg := range args {
+		if size := starlarkBytes(arg); size > largest {
+			largest = size
+		}
+	}
+	for _, pair := range kwargs {
+		if len(pair) < 2 {
+			continue
+		}
+		if size := starlarkBytes(pair[1]); size > largest {
+			largest = size
+		}
+	}
+	return largest
+}
+
+func eachItem(v starlark.Value, fn func(starlark.Value)) {
+	switch t := v.(type) {
+	case *starlark.List:
+		for i := 0; i < t.Len(); i++ {
+			fn(t.Index(i))
+		}
+	case starlark.Tuple:
+		for i := 0; i < t.Len(); i++ {
+			fn(t.Index(i))
+		}
+	case starlark.Iterable:
+		iter := t.Iterate()
+		defer iter.Done()
+		var item starlark.Value
+		for iter.Next(&item) {
+			fn(item)
+		}
+	}
+}
+
+func mulCap(a, b int) int {
+	if a <= 0 || b <= 0 {
+		return 0
+	}
+	if a > int(^uint(0)>>1)/b {
+		return -1
+	}
+	return a * b
 }
 
 func iterableLen(v starlark.Value) int {
@@ -470,13 +647,120 @@ func dictPointer(v *starlark.Dict) uintptr {
 func (s *evalState) reserveAdd(x, y starlark.Value) error {
 	switch x.(type) {
 	case starlark.String, starlark.Bytes, *starlark.List, starlark.Tuple:
-		growth := starlarkBytes(y)
-		if growth < 16 {
-			growth = 16
+		total := starlarkBytes(x) + starlarkBytes(y)
+		if total < 16 {
+			total = 16
 		}
-		return s.reserve(growth)
+		return s.reserve(total)
 	}
 	return nil
+}
+
+func universeBuiltin(name string) starlark.Callable {
+	fn, _ := starlark.Universe[name].(starlark.Callable)
+	return fn
+}
+
+func (s *evalState) builtinStr(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	return s.callCharged(thread, universeBuiltin("str"), args, kwargs)
+}
+
+func (s *evalState) builtinRepr(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	return s.callCharged(thread, universeBuiltin("repr"), args, kwargs)
+}
+
+func (s *evalState) builtinList(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	if len(args) == 1 {
+		if err := s.reserveLen(args[0]); err != nil {
+			return nil, err
+		}
+	}
+	return s.callCharged(thread, universeBuiltin("list"), args, kwargs)
+}
+
+func (s *evalState) builtinTuple(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	if len(args) == 1 {
+		if err := s.reserveLen(args[0]); err != nil {
+			return nil, err
+		}
+	}
+	return s.callCharged(thread, universeBuiltin("tuple"), args, kwargs)
+}
+
+func (s *evalState) builtinSorted(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	if len(args) >= 1 {
+		if err := s.reserveLen(args[0]); err != nil {
+			return nil, err
+		}
+	}
+	return s.callCharged(thread, universeBuiltin("sorted"), args, kwargs)
+}
+
+func (s *evalState) callCharged(thread *starlark.Thread, fn starlark.Callable, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	if fn == nil {
+		return nil, fmt.Errorf("code_mode missing builtin")
+	}
+	out, err := starlark.Call(thread, fn, args, kwargs)
+	if err != nil {
+		return nil, err
+	}
+	if growsMemory(out) {
+		if err := s.charge(starlarkBytes(out)); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (s *evalState) reserveLen(v starlark.Value) error {
+	if seq, ok := v.(interface{ Len() int }); ok {
+		n := seq.Len()
+		if n < 0 {
+			return s.reserve(-1)
+		}
+		return s.reserve(mulCap(16, max(1, n)))
+	}
+	return nil
+}
+
+func (s *evalState) builtinGetattr(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var obj starlark.Value
+	var name string
+	var fallback starlark.Value
+	if err := starlark.UnpackArgs(codemodeGetattrName, args, kwargs, "object", &obj, "name", &name, "default?", &fallback); err != nil {
+		return nil, err
+	}
+	recv, ok := obj.(starlark.HasAttrs)
+	if !ok {
+		if fallback != nil {
+			return fallback, nil
+		}
+		return nil, fmt.Errorf("code_mode getattr receiver has no attributes")
+	}
+	attr, err := recv.Attr(name)
+	if err != nil || attr == nil {
+		if fallback != nil {
+			return fallback, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("code_mode getattr missing %s", name)
+	}
+	if !guardedAttr(name) {
+		return attr, nil
+	}
+	return starlark.NewBuiltin(name, func(thread *starlark.Thread, _ *starlark.Builtin, callArgs starlark.Tuple, callKwargs []starlark.Tuple) (starlark.Value, error) {
+		switch name {
+		case "append":
+			return s.builtinAppend(thread, nil, append(starlark.Tuple{obj}, callArgs...), callKwargs)
+		case "extend":
+			return s.builtinExtend(thread, nil, append(starlark.Tuple{obj}, callArgs...), callKwargs)
+		default:
+			full := append(starlark.Tuple{obj, starlark.String(name)}, callArgs...)
+			return s.builtinMethod(thread, nil, full, callKwargs)
+		}
+	}), nil
 }
 
 func (s *evalState) reserve(n int) error {

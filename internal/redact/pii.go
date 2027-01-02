@@ -17,20 +17,29 @@ var (
 	addrPattern  = regexp.MustCompile(`\b\d{1,6}\s+[A-Z][A-Za-z.'\-]+(?:\s+[A-Z][A-Za-z.'\-]+){0,2}\s+(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr|Court|Ct|Way)\b`)
 )
 
-var piiWords = map[string]bool{
+var contactWords = map[string]bool{
 	"email": true, "emails": true, "phone": true, "phones": true, "mobile": true,
-	"telephone": true, "ssn": true, "fname": true, "lname": true, "firstname": true,
-	"lastname": true, "loyalty": true, "street": true,
+	"telephone": true, "ssn": true,
 }
+
+var identityWords = map[string]bool{
+	"fname": true, "lname": true, "firstname": true, "lastname": true,
+	"loyalty": true, "street": true,
+}
+
+var piiFollow = map[string]bool{"address": true, "number": true, "id": true}
 
 var piiPhrases = []string{
 	"customer_name", "customer_email", "customer_phone", "customer_phone_number",
 	"customer_fname", "customer_lname", "customer_street", "guest_name",
-	"first_name", "last_name", "full_name", "contact_name", "buyer_name",
-	"recipient_name", "street_address", "home_address", "shipping_address",
-	"billing_address", "loyalty_id", "loyalty_number", "member_id", "rewards_id",
-	"credit_card", "card_number", "payment_card", "social_security",
+	"cust_name", "passenger_name", "first_name", "last_name", "full_name",
+	"contact_name", "buyer_name", "recipient_name", "street_address", "home_address",
+	"shipping_address", "billing_address", "loyalty_id", "loyalty_number",
+	"member_id", "rewards_id", "credit_card", "card_number", "payment_card",
+	"social_security",
 }
+
+var piiCompact = map[string]bool{"loyaltyid": true, "cardnumber": true}
 
 func keyWords(key string) []string {
 	var b strings.Builder
@@ -56,16 +65,20 @@ func looksPIIKey(key string) bool {
 		return false
 	}
 	joined := strings.Join(words, "_")
+	compact := strings.Join(words, "")
+	if piiCompact[compact] {
+		return true
+	}
 	for _, phrase := range piiPhrases {
 		if joined == phrase || strings.HasSuffix(joined, "_"+phrase) {
 			return true
 		}
 	}
-	for _, word := range words {
-		if piiWords[word] {
-			return true
+	for i, word := range words {
+		if !contactWords[word] && !identityWords[word] {
+			continue
 		}
-		if strings.HasSuffix(word, "s") && piiWords[strings.TrimSuffix(word, "s")] {
+		if i == len(words)-1 || piiFollow[words[i+1]] {
 			return true
 		}
 	}
@@ -80,7 +93,7 @@ func looksPIIKey(key string) bool {
 	if joined == "name" || strings.HasSuffix(joined, "_name") {
 		for _, word := range words {
 			switch word {
-			case "customer", "guest", "first", "last", "full", "contact", "buyer", "recipient", "person":
+			case "customer", "guest", "cust", "passenger", "first", "last", "full", "contact", "buyer", "recipient", "person":
 				return true
 			}
 		}
