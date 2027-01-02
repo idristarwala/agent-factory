@@ -1146,6 +1146,14 @@ func (s *Store) StorePersonal(id, payload string) error {
 	return err
 }
 
+// HasPersonal reports whether this tenant holds a personal record with the id,
+// including one whose payload was already removed.
+func (s *Store) HasPersonal(id string) (bool, error) {
+	var n int
+	err := s.reader().QueryRow(s.q(`SELECT COUNT(*) FROM personal WHERE id = ? AND COALESCE(tenant_id, '') = ?`), id, s.currentTenantID()).Scan(&n)
+	return n > 0, err
+}
+
 func (s *Store) DeletePersonal(id string) error {
 	_, err := s.db.Exec(s.q(`UPDATE personal SET payload = NULL, removed = 1 WHERE id = ? AND COALESCE(tenant_id, '') = ?`), id, s.currentTenantID())
 	return err
