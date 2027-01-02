@@ -64,6 +64,8 @@ type swarmModel struct {
 	costOnSecondDesign float64
 	// whileDesigning runs during each design call.
 	whileDesigning func()
+	// onCall runs at the start of each request.
+	onCall func()
 	// readings answer the steward's questions about feedback, in order.
 	readings []string
 	// readRule answers them from the request instead.
@@ -239,6 +241,9 @@ func stewardFactoryAt(t *testing.T, m *swarmModel, database string) *engine.Fact
 	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		text := string(raw)
+		if m.onCall != nil {
+			m.onCall()
+		}
 		m.mu.Lock()
 		down, cutOff, studySlow := m.down, m.cutOff, m.studySlow
 		checkSeen, checkHold := m.checkSeen, m.checkHold

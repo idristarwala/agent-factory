@@ -525,12 +525,8 @@ func (p *httpProvider) Complete(ctx context.Context, req Request) (Response, err
 		return Response{}, &ProviderError{Kind: ErrProvider, Message: err.Error()}
 	}
 	resp, err := p.completeWithLearning(ctx, req, false)
-	if err != nil {
-		breaker.Failure()
-		return resp, err
-	}
-	breaker.Success()
-	return resp, nil
+	breaker.record(ctx, err)
+	return resp, err
 }
 
 func (p *httpProvider) completeWithLearning(ctx context.Context, req Request, adapted bool) (Response, error) {

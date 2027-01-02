@@ -62,12 +62,8 @@ func (p *httpProvider) Stream(ctx context.Context, req Request, onToken TokenHan
 		return Response{}, &ProviderError{Kind: ErrProvider, Message: err.Error()}
 	}
 	resp, err := p.streamWithLearning(ctx, req, onToken, false)
-	if err != nil {
-		breaker.Failure()
-		return resp, err
-	}
-	breaker.Success()
-	return resp, nil
+	breaker.record(ctx, err)
+	return resp, err
 }
 
 func (p *httpProvider) streamWithLearning(ctx context.Context, req Request, onToken TokenHandler, adapted bool) (Response, error) {
