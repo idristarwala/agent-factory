@@ -1,0 +1,2 @@
+dataset_id,domain_id,split,mode,metric,agent_factory,best_baseline,best_baseline_method,higher_is_better,comparison,notes
+offline-forecast-series,forecast-regime,development,offline,mae,5.074682,4.733591,seasonal_naive,false,loss,60 independent seeded hourly series forecast by agent-factory forecast; lower MAE is better
