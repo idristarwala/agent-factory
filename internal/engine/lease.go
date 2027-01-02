@@ -194,6 +194,12 @@ func (f *Factory) attachMCPLease(d model.Domain, server domains.MCPServer, clien
 		return
 	}
 	client.CommandPolicy = commandPolicyFromDomain(d)
+	client.OnCommandDecision = func(decision confine.CommandDecision) {
+		f.event("mcp_command_policy", map[string]any{
+			"domain_id": d.ID, "server": server.Name, "action": decision.Action,
+			"commands": decision.Commands, "reason": decision.Reason,
+		})
+	}
 	broker := f.ensureBroker()
 	if broker == nil {
 		return

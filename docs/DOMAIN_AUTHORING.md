@@ -310,11 +310,11 @@ These optional blocks add control. [Optional runtime fields](#optional-runtime-f
 | `done_criteria` | Checks that must pass before a case is complete: `metric_threshold`, `passing_test`, or `artifact` |
 | `trust_ladder` | Sets each tool to `allowed`, `not_yet`, or `never`. A `not_yet` tool is promoted after enough clean calls. A violation or leaked secret demotes a tool |
 | `tool_guardrail` | Scans tool results for prompt injection, then applies `redact` (default), `warn`, or `block`. `judge: true` adds a model check that fails closed |
-| `command_policy` | Allows, asks about, or denies commands that start MCP servers, including commands inside pipes and subshells |
+| `command_policy` | Allows or denies commands that start MCP servers, including commands inside pipes, subshells, and `sh -c` scripts. `default` applies to a command that no rule matches, so `default: deny` with `allow` rules is an allowlist. List the shell or wrapper too, such as `sh` or `env`. `ask` does not start a server, because nobody can answer at that point. A command whose name is a variable or substitution is denied |
 | `critic` | Reviews costly or irreversible actions with a fresh context. Each objection is a sourced fact or is labeled a guess |
 | `triage_cascade` | Filters items with rules, then a cheap model, then a strong model. A sample of discarded items is kept for audit |
 | `replication` | Number of fresh runs that must reproduce a lesson or pattern before promotion. The worst run counts. Default 3 |
-| `pattern_monitor` | Rechecks confirmed patterns and can pause or expire them |
+| `pattern_monitor` | Rechecks confirmed patterns and can pause or expire them. Its `webhook` must be a public `https` address, unless the operator lists the host in `AGENT_FACTORY_EGRESS_ALLOWLIST` |
 | `edge_compress` | Shortens large tool outputs in the prompt. Stored history is unchanged |
 | `web_search` | With `enabled: true`, agents can search the web and cite the pages they rely on. Needs a worker model that can search. Off by default. See [Web search](#web-search) |
 
