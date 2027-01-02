@@ -368,7 +368,8 @@ func listTests() ([]string, error) {
 	seen := map[string]bool{}
 	for _, line := range strings.Split(string(out), "\n") {
 		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "Test") {
+		// A fuzz target also runs its listed inputs as an ordinary test.
+		if !strings.HasPrefix(line, "Test") && !strings.HasPrefix(line, "Fuzz") {
 			continue
 		}
 		if seen[line] {

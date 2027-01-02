@@ -7,6 +7,7 @@ on:
     branches: [main]
   schedule:
     - cron: "0 6 * * 1"
+    - cron: "0 5 * * *" # property-search only
 
 # A new push to a pull request stops the checks of the previous push. A run on
 # main always finishes, because some steps run only there; the newest commit
@@ -16,7 +17,53 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Searches for new inputs that break a strict boundary. Every pull request
+  # already runs the known inputs with the ordinary Go tests.
+  property-search:
+    if: ${{ github.event.schedule == '0 5 * * *' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: ./internal/store
+            target: FuzzBudget
+          - package: ./internal/engine
+            target: FuzzAuthorization
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: agent
+          POSTGRES_PASSWORD: agent
+          POSTGRES_DB: agent_factory
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U agent -d agent_factory"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: |
+            go.sum
+            .github/workflows/evaluation.yml
+      - name: search for a failing input
+        env:
+          DATABASE_URL: postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable
+        run: go test ${{ matrix.package }} -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime 10m -fuzzminimizetime 5x
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: failing-input-${{ matrix.target }}
+          path: "**/testdata/fuzz/"
   evaluate:
+    if: ${{ github.event.schedule != '0 5 * * *' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

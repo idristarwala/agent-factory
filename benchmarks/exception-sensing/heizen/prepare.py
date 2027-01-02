@@ -278,8 +278,18 @@ def split_by_date(rows: list[dict[str, str]]) -> tuple[list[dict[str, str]], lis
     return train, held
 
 
-def keep_planted(rows: list[dict[str, str]], per_code: int, planted_keep: int, other_keep: int) -> list[dict[str, str]]:
-    """Keep a small slice that still lets the two planted suppliers stand out."""
+def keep_planted(
+    rows: list[dict[str, str]], per_code: int, planted_keep: int, other_keep: int, seed: int
+) -> list[dict[str, str]]:
+    """Keep a small slice that still lets the two planted suppliers stand out.
+
+    Every group is drawn from the whole period. Taking the first rows of each
+    group filled the early dates with ordinary rows, so the latest dates were
+    nearly all planted rows and the date gave the answer away.
+    """
+    rng = random.Random(seed)
+    rows = list(rows)
+    rng.shuffle(rows)
     chosen: list[dict[str, str]] = []
     by_code: dict[str, list[dict[str, str]]] = {}
     for row in rows:
@@ -468,15 +478,16 @@ def main() -> int:
 
     rows = load_source_rows(args)
     train, held = split_by_date(rows)
+    seed = int(MANIFEST["seed"])
     if not args.full:
-        train = keep_planted(train, per_code=2, planted_keep=10, other_keep=3)
-        held = keep_planted(held, per_code=1, planted_keep=6, other_keep=2)
+        train = keep_planted(train, per_code=2, planted_keep=10, other_keep=3, seed=seed)
+        held = keep_planted(held, per_code=1, planted_keep=6, other_keep=2, seed=seed + 1)
     out = Path(args.out) if args.out else (SAMPLE if args.write_sample else CACHE / "prepared")
     summary = write_split(
         out,
         train,
         held,
-        int(MANIFEST["seed"]),
+        seed,
         dup_count=6,
         used_ids={row["exception_id"] for row in rows},
     )
