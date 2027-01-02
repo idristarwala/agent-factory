@@ -1,5 +1,5 @@
 {
-  "commit": "08df44115c9607aae045e7fb99dc67fc6ebdf4ac",
+  "commit": "00b4b0a0ec3d00a09f55a846b5ce385483c678d7",
   "configuration": {
     "forecast_seeds": [
       3000,
@@ -143,12 +143,12 @@
     "provider": "offline"
   },
   "csv_sha256": {
-    "baseline_lift.csv": "ab48e143d23391abde42296982f634c5b72fffe3949a6b5f4b70b1ab1050dc91",
-    "business_value.csv": "45bef1c299914cd77e4ce01572740dfb19d6c5e71dfe15b1afb066776578b0a2",
-    "datasets.csv": "0dea5cb0949decc0b0c2655cdc94837a1834c96dbfa546c13663c93d97c07751",
-    "false_discoveries.csv": "6de19c2c3b0b239fb3aab3e8cb708ebdac4cdee521f7db1f2089347ea992a0ce",
+    "baseline_lift.csv": "38a3eae3ca748c83f510b332ab303c02f5b5ddc88080a0b7b9b735408677def6",
+    "business_value.csv": "e8df3efd9bc94e055c8dd5a56f3a9a37bc389f76bfc38ccd32d765e93f7b93a2",
+    "datasets.csv": "0de65b2200f76e2eb6eb5939d2c4b38274c1660315391f3486a278a83aa6098b",
+    "false_discoveries.csv": "8906813cf34f031d47e957e1cbc0de0b811c30f687ac9a41f71b032cfac12b5b",
     "generality.csv": "22b153d7e12fa2fc7a53a752f93cc99c0a6f133019cb0274f33e38ebaf7b6128",
-    "learning_curves.csv": "0791cdb3c0e5355bf9b2239213997b2d162886fd9aec46cb0e11ae31f6143035"
+    "learning_curves.csv": "23dd18f6225d87f903a58b4dc839903572202dc564710853d52b4c609bbedcb6"
   },
   "dataset_checksums": {
     "energy-load": "828074028e38c5508fd99f678d1f14cccccfda4828544fcbebcaf732fc548aff",
@@ -211,8 +211,8 @@
     "inventory-anomaly": "8fcd59e957b9b63bc110decd1f005a360e2d08f0af4d55c05824c3609f03d497",
     "pattern-discovery": "64522c9af899e8f5aec83c5cb20d2ff9df4a4824da4e87ddf9f605b6c99967ee"
   },
-  "inputs_sha256": "dde86cc700a2f8096d48d41e12e48e4af08ef85cb19d5ad5e8d93bdf1a84792f",
-  "markdown_sha256": "c93e727cadebf10d4365fc5dd21de0702d0bc3b5b2b31dc7037d7606bee27f36",
+  "inputs_sha256": "6dd944255e5e15374190bc37c71b4de43b8008c09b4731d6c0c29d9780944fb5",
+  "markdown_sha256": "f7135f3398ae2c7fbdc92fe9eae6e7c716103a7cf3db0050bd2cd767d5a15c38",
   "mode": "offline",
   "models": {
     "agent_factory": "offline",
@@ -228,7 +228,7 @@
   ],
   "retired_seeds": [],
   "schema": "proveit-manifest-v1",
-  "scorecard_sha256": "b13b2fdbc3c37d9f2eb9c04f6f154219fb27c64f17522eff1830d052cf191c1c",
+  "scorecard_sha256": "944b48fe6e245f399ef0bc61f2c39185faa30a8562f449b54e99bb2232372549",
   "spend_cap_usd": null,
   "thresholds": {
     "fdr_max": 0.05,

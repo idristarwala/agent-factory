@@ -1,5 +1,5 @@
 dataset_id,method,metric,higher_is_better,agent_factory,baseline,lift,relative_lift,ci_low,ci_high,comparison,status
-offline-forecast-series,ets,mae,false,5.074682,9.363225,4.288543,0.458020,2.541748,6.581045,win,ok
-offline-forecast-series,holt_linear,mae,false,5.074682,9.363225,4.288543,0.458020,2.541748,6.581045,win,ok
-offline-forecast-series,seasonal_naive,mae,false,5.074682,4.733591,-0.341091,-0.072058,-1.812547,0.973490,inconclusive,ok
-offline-forecast-series,seasonal_naive_24,mae,false,5.074682,4.733591,-0.341091,-0.072058,-1.812547,0.973490,inconclusive,ok
+offline-forecast-series,ets,mae,false,5.076010,9.363225,4.287215,0.457878,2.540420,6.580834,win,ok
+offline-forecast-series,holt_linear,mae,false,5.076010,9.363225,4.287215,0.457878,2.540420,6.580834,win,ok
+offline-forecast-series,seasonal_naive,mae,false,5.076010,4.733591,-0.342419,-0.072338,-1.812758,0.973068,inconclusive,ok
+offline-forecast-series,seasonal_naive_24,mae,false,5.076010,4.733591,-0.342419,-0.072338,-1.812758,0.973068,inconclusive,ok

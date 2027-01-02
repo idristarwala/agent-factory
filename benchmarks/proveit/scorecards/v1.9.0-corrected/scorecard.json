@@ -76,8 +76,8 @@
       "tie": 0,
       "win": 2
     },
-    "pooled_fdr": 0.0,
-    "pooled_recall": 0.9385964912280702
+    "pooled_fdr": 0.0004629629629629629,
+    "pooled_recall": 0.9298245614035088
   },
   "version": "1.9.0-corrected"
 }

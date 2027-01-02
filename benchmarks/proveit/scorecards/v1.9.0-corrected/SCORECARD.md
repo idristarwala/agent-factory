@@ -22,16 +22,16 @@ This scorecard is generated from recorded run output. Offline fixture results an
 
 | Dataset | Metric | Agent Factory | Best baseline | Comparison |
 | --- | --- | --- | --- | --- |
-| offline-forecast-series | mae | 5.074682 | 4.733591 (seasonal_naive) | loss |
+| offline-forecast-series | mae | 5.076010 | 4.733591 (seasonal_naive) | loss |
 
 ## Baseline lift
 
 | Dataset | Method | Metric | Lift | Comparison |
 | --- | --- | --- | --- | --- |
-| offline-forecast-series | ets | mae | 4.288543 | win |
-| offline-forecast-series | holt_linear | mae | 4.288543 | win |
-| offline-forecast-series | seasonal_naive | mae | -0.341091 | inconclusive |
-| offline-forecast-series | seasonal_naive_24 | mae | -0.341091 | inconclusive |
+| offline-forecast-series | ets | mae | 4.287215 | win |
+| offline-forecast-series | holt_linear | mae | 4.287215 | win |
+| offline-forecast-series | seasonal_naive | mae | -0.342419 | inconclusive |
+| offline-forecast-series | seasonal_naive_24 | mae | -0.342419 | inconclusive |
 
 ## False discoveries
 
@@ -39,14 +39,14 @@ This scorecard is generated from recorded run output. Offline fixture results an
 | --- | --- | --- | --- | --- |
 | energy-load | 60 | 0.000000 | 1.000000 | true |
 | finance-anomaly | 60 | 0.000000 | 1.000000 | true |
-| forecast-regime | 60 | 0.000000 | 0.916667 | true |
+| forecast-regime | 60 | 0.000000 | 0.888889 | true |
 | healthcare-ops | 60 | 0.000000 | 1.000000 | true |
 | incident-rca | 60 | 0.000000 | 1.000000 | true |
-| inventory-anomaly | 60 | 0.000000 | 1.000000 | true |
+| inventory-anomaly | 60 | 0.004630 | 1.000000 | true |
 | pattern-discovery | 60 | 0.000000 | 0.875000 | true |
 | phase-13-incident-cluster | 60 | 0.000000 | 1.000000 | true |
 | phase-14-inventory-censor | 60 | 0.000000 | 1.000000 | true |
-| phase-15-forecast-hierarchy | 60 | 0.000000 | 0.861111 | true |
+| phase-15-forecast-hierarchy | 60 | 0.000000 | 0.833333 | true |
 
 ## Cross-field generality
 
@@ -70,7 +70,7 @@ Figures below are modeled from versioned cost files.
 
 | Method | Scenario | Stockout dollars | Overstock cost | Net value |
 | --- | --- | --- | --- | --- |
-| agent_factory | default | 0.641000 | 0.000000 | 5.775700 |
+| agent_factory | default | 0.647400 | 0.000000 | 5.769300 |
 | ets | default | 0.000000 | 0.005300 | 6.411400 |
 | holt_linear | default | 0.000000 | 0.005300 | 6.411400 |
 | no_action | default | 9.650000 | 0.000000 | -9.650000 |
@@ -82,18 +82,18 @@ Figures below are modeled from versioned cost files.
 
 | Dataset | Scenario | Month | Learning MAE | Frozen MAE | Delta vs frozen |
 | --- | --- | --- | --- | --- | --- |
-| household-power | regime | 1 | 4.152709 | 4.152709 | 0.000000 |
-| household-power | regime | 2 | 2.970030 | 2.970030 | 0.000000 |
-| household-power | regime | 3 | 3.275959 | 3.275959 | 0.000000 |
-| household-power | regime | 4 | 4.264380 | 4.264380 | 0.000000 |
-| household-power | regime | 5 | 9.453935 | 9.453935 | 0.000000 |
-| household-power | regime | 6 | 6.934016 | 6.934016 | 0.000000 |
+| household-power | regime | 1 | 4.066919 | 4.066919 | 0.000000 |
+| household-power | regime | 2 | 3.007433 | 3.007433 | 0.000000 |
+| household-power | regime | 3 | 3.295097 | 3.295097 | 0.000000 |
+| household-power | regime | 4 | 4.754692 | 4.754692 | 0.000000 |
+| household-power | regime | 5 | 9.479015 | 9.479015 | 0.000000 |
+| household-power | regime | 6 | 6.921129 | 6.921129 | 0.000000 |
 | online-retail | stable | 1 | 4590.961750 | 4590.961750 | 0.000000 |
 | online-retail | stable | 2 | 4149.370059 | 4149.370059 | 0.000000 |
 | online-retail | stable | 3 | 5733.353169 | 5733.353169 | 0.000000 |
 | online-retail | stable | 4 | 5673.425880 | 5673.425880 | 0.000000 |
 | online-retail | stable | 5 | 5567.995302 | 5567.995302 | 0.000000 |
-| online-retail | stable | 6 | 6217.117659 | 6217.117659 | 0.000000 |
+| online-retail | stable | 6 | 4839.168090 | 4839.168090 | 0.000000 |
 
 ## Sealed runs
 

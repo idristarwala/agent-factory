@@ -1,7 +1,7 @@
 dataset_id,method,scenario,stockout_dollars,overstock_carrying_cost,analyst_hours_saved,cost_per_correct_finding,net_value,modeled
-m5,agent_factory,default,0.641000,0.000000,0.133300,0.250000,5.775700,true
-m5,agent_factory,high,1.384000,0.000000,0.133300,0.250000,8.366000,true
-m5,agent_factory,low,0.278700,0.000000,0.133300,0.250000,4.004700,true
+m5,agent_factory,default,0.647400,0.000000,0.133300,0.250000,5.769300,true
+m5,agent_factory,high,1.395300,0.000000,0.133300,0.250000,8.354700,true
+m5,agent_factory,low,0.282000,0.000000,0.133300,0.250000,4.001400,true
 m5,ets,default,0.000000,0.005300,0.133300,0.250000,6.411400,true
 m5,ets,high,0.000000,0.011600,0.133300,0.250000,9.738400,true
 m5,ets,low,0.000000,0.002300,0.133300,0.250000,4.281100,true
