@@ -897,7 +897,7 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 	if callName == "" {
 		callName = tool.Name
 	}
-	if err := r.recheckTool(d, tool); err != nil {
+	if err := r.recheckTool(d, tool, callName); err != nil {
 		trace.IsError = true
 		trace.Result = err.Error()
 		return trace
@@ -915,22 +915,28 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 	return trace
 }
 
-// recheckTool refuses an MCP tool that its server changed after this turn
-// offered it to the model.
-func (r *Runner) recheckTool(d model.Domain, tool RegisteredTool) error {
-	if !tool.Client.ToolsChanged() {
-		return nil
-	}
+// recheckTool refuses an MCP tool that is no longer usable as this turn offered
+// it to the model. It compares digests on every call, because another request
+// may already have read the server's change notice.
+func (r *Runner) recheckTool(d model.Domain, offered RegisteredTool, callName string) error {
 	current, err := r.host.DomainTools(d)
 	if err != nil {
 		return err
 	}
 	for _, item := range current {
-		if item.Name == tool.Name && item.Server == tool.Server {
-			return nil
+		name := item.OriginalName
+		if name == "" {
+			name = item.Name
 		}
+		if item.Client == nil || item.Server != offered.Server || name != callName {
+			continue
+		}
+		if item.Digest != offered.Digest {
+			return fmt.Errorf("tool %s changed after it was offered in this turn", offered.Name)
+		}
+		return nil
 	}
-	return fmt.Errorf("tool %s changed and waits for approval", tool.Name)
+	return fmt.Errorf("tool %s is no longer offered or waits for approval", offered.Name)
 }
 
 func (r *Runner) GuardTool(c model.Case, d model.Domain, tool RegisteredTool, args map[string]any, lessons []model.Lesson) error {

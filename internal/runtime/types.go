@@ -15,6 +15,8 @@ type RegisteredTool struct {
 	InputSchema  map[string]any
 	ReadOnly     bool
 	Client       *mcp.Client
+	// Digest is the approved digest of an MCP tool when it was offered.
+	Digest string
 }
 
 // Hook is a domain policy hook consulted before a tool runs.

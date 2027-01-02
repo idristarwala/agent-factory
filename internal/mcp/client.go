@@ -325,7 +325,16 @@ func (c *Client) ListTools(ctx context.Context) ([]Tool, error) {
 	if err := json.Unmarshal(b, &parsed); err != nil {
 		return nil, err
 	}
-	return parsed.Tools, nil
+	// A server calls a tool by name, so only the first of a repeated name counts.
+	seen := make(map[string]bool, len(parsed.Tools))
+	tools := make([]Tool, 0, len(parsed.Tools))
+	for _, tool := range parsed.Tools {
+		if !seen[tool.Name] {
+			seen[tool.Name] = true
+			tools = append(tools, tool)
+		}
+	}
+	return tools, nil
 }
 
 func (c *Client) CallTool(ctx context.Context, name string, args map[string]any) (any, error) {

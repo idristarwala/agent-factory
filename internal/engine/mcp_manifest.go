@@ -118,7 +118,7 @@ func (f *Factory) activateMCPTools(d model.Domain, sess *mcpSession, listed [][]
 			}
 			active = append(active, registeredTool{
 				Server: server.Name, Name: tool.Name, Description: untrusted.FenceDescription(server.Name, tool.Description),
-				InputSchema: schema, ReadOnly: operatorMarkedReadOnly(server, tool.Name, d, loaded), Client: sess.clients[i],
+				InputSchema: schema, ReadOnly: operatorMarkedReadOnly(server, tool.Name, d, loaded), Client: sess.clients[i], Digest: digest,
 			})
 		}
 	}

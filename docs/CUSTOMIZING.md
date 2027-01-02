@@ -48,7 +48,7 @@ If execute runs with no target registered, the engine refuses and leaves the app
 
 ## Add sources and checks
 
-MCP action targets follow the outbound network policy. To reach a private address such as the one above, list its host in `AGENT_FACTORY_EGRESS_ALLOWLIST`. The target's tools are approved on first connection. If a tool's description or input schema changes later, changes are refused until you review it with `agent-factory mcp tools --target NAME` and run `agent-factory mcp approve`.
+MCP action targets follow the outbound network policy. To reach a private address such as the one above, list its host in `AGENT_FACTORY_EGRESS_ALLOWLIST`. The target's tools are approved on first connection, and so is a tool you add to the target's configuration later. If a tool's description or input schema changes later, changes are refused until you review it with `agent-factory mcp tools --target NAME` and run `agent-factory mcp approve`.
 
 A domain can declare HTTP, GraphQL, SQL, and MCP sources, and exact checks, without code. See [Domain authoring](DOMAIN_AUTHORING.md#observe-registered-sources-and-inline-evidence).
 
