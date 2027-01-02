@@ -408,34 +408,18 @@ func (s *Service) AuthorizeIntervention(previewID, actorID string, hours float64
 		CreatedAt:   s.Host.Clock().NowISO(),
 		Status:      "authorized",
 	}
-	before := action.State
 	if needsSecond {
 		auth.Status = "pending_second_approval"
 		action.State = model.ActionPendingSecondApproval
 	} else {
 		action.State = model.ActionAuthorized
 	}
-	previous := action.AuthorizationID
 	action.AuthorizationID = auth.ID
-	err = s.Host.Store().Tx(func(tx *sql.Tx) error {
-		raw, err := s.Host.Store().GetTxForUpdate(tx, "action", action.ID)
-		if err != nil {
-			return err
-		}
-		current, err := decode[model.Action](raw)
-		if err != nil {
-			return err
-		}
-		if current.State != before || current.AuthorizationID != previous {
-			return fmt.Errorf("the action changed while it was being authorized")
-		}
-		if err := s.Host.Store().PutTx(tx, "authorization", auth.ID, auth); err != nil {
-			return err
-		}
-		return s.Host.Store().PutTx(tx, "action", action.ID, action)
-	})
-	if err != nil {
-		return model.Authorization{}, s.Host.Refuse("Authorize", err.Error())
+	if err := s.Host.Save("authorization", auth.ID, auth); err != nil {
+		return model.Authorization{}, err
+	}
+	if err := s.Host.Save("action", action.ID, action); err != nil {
+		return model.Authorization{}, err
 	}
 	s.Host.Event("authorize_intervention", map[string]any{
 		"authorization_id": auth.ID,
@@ -554,14 +538,13 @@ func (s *Service) ExecuteIntervention(actionID string, content map[string]any, c
 	s.Host.RecordActionBaseline(d, &action)
 	for fact, expected := range action.ReliedOn {
 		if fmt.Sprint(current[fact]) != fmt.Sprint(expected) {
+			auth.Void = true
+			auth.VoidReason = "relied-on facts changed"
 			action.State = model.ActionVoid
-			if _, err := s.Host.Store().UpdateAuthorization(auth.ID, func(tx *sql.Tx, auth *model.Authorization) error {
-				if auth.Used {
-					return fmt.Errorf("the authorization was already used")
-				}
-				auth.Void, auth.VoidReason = true, "relied-on facts changed"
-				return s.Host.Store().PutTx(tx, "action", action.ID, action)
-			}); err != nil {
+			if err := s.Host.Save("authorization", auth.ID, auth); err != nil {
+				return model.Receipt{}, err
+			}
+			if err := s.Host.Save("action", action.ID, action); err != nil {
 				return model.Receipt{}, err
 			}
 			return model.Receipt{}, s.Host.Refuse("Execute", "relied-on facts differ from what was authorized")
