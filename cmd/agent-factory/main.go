@@ -441,13 +441,14 @@ func runRetentionLoop(st *store.Store, stop <-chan struct{}) {
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
 	holder := fmt.Sprintf("retain-%d", os.Getpid())
-	defer func() { _ = st.ReleaseLease("retention", holder) }()
+	fence := fmt.Sprintf("retain-%d-%d", os.Getpid(), time.Now().UnixNano())
+	defer func() { _ = st.ReleaseLease("retention", holder, fence) }()
 	for {
 		select {
 		case <-stop:
 			return
 		case <-ticker.C:
-			_, held, err := st.AcquireLease("retention", holder, holder, 2*time.Minute, time.Now().UTC())
+			_, held, err := st.AcquireLease("retention", holder, fence, 2*time.Minute, time.Now().UTC())
 			if err != nil {
 				slog.Error("retention lease failed", "err", err)
 				continue
