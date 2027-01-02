@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf8"
 )
 
 const (
@@ -176,10 +175,10 @@ func judgeSample(text string, limit int) (string, bool) {
 	end := 0
 	for i, span := range spans {
 		from, to := max(span[0]-margin, 0), min(span[1]+margin, len(text))
-		for from < len(text) && !utf8.RuneStart(text[from]) {
+		for insideRune(text, from) {
 			from++
 		}
-		for to < len(text) && !utf8.RuneStart(text[to]) {
+		for insideRune(text, to) {
 			to--
 		}
 		if i > 0 && from > end {
@@ -191,6 +190,11 @@ func judgeSample(text string, limit int) (string, bool) {
 		}
 	}
 	return b.String(), true
+}
+
+// insideRune reports whether cutting text at i would split a character.
+func insideRune(text string, i int) bool {
+	return i < len(text) && text[i]&0xC0 == 0x80
 }
 
 func failClosed(verdict InjectionVerdict, cfg InjectionConfig, reason string) InjectionVerdict {
