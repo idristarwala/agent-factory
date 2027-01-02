@@ -411,6 +411,7 @@ func scoreDiscoveryFindings(found []Pattern, records []map[string]any, plan Disc
 	out := make([]Pattern, 0, len(found))
 	for _, hit := range found {
 		if hit.LevelShift {
+			fillShiftLevels(&hit, records, first(hit.Measure, plan.Measure))
 			out = append(out, hit)
 			continue
 		}
@@ -427,11 +428,15 @@ func scoreDiscoveryFindings(found []Pattern, records []map[string]any, plan Disc
 			} else if hit.QueryKind == discoveryKindClaim {
 				hit.PValue, hit.Effect = seriesChangeTest(hit, records, measure, plan.TimeFields...)
 				hit.LevelShift = true
+				fillShiftLevels(&hit, records, measure)
 				out = append(out, hit)
 				continue
 			}
 		}
 		hit.PValue = discoverySlicePValue(hit, records, measure, plan.TimeFields...)
+		if hit.LevelShift {
+			fillShiftLevels(&hit, records, measure)
+		}
 		out = append(out, hit)
 	}
 	return out
@@ -807,19 +812,7 @@ func (l *Loop) ReplicateDiscoveryHoldout(plan DiscoveryQueryPlan, cand Pattern, 
 // same direction. A level shift has no comparison slice, so its series only has
 // to be present.
 func HoldoutSupportsSlice(cand Pattern, holdout []map[string]any) bool {
-	if cand.EventOver {
-		return sliceStillReports(cand, holdout)
-	}
-	if cand.LevelShift {
-		return HoldoutEffectAgrees(cand, holdout)
-	}
-	in, rest := splitMeasure(cand, holdout, cand.Measure)
-	if len(in) < 2 || len(rest) < 2 || cand.Effect == 0 {
-		return false
-	}
-	return (meanOf(in) > meanOf(rest)) == (cand.Effect > 0) &&
-		learning.PassesEffectSize(in, rest, learning.DefaultEffectD, learning.DefaultCliff) &&
-		discoverySlicePValue(cand, holdout, cand.Measure) <= learning.DefaultAlpha
+	return holdoutFindingConfirms(cand, holdout)
 }
 
 func HoldoutSupportsQuery(cand Pattern, found []Pattern, holdout []map[string]any) bool {
@@ -828,17 +821,18 @@ func HoldoutSupportsQuery(cand Pattern, found []Pattern, holdout []map[string]an
 			continue
 		}
 		if sliceContains(hit.Slice, cand.Slice) || sliceContains(cand.Slice, hit.Slice) {
-			if cand.Effect == 0 || hit.Effect == 0 || (cand.Effect > 0) == (hit.Effect > 0) {
-				if hit.PValue <= learning.DefaultAlpha || hit.Support >= 2 {
-					return true
-				}
+			if !queryHitSignificant(hit) {
+				continue
+			}
+			if cand.Effect != 0 && hit.Effect != 0 && (cand.Effect > 0) != (hit.Effect > 0) {
+				continue
+			}
+			if holdoutFindingConfirms(cand, holdout) {
+				return true
 			}
 		}
 	}
-	if cand.EventOver {
-		return sliceStillReports(cand, holdout)
-	}
-	return holdoutSupportsFound(cand, holdout, found)
+	return holdoutFindingConfirms(cand, holdout)
 }
 
 func starlarkReadyRecords(records []map[string]any) []map[string]any {

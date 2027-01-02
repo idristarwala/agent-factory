@@ -148,8 +148,8 @@ func TestDiscoveryVerifyNeedsBothCorrectionsAndTheEffectFloor(t *testing.T) {
 		t.Fatal("a tiny effect must not pass the floor")
 	}
 	hit.LevelShift = true
-	if !DiscoveryEffectPasses(hit, large, "value") {
-		t.Fatal("a level shift is gated by its own test over time")
+	if DiscoveryEffectPasses(hit, large, "value") {
+		t.Fatal("a level shift must still clear the effect-size floor")
 	}
 }
 

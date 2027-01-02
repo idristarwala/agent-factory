@@ -205,9 +205,9 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 ### Statistics come from the records
 
-**Decision:** Agents propose patterns. The engine computes every p-value and effect size from the data, corrects for the number of ideas tried, and confirms on held-back records. Detectors, profiling, SQL and Starlark checks, and the bounded hypothesis loop live in `internal/discovery`. The engine keeps investigation storage, swarm coordination, and the model and tool host. Discovery prompts receive redacted, fenced data: personal values are masked, and untrusted free text cannot grant tools or change budgets.
+**Decision:** Agents propose patterns. The engine computes every p-value and effect size from the data, corrects for the number of ideas tried, and confirms on held-back records. Holdout is chronological when records have timestamps. Without timestamps, rows are held out inside each entity so a finding about that entity can still be checked. The split is never an interleaved row split. A finding must also survive confounder, data-quality, out-of-sample, placebo, and query-faithfulness checks. A mechanism outside the pack list is kept unless the critic rejects it with a recorded reason. Detectors, profiling, SQL and Starlark checks, and the bounded hypothesis loop live in `internal/discovery`. The engine keeps investigation storage, swarm coordination, and the model and tool host. Discovery prompts receive redacted, fenced data: personal values are masked, and untrusted free text cannot grant tools or change budgets.
 
-**Why:** Searching for long enough always finds something. Numbers reported by a model are not evidence.
+**Why:** Searching for long enough always finds something. Numbers reported by a model are not evidence. An interleaved holdout leaks later rows into discovery, and a pack vocabulary must not hide a real unnamed problem.
 
 ### Discovery spend is reserved before the call
 

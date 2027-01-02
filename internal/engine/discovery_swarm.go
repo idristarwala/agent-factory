@@ -450,10 +450,15 @@ func (f *Factory) confirmSwarmPatternVerdicts(d model.Domain, run model.Investig
 			holdoutCache[cacheKey] = holdFound
 		}
 		holdOK := false
+		holdCand := cand
+		if !holdCand.LevelShift {
+			holdCand.Effect = meanDifferenceEffect(holdCand, discovery)
+		}
+		fillShiftLevels(&holdCand, discovery, holdCand.Measure)
 		if planHasQuery(plan) {
-			holdOK = holdoutSupportsQuery(cand, holdFound, holdout)
+			holdOK = holdoutSupportsQuery(holdCand, holdFound, holdout)
 		} else {
-			holdOK = holdoutSupportsSlice(cand, holdout)
+			holdOK = holdoutSupportsSlice(holdCand, holdout)
 		}
 		holdSupport := 0
 		for _, rec := range holdout {
@@ -512,7 +517,7 @@ func (f *Factory) confirmSwarmPatternVerdicts(d model.Domain, run model.Investig
 		}
 		if verdict == "confirmed" {
 			subject := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)
-			f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdout, Vocab: d.PatternVocab, SliceKeys: keys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: cand.Measure, Effect: cand.Effect, LevelShift: cand.LevelShift, EventOver: cand.EventOver, SQLSchema: cand.SQLSchema})
+			f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdout, Vocab: d.PatternVocab, SliceKeys: keys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: cand.Measure, Effect: holdCand.Effect, LevelShift: cand.LevelShift || holdCand.BeforeLevel != holdCand.AfterLevel, EventOver: cand.EventOver, SQLSchema: cand.SQLSchema, BeforeLevel: holdCand.BeforeLevel, AfterLevel: holdCand.AfterLevel})
 			gate, gateErr := f.RunReplicationGate(run.DomainID, "pattern", subject, 1, true)
 			item["replication"] = gate
 			if gateErr != nil || !gate.Passed {

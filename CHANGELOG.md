@@ -5,6 +5,8 @@
 ### Discovery
 
 - Discovery runs enforce `max_cost_usd` and `max_tokens` by reserving each model call's worst-case cost and tokens before the call. Timeouts keep that hold. Swarm accounting charges actual provider spend. Two turns with no new supported findings stop the loop and keep partial results. Cross-run memory stores code-verified findings, quirks, and failed hypotheses separately from LLM synthesis, scoped by tenant and domain. Confirmed memory keeps the measure. Only a real rejection is stored as failed; an inconclusive check is not. Hypothesis traces record cost, tokens, latency, queries, and the verification verdict. Providers accept `temperature` and `seed` for reproducible discovery and benchmark runs. See #868.
+- Investigation holdout is chronological when records have timestamps. Without timestamps, rows are held out inside each entity so a finding about that entity can still be checked. The interleaved row split is gone. See #867.
+- Discovery verification no longer lets a level shift or a tiny slice skip the effect-size floor, and the critic no longer drops a mechanism just because it is missing from `PatternVocab`. Each kept finding is checked against holiday, promo, and seasonal confounders, unit-of-measure mismatches, duplicates, missingness, out-of-sample stability, a placebo shuffle, and whether the query tests the stated claim. Holdout replication requires significance, effect size, and direction for a slice, and a significant change-point or a holdout that stays at the new level for a level shift or a past event. Support of two rows is not enough. A rejected finding keeps its reason. Existing FDR gates still apply. This also covers the self-verification work in #672. See #867.
 
 ### Security
 
