@@ -358,3 +358,73 @@ func TestAStoppedCaseCancelsItsOpenInvestigation(t *testing.T) {
 		t.Fatalf("the investigation is %s, %v", got.Status, err)
 	}
 }
+
+// openModel asks for a tool once, at a price, and then waits for its context or
+// answers, as told.
+type openModel struct {
+	mu      sync.Mutex
+	calls   int
+	wait    bool
+	waiting chan struct{}
+}
+
+func (*openModel) Name() string { return "open" }
+
+func (m *openModel) Complete(ctx context.Context, _ providers.Request) (providers.Response, error) {
+	m.mu.Lock()
+	m.calls++
+	calls, wait := m.calls, m.wait
+	m.mu.Unlock()
+	usage := providers.Usage{TotalTokens: 700, CostUSD: 0.01}
+	if calls == 1 {
+		return providers.Response{Usage: usage, ToolCalls: []providers.ToolCall{{ID: "1", Function: providers.ToolCallFunction{Name: "list_tables", Arguments: "{}"}}}}, nil
+	}
+	if wait {
+		close(m.waiting)
+		<-ctx.Done()
+		return providers.Response{}, ctx.Err()
+	}
+	return providers.Response{Usage: usage, Text: `{"findings":[]}`, Parsed: map[string]any{"findings": []any{}}}, nil
+}
+
+func openRequest(domainID string) InvestigationRequest {
+	req := swarmRequest(domainID)
+	req.Swarm, req.PartitionBy, req.MaxRounds, req.OpenEnded = false, nil, 0, true
+	return req
+}
+
+func TestAnInterruptedOpenInvestigationKeepsWhatItSpent(t *testing.T) {
+	path := t.TempDir() + "/open.db"
+	worker := &openModel{wait: true, waiting: make(chan struct{})}
+	f := openQueue(t, path, worker)
+	d := defineWave1(t, f)
+	run := startRun(t, f, openRequest(d.ID))
+	<-worker.waiting
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	second := openQueue(t, path, &openModel{calls: 1})
+	if got, err := second.getInvestigation(run.ID); err != nil || got.Status != model.InvestigationQueued || got.TokensUsed != 700 {
+		t.Fatalf("after the shutdown the run is %s with %d tokens, %v", got.Status, got.TokensUsed, err)
+	}
+	second.ResumeInvestigations()
+	eventually(t, "the run never finished", func() bool {
+		got, err := second.getInvestigation(run.ID)
+		return err == nil && got.Status == model.InvestigationCompleted && got.TokensUsed == 1400
+	})
+}
+
+func TestCancellingARunningOpenInvestigationSticks(t *testing.T) {
+	worker := &openModel{wait: true, waiting: make(chan struct{})}
+	f := openQueue(t, t.TempDir()+"/open-cancel.db", worker)
+	d := defineWave1(t, f)
+	run := startRun(t, f, openRequest(d.ID))
+	<-worker.waiting
+	if _, err := f.CancelInvestigation(run.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.StopInvestigations()
+	if got, err := f.getInvestigation(run.ID); err != nil || got.Status != model.InvestigationCancelled {
+		t.Fatalf("the cancelled run is %s, %v", got.Status, err)
+	}
+}

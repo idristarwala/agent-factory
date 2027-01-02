@@ -596,6 +596,9 @@ func (f *Factory) getInvestigation(id string) (model.InvestigationRun, error) {
 }
 
 func (f *Factory) failInvestigation(run model.InvestigationRun, err error) (model.InvestigationRun, error) {
+	if cancelled, current := f.investigationCancelled(run.ID); cancelled {
+		return current, err
+	}
 	run.Status, run.State = model.InvestigationFailed, model.InvestigationFailed
 	run.Error = err.Error()
 	run.UpdatedAt = f.Clock.NowISO()
