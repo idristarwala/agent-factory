@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/codemode"
-	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
@@ -23,12 +22,16 @@ const discoveryMaxCuts = 32
 
 const discoverySpecialistPurpose = "discovery_specialist"
 
-// RunDiscoverySpecialist runs a bounded tool-using hypothesis loop, verifies
-// slice-level findings, and falls back to the pack detector only as a recorded
-// safety net. Invalid, empty, truncated, or nested plans stay inside the loop.
+// RunDiscoverySpecialist lets an agent explore the records and returns the findings
+// that pass verification. Every finding comes from the agent or from a generic tool
+// scan, and says which. The checks a pack ships with never run here.
 func (l *Loop) RunDiscoverySpecialist(ctx context.Context, d model.Domain, req Request, records []map[string]any, partition string) (DiscoveryQueryPlan, []Pattern, error) {
 	if req.Budget == nil {
-		req.Budget = NewBudget(req.MaxCostUSD, req.MaxTokens, firstUnitCosts(req.UnitCosts, d.UnitCosts))
+		tokens := req.MaxTokens
+		if req.MaxCostUSD <= 0 && tokens <= 0 {
+			tokens = DefaultRunTokens
+		}
+		req.Budget = NewBudget(req.MaxCostUSD, tokens, firstUnitCosts(req.UnitCosts, d.UnitCosts))
 	}
 	ctx, span := obs.Start(ctx, "invoke_agent discovery", obs.WithAttrs(
 		"gen_ai.operation.name", "invoke_agent", "gen_ai.agent.name", "discovery", "agent_factory.partition", partition))
@@ -196,9 +199,11 @@ func nestedPlanMap(v any) map[string]any {
 	return nil
 }
 
-func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan, d model.Domain, req Request, records []map[string]any) ([]Pattern, error) {
+// queryDiscovery runs one SQL or Starlark query over the records and returns what it
+// gave back. The plan comes back with the layout the query ran against.
+func (l *Loop) queryDiscovery(ctx context.Context, plan DiscoveryQueryPlan, d model.Domain, req Request, records []map[string]any) (any, DiscoveryQueryPlan, error) {
 	if !PlanHasQuery(plan) {
-		return nil, fmt.Errorf("discovery plan has no query to run")
+		return nil, plan, fmt.Errorf("discovery plan has no query to run")
 	}
 	var raw any
 	plan.TimeFields = d.PatternVocab.TimeFields
@@ -207,7 +212,7 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 	case "sql":
 		pre := PreflightSQL(plan.SQL, records)
 		if !pre.OK {
-			return nil, fmt.Errorf("sql preflight: %s", pre.Error)
+			return nil, plan, fmt.Errorf("sql preflight: %s", pre.Error)
 		}
 		query := plan.SQL
 		if pre.Repaired != "" {
@@ -218,12 +223,12 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 			var schemaErr error
 			schema, schemaErr = SQLSchemaFrom(records)
 			if schemaErr != nil {
-				return nil, schemaErr
+				return nil, plan, schemaErr
 			}
 		}
 		rows, err := executeDiscoverySQLOnLoop(ctx, l, query, records, source.CatalogSQLMaxRows, schema)
 		if err != nil {
-			return nil, fmt.Errorf("%s", redactDiscoveryError(err))
+			return nil, plan, fmt.Errorf("%s", redactDiscoveryError(err))
 		}
 		for _, row := range rows {
 			normalizeSQLSliceKeys(row, plan.SliceKeys)
@@ -234,7 +239,7 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 		script := plan.Starlark
 		pre := PreflightStarlark(script, records)
 		if !pre.OK {
-			return nil, fmt.Errorf("starlark preflight: %s", pre.Error)
+			return nil, plan, fmt.Errorf("starlark preflight: %s", pre.Error)
 		}
 		if pre.Repaired != "" {
 			script = pre.Repaired
@@ -244,34 +249,71 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 			timeFields = []string{"ts", "timestamp"}
 		}
 		if len(records) > source.CatalogSQLMaxRows {
-			return nil, fmt.Errorf("starlark discovery refuses more than %d rows", source.CatalogSQLMaxRows)
+			return nil, plan, fmt.Errorf("starlark discovery refuses more than %d rows", source.CatalogSQLMaxRows)
 		}
 		typed := starlarkReadyRecords(records)
 		tables, schemaMaps, err := starlarkTables(records, timeFields)
 		if err != nil {
-			return nil, err
+			return nil, plan, err
 		}
 		result, err := l.evalDiscoveryScript(ctx, d, records, script, map[string]any{
 			"records":       typed,
 			"tables":        tables,
 			"table_schemas": schemaMaps,
-			"detectors":     detectorMaps(d.PatternVocab),
+			"detectors":     []any{},
 			"slice_keys":    plan.SliceKeys,
 			"group_by":      req.GroupBy,
 			"measure":       plan.Measure,
 			"time_fields":   timeFields,
 			"mechanism":     first(plan.Mechanism, "slice_difference"),
-		}, codemode.Limits{Timeout: 15 * time.Second, MaxSteps: codemode.HardAnalyticsMaxSteps, MemoryMB: 64, MaxRows: source.CatalogSQLMaxRows, MaxScript: discoveryMaxScript, Analytics: true})
+		}, codemode.Limits{Timeout: 15 * time.Second, MaxSteps: codemode.HardAnalyticsMaxSteps, MemoryMB: starlarkMemoryMB(script, len(records)), MaxRows: source.CatalogSQLMaxRows, MaxScript: discoveryMaxScript, Analytics: true})
 		if err != nil {
-			return nil, fmt.Errorf("%s", redactDiscoveryError(err))
+			return nil, plan, fmt.Errorf("%s", redactDiscoveryError(err))
 		}
 		raw = discoveryStarlarkValue(result.Value)
 		if raw == nil {
-			return nil, fmt.Errorf("starlark discovery script produced no result")
+			return nil, plan, fmt.Errorf("starlark discovery script produced no result")
 		}
-		if !usableDiscoveryResult(raw) {
-			return nil, fmt.Errorf("starlark discovery script produced an invalid result")
-		}
+	}
+	return raw, plan, nil
+}
+
+// starlarkMemoryMB is how much a script may allocate in all. It is counted over the
+// whole run and never given back, so it has to grow with the rows. The engine's own
+// script copies every row it reads and gets more than a script a model wrote.
+func starlarkMemoryMB(script string, rows int) int {
+	if engineScript(script) {
+		return max(64, min(1024, rows/20))
+	}
+	return max(64, min(256, rows/100))
+}
+
+// engineScript reports whether a script is the engine's own, with only data filled
+// in. The text has to match exactly, so a model cannot claim it.
+func engineScript(script string) bool {
+	head, body, ok := strings.Cut(strings.TrimSpace(script), "\n")
+	data, named := strings.CutPrefix(head, "detectors = ")
+	if !ok || !named || !json.Valid([]byte(data)) {
+		return false
+	}
+	body = strings.TrimSpace(body)
+	if body == strings.TrimSpace(packDiscoveryStarlark()) {
+		return true
+	}
+	tests, err := discoveryTestScript(nil)
+	_, want, _ := strings.Cut(tests, "\n")
+	return err == nil && body == strings.TrimSpace(want)
+}
+
+// ExecuteDiscoveryPlan runs a query that tests something, and scores the slices it
+// names on the records.
+func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan, d model.Domain, req Request, records []map[string]any) ([]Pattern, error) {
+	raw, plan, err := l.queryDiscovery(ctx, plan, d, req, records)
+	if err != nil {
+		return nil, err
+	}
+	if plan.Kind != "sql" && !usableDiscoveryResult(raw) {
+		return nil, fmt.Errorf("starlark discovery script produced an invalid result")
 	}
 	found := parseDiscoveryFindings(raw, plan)
 	if len(found) > 0 && len(records) > 0 && plan.Kind != "sql" && l.scriptIgnoresRecords(ctx, plan, d, req) {
@@ -392,6 +434,8 @@ func parseDiscoveryFindings(raw any, plan DiscoveryQueryPlan) []Pattern {
 			Query:     DiscoveryPlanQuery(plan),
 			Measure:   first(asString(row["measure"]), plan.Measure),
 			SliceKeys: append([]string{}, plan.SliceKeys...),
+			Basis:     parseBasis(row),
+			Statement: clipDiscoveryText(first(asString(row["statement"]), asString(row["hypothesis"])), ledgerMaxStatement),
 		})
 	}
 	return out
@@ -428,7 +472,10 @@ func findingsFromAny(raw any) []map[string]any {
 // from the records.
 func scoreDiscoveryFindings(found []Pattern, records []map[string]any, plan DiscoveryQueryPlan) []Pattern {
 	out := make([]Pattern, 0, len(found))
+	panels := map[string]*seriesPanel{}
+	rowsGiven := records
 	for _, hit := range found {
+		records := hit.over(rowsGiven)
 		if hit.LevelShift {
 			fillShiftLevels(&hit, records, first(hit.Measure, plan.Measure))
 			out = append(out, hit)
@@ -452,7 +499,17 @@ func scoreDiscoveryFindings(found []Pattern, records []map[string]any, plan Disc
 				continue
 			}
 		}
-		hit.PValue = discoverySlicePValue(hit, records, measure, plan.TimeFields...)
+		from := measure + "\x00" + hit.Basis.identity()
+		if panels[from] == nil {
+			panels[from] = newSeriesPanel(records, measure, plan.TimeFields)
+		}
+		hit.PValue = panelSlicePValue(panels[from], hit, records, measure, plan.TimeFields...)
+		if hit.Path == discoveryPathDetector && changeKind(hit.Mechanism) == "" {
+			// A pack check can name something that began in a slice, such as a shelf that
+			// stopped selling. Its own past is then the clearer evidence of the two.
+			change, _ := seriesChangeTest(hit, records, measure, plan.TimeFields...)
+			hit.PValue = math.Min(1, 2*math.Min(hit.PValue, change))
+		}
 		if hit.LevelShift {
 			fillShiftLevels(&hit, records, measure)
 		}
@@ -464,45 +521,33 @@ func scoreDiscoveryFindings(found []Pattern, records []map[string]any, plan Disc
 // discoverySlicePValue is never zero, because zero means "not computed" to the
 // callers. An exact separation keeps a tiny positive value.
 func discoverySlicePValue(hit Pattern, records []map[string]any, measure string, timeFields ...string) float64 {
-	return math.Max(slicePValue(hit, records, measure, timeFields...), 1e-300)
+	return panelSlicePValue(newSeriesPanel(records, measure, timeFields), hit, records, measure, timeFields...)
 }
 
-func slicePValue(hit Pattern, records []map[string]any, measure string, timeFields ...string) float64 {
-	inNum, outNum := []float64{}, []float64{}
-	inHits, inN, outHits, outN := 0, 0, 0, 0
-	binary := true
-	for _, rec := range records {
-		// A row from another table has no value for this measure. It is not a zero.
-		val, ok := measureValue(rec, measure)
-		if !ok {
-			continue
-		}
-		match := SliceMatches(hit.Slice, rec)
+func panelSlicePValue(panel *seriesPanel, hit Pattern, records []map[string]any, measure string, timeFields ...string) float64 {
+	return math.Max(slicePValue(panel, hit, records, measure, timeFields...), 1e-300)
+}
+
+func slicePValue(panel *seriesPanel, hit Pattern, records []map[string]any, measure string, timeFields ...string) float64 {
+	binary, inN := true, 0
+	for i, val := range panel.values {
 		if val != 0 && val != 1 {
 			binary = false
 		}
-		if match {
+		if SliceMatches(hit.Slice, panel.rows[i]) {
 			inN++
-			inNum = append(inNum, val)
-			if val > 0 {
-				inHits++
-			}
-		} else {
-			outN++
-			outNum = append(outNum, val)
-			if val > 0 {
-				outHits++
-			}
 		}
 	}
 	if inN < 2 {
 		return 1
 	}
-	if binary && outN > 0 {
-		return learning.FisherExactTwoSided(inHits, inN-inHits, outHits, outN-outHits)
-	}
-	if len(outNum) >= 2 {
-		return math.Min(1, 2*math.Min(learning.WelchTTest(inNum, outNum), extremeSharePValue(inNum, outNum)))
+	outN := len(panel.values) - inN
+	if outN >= 2 || binary && outN > 0 {
+		sample := panel.split(hit.Slice)
+		if binary {
+			return sample.ratePValue(positives(sample.in), positives(sample.rest))
+		}
+		return math.Min(1, 2*math.Min(sample.meanDifferencePValue(), sample.extremeSharePValue()))
 	}
 	// No other rows carry the measure, so the slice can only be compared with
 	// its own past. Being present in every row is not evidence.
@@ -510,13 +555,27 @@ func slicePValue(hit Pattern, records []map[string]any, measure string, timeFiel
 	return p
 }
 
+func positives(values []float64) int {
+	return atLeast(values, math.SmallestNonzeroFloat64)
+}
+
+func atLeast(values []float64, cut float64) int {
+	n := 0
+	for _, v := range values {
+		if v >= cut {
+			n++
+		}
+	}
+	return n
+}
+
 // extremeSharePValue asks whether extreme values are more common in the slice. A
 // short burst barely moves an average, so the mean test alone would miss it. The
 // p-value is multiplied by the number of cut points tried.
-func extremeSharePValue(in, rest []float64) float64 {
+func (s sliceSample) extremeSharePValue() float64 {
 	seen := map[float64]bool{}
 	cuts := []float64{}
-	for _, v := range append(append([]float64{}, in...), rest...) {
+	for _, v := range append(append([]float64{}, s.in...), s.rest...) {
 		if !seen[v] {
 			seen[v] = true
 			cuts = append(cuts, v)
@@ -532,20 +591,14 @@ func extremeSharePValue(in, rest []float64) float64 {
 	}
 	best := 1.0
 	for _, cut := range cuts {
-		a, b := 0, 0
-		for _, v := range in {
-			if v >= cut {
-				a++
-			}
-		}
-		for _, v := range rest {
-			if v >= cut {
-				b++
-			}
-		}
-		best = math.Min(best, learning.FisherExactTwoSided(a, len(in)-a, b, len(rest)-b))
+		best = math.Min(best, s.ratePValue(atLeast(s.in, cut), atLeast(s.rest, cut)))
 	}
 	return math.Min(1, best*float64(len(cuts)))
+}
+
+// extremeSharePValue is the same test for readings that have no order.
+func extremeSharePValue(in, rest []float64) float64 {
+	return sliceSample{in: in, rest: rest, inWorth: float64(len(in)), restWorth: float64(len(rest))}.extremeSharePValue()
 }
 
 func SliceMatches(slice map[string]any, rec map[string]any) bool {
@@ -863,6 +916,9 @@ func (l *Loop) ReplicateDiscoveryHoldout(ctx context.Context, plan DiscoveryQuer
 	if len(holdout) == 0 {
 		return false, cand, nil
 	}
+	if cand.Basis != nil {
+		return l.basisHoldout(ctx, cand, d, req, holdout)
+	}
 	if !PlanHasQuery(plan) {
 		return HoldoutSupportsSlice(cand, holdout), cand, nil
 	}
@@ -948,7 +1004,7 @@ func starlarkReadyRecords(records []map[string]any) []map[string]any {
 	for _, rec := range records {
 		row := make(map[string]any, len(rec))
 		for key, value := range rec {
-			if looksNumeric(value) {
+			if looksNumeric(value) && !codeLikeNumber(value) {
 				row[key] = asFloatVal(value)
 				continue
 			}

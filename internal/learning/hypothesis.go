@@ -137,13 +137,23 @@ func skewness(xs []float64) float64 {
 
 // WelchTTest is the two-sided Welch two-sample t-test.
 func WelchTTest(a, b []float64) float64 {
-	if len(a) < 2 || len(b) < 2 {
+	return WelchTTestEffective(a, b, float64(len(a)), float64(len(b)))
+}
+
+// WelchTTestEffective is WelchTTest for readings that are not independent. Each
+// sample counts as the number of unrelated readings it is worth, which is never
+// more than its length. Fewer than two on a side prove nothing.
+func WelchTTestEffective(a, b []float64, worthA, worthB float64) float64 {
+	n1 := math.Min(worthA, float64(len(a)))
+	n2 := math.Min(worthB, float64(len(b)))
+	if len(a) < 2 || len(b) < 2 || n1 < 2 || n2 < 2 {
 		return 1
 	}
 	m1, v1 := meanVar(a)
 	m2, v2 := meanVar(b)
-	n1 := float64(len(a))
-	n2 := float64(len(b))
+	// Related readings also understate how much they vary.
+	v1 *= (1 - 1/float64(len(a))) / (1 - 1/n1)
+	v2 *= (1 - 1/float64(len(b))) / (1 - 1/n2)
 	se2 := v1/n1 + v2/n2
 	if se2 == 0 {
 		if m1 == m2 {
@@ -152,19 +162,8 @@ func WelchTTest(a, b []float64) float64 {
 		return 0
 	}
 	t := (m1 - m2) / math.Sqrt(se2)
-	dfNum := se2 * se2
-	dfDen := 0.0
-	if n1 > 1 {
-		dfDen += (v1 / n1) * (v1 / n1) / (n1 - 1)
-	}
-	if n2 > 1 {
-		dfDen += (v2 / n2) * (v2 / n2) / (n2 - 1)
-	}
-	df := dfNum / dfDen
-	if df < 1 {
-		df = 1
-	}
-	return studentTTwoSided(t, df)
+	dfDen := (v1/n1)*(v1/n1)/(n1-1) + (v2/n2)*(v2/n2)/(n2-1)
+	return studentTTwoSided(t, math.Max(se2*se2/dfDen, 1))
 }
 
 func meanVar(xs []float64) (float64, float64) {

@@ -55,6 +55,12 @@ func NewBudget(maxCostUSD float64, maxTokens int, unitCosts map[string]float64) 
 	return &Budget{maxCost: maxCostUSD, maxTokens: maxTokens, unitCosts: copied, domainHolds: map[string]string{}}
 }
 
+// Enforced reports whether the run has a cap that Reserve will refuse to cross. A
+// long loop needs one.
+func (b *Budget) Enforced() bool {
+	return b != nil && (b.MaxCost() > 0 || b.MaxTokens() > 0)
+}
+
 // SeedSpent records spend from an earlier process so a restart cannot spend the cap again.
 func (b *Budget) SeedSpent(cost float64, tokens int) {
 	if b == nil {
