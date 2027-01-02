@@ -59,7 +59,7 @@ func (h factoryLessonsHost) WithPictures(ctx context.Context) context.Context {
 func (h factoryLessonsHost) NewBudgetGuard(limit float64) lessons.BudgetGuard {
 	return NewBudgetGuard(limit)
 }
-func (h factoryLessonsHost) Families() map[string]string { return h.f.Families }
+func (h factoryLessonsHost) Families() map[string]string { return h.f.familiesNow() }
 func (h factoryLessonsHost) FinalIDs() map[string]bool   { return h.f.FinalIDs }
 func (h factoryLessonsHost) AssessUse() map[string]int   { return h.f.AssessUse }
 
