@@ -1,11 +1,12 @@
 package engine
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"sort"
 	"strings"
 
-	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/investigate"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/redact"
@@ -86,7 +87,9 @@ func (c domainCatalog) RequestData(req investigate.DataRequest) (investigate.Dat
 		}
 		req.HypothesisID = h.ID
 	}
-	req.ID, req.Status, req.CreatedAt = ids.New("dreq"), "open", c.f.Clock.NowISO()
+	// The id follows from the request, so two agents that ask at once share a record.
+	sum := sha256.Sum256([]byte(strings.Join([]string{c.domain.ID, c.investigationID, req.Hypothesis, req.Needed, req.Source}, "\x00")))
+	req.ID, req.Status, req.CreatedAt = "dreq_"+hex.EncodeToString(sum[:16]), "open", c.f.Clock.NowISO()
 	if err := c.f.save(kindDataRequest, req.ID, req); err != nil {
 		return req, err
 	}

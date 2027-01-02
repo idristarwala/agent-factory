@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/causal"
-	"github.com/idristarwala/agent-factory/internal/ids"
 )
 
 const kindExperimentReadout = "experiment_readout"
@@ -35,17 +34,18 @@ type ExperimentReadoutInput struct {
 // ExperimentReadout is a stored readout. OutcomeID is set when the lift was clear
 // enough to count as a verified outcome, and Reason says why not otherwise.
 type ExperimentReadout struct {
-	ID        string             `json:"id"`
-	DomainID  string             `json:"domain_id"`
-	FindingID string             `json:"finding_id,omitempty"`
-	Spec      causal.ReadoutSpec `json:"spec"`
-	Readout   causal.Readout     `json:"readout"`
-	DataHash  string             `json:"data_hash"`
-	Verified  bool               `json:"verified"`
-	Reason    string             `json:"reason,omitempty"`
-	OutcomeID string             `json:"outcome_id,omitempty"`
-	ActorID   string             `json:"actor_id,omitempty"`
-	CreatedAt string             `json:"created_at"`
+	ID             string             `json:"id"`
+	DomainID       string             `json:"domain_id"`
+	FindingID      string             `json:"finding_id,omitempty"`
+	Spec           causal.ReadoutSpec `json:"spec"`
+	Readout        causal.Readout     `json:"readout"`
+	DataHash       string             `json:"data_hash"`
+	Verified       bool               `json:"verified"`
+	Reason         string             `json:"reason,omitempty"`
+	HigherIsBetter bool               `json:"higher_is_better"`
+	OutcomeID      string             `json:"outcome_id,omitempty"`
+	ActorID        string             `json:"actor_id,omitempty"`
+	CreatedAt      string             `json:"created_at"`
 }
 
 // RecordExperimentReadout measures a finished test from its rows, so that a claimed
@@ -79,7 +79,7 @@ func (f *Factory) RecordExperimentReadout(ctx context.Context, actorID string, i
 	if err != nil {
 		return refuse(err.Error())
 	}
-	raw, err := json.Marshal(map[string]any{"rows": in.Rows, "spec": in.Spec, "finding": in.FindingID})
+	raw, err := json.Marshal(map[string]any{"domain": in.DomainID, "rows": in.Rows, "spec": in.Spec, "finding": in.FindingID})
 	if err != nil {
 		return ExperimentReadout{}, err
 	}
@@ -91,10 +91,14 @@ func (f *Factory) RecordExperimentReadout(ctx context.Context, actorID string, i
 	}
 	for _, old := range existing {
 		if old.DataHash == hash {
+			if old.HigherIsBetter != *in.HigherIsBetter {
+				return refuse("this test is already recorded with the other value of higher_is_better")
+			}
 			return old, nil
 		}
 	}
-	rec := ExperimentReadout{ID: ids.New("exr"), DomainID: in.DomainID, FindingID: in.FindingID, Spec: in.Spec, Readout: got, DataHash: hash, ActorID: actorID, CreatedAt: f.Clock.NowISO()}
+	// The id follows from the data, so a run that stopped halfway ends in one record.
+	rec := ExperimentReadout{ID: "exr_" + hash[:32], HigherIsBetter: *in.HigherIsBetter, DomainID: in.DomainID, FindingID: in.FindingID, Spec: in.Spec, Readout: got, DataHash: hash, ActorID: actorID, CreatedAt: f.Clock.NowISO()}
 	switch {
 	case got.Verdict == causal.Invalid:
 		rec.Reason = got.Before.Detail

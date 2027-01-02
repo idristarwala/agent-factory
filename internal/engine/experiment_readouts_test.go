@@ -58,6 +58,21 @@ func TestAMeasuredLiftBecomesAVerifiedOutcome(t *testing.T) {
 	if err != nil || again.ID != rec.ID {
 		t.Fatalf("a repeated readout: %+v %v", again, err)
 	}
+	no := false
+	in.HigherIsBetter = &no
+	if _, err := f.RecordExperimentReadout(context.Background(), "owner-1", in); err == nil {
+		t.Fatal("one test was recorded as good and as bad")
+	}
+	in.HigherIsBetter = &yes
+	// A run that stopped after the outcome was saved repeats without a second outcome.
+	hidden := rec
+	hidden.DomainID = "another-domain"
+	if err := f.save(kindExperimentReadout, rec.ID, hidden); err != nil {
+		t.Fatal(err)
+	}
+	if again, err = f.RecordExperimentReadout(context.Background(), "owner-1", in); err != nil || again.ID != rec.ID || again.OutcomeID != rec.OutcomeID {
+		t.Fatalf("a resumed readout: %+v %v", again, err)
+	}
 	in.Rows = experimentRows(0)
 	flat, err := f.RecordExperimentReadout(context.Background(), "owner-1", in)
 	if err != nil || flat.Verified || flat.OutcomeID != "" || flat.Reason == "" {

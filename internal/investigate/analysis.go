@@ -113,6 +113,11 @@ func (s *Session) analyze(ctx context.Context, name string, args map[string]any,
 		})
 	case ToolTreatment:
 		got, err = onRows(ctx, s, args, lim, func(rows []map[string]any, spec causal.TreatmentSpec) (any, error) {
+			for _, name := range spec.Segments {
+				if err := refusePersonal(name); err != nil {
+					return nil, err
+				}
+			}
 			return causal.EstimateTreatment(ctx, rows, spec)
 		})
 	case ToolDesign:
@@ -124,6 +129,9 @@ func (s *Session) analyze(ctx context.Context, name string, args map[string]any,
 		})
 	case ToolReadout:
 		got, err = onRows(ctx, s, args, lim, func(rows []map[string]any, spec causal.ReadoutSpec) (any, error) {
+			if err := refusePersonal(spec.Unit); err != nil {
+				return nil, err
+			}
 			return causal.ReadExperiment(ctx, rows, spec)
 		})
 	default:

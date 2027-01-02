@@ -135,6 +135,8 @@ func TestAssociationAndGraphToolsRefusePersonalColumns(t *testing.T) {
 	}
 	refused(t, s, ToolEntityGraph, map[string]any{"table": "people", "entity": "email", "shared": []any{"card_id"}}, "personal details")
 	refused(t, s, ToolAssociations, map[string]any{"table": "people", "basket": "card_id", "item": "email"}, "personal details")
+	refused(t, s, ToolTreatment, map[string]any{"table": "people", "outcome": "a", "treatment": "b", "segments": []any{"email"}}, "personal details")
+	refused(t, s, ToolReadout, map[string]any{"table": "people", "unit": "email"}, "personal details")
 }
 
 func TestAnalysisStopsAtTheTimeLimitAndNeedsAGrant(t *testing.T) {
