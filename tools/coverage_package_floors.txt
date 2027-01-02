@@ -57,3 +57,4 @@ internal/worker 82.4
 pkg/factory 74.5
 pkg/target 37.3
 sdk/go 95.4
+tools/invariantlint 94.0

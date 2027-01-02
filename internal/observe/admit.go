@@ -223,22 +223,9 @@ func (s *Service) Reopen(caseID, reason string) (model.Case, error) {
 	if c.Condition != model.CaseCompleted {
 		return c, s.Host.Refuse("reopen", "only a completed case can be reopened")
 	}
-	if c.DecisionID != "" {
-		c.HistoryDecisionIDs = append(c.HistoryDecisionIDs, c.DecisionID)
-		raw, err := s.Host.Store().Get("decision", c.DecisionID)
-		if err != nil {
-			return c, err
-		}
-		if raw != nil {
-			dec, err := decode[model.Decision](raw)
-			if err != nil {
-				return c, err
-			}
-			dec.Reopened = true
-			if err := s.Host.Save("decision", dec.ID, dec); err != nil {
-				return c, err
-			}
-		}
+	reopened := c.DecisionID
+	if reopened != "" {
+		c.HistoryDecisionIDs = append(c.HistoryDecisionIDs, reopened)
 	}
 	c.Condition = model.CaseInProgress
 	if c.SnapshotID != "" {
@@ -249,6 +236,22 @@ func (s *Service) Reopen(caseID, reason string) (model.Case, error) {
 	c.UpdatedAt = s.Host.Clock().NowISO()
 	now := c.UpdatedAt
 	err = s.Host.Store().Tx(func(tx *sql.Tx) error {
+		if reopened != "" {
+			raw, err := s.Host.Store().GetTxForUpdate(tx, "decision", reopened)
+			if err != nil {
+				return err
+			}
+			if raw != nil {
+				dec, err := decode[model.Decision](raw)
+				if err != nil {
+					return err
+				}
+				dec.Reopened = true
+				if err := s.Host.Store().PutTx(tx, "decision", dec.ID, dec); err != nil {
+					return err
+				}
+			}
+		}
 		for _, member := range c.Members {
 			if _, err := s.Host.Store().ExecTx(tx, `INSERT INTO open_members(domain_id, case_kind, member_id, case_id, tenant_id) VALUES (?, ?, ?, ?, ?)
 				ON CONFLICT(tenant_id, domain_id, case_kind, member_id) DO UPDATE SET case_id = excluded.case_id`, c.DomainID, c.Kind, member, c.ID, s.Host.Store().CurrentTenant()); err != nil {

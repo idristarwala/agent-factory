@@ -489,6 +489,7 @@ func settlePlantedCase(f *engine.Factory, domainID, actorID, itemID string, list
 	if decID := fmt.Sprint(got["decision_id"]); decID != "" && decID != "<nil>" {
 		dec, _ := f.Store.Get("decision", decID)
 		dec["confirmed_answer"] = truth
+		//invariant:allow strictwrites -- evaluation data, and no other worker is running
 		_ = f.Store.Put("decision", decID, dec)
 	}
 	return c.ID

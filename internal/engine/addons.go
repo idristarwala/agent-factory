@@ -212,9 +212,6 @@ func (f *Factory) refreshDomainRuntime(d model.Domain) error {
 		return err
 	}
 	d.PinnedAddons = runtime.PinnedAddons
-	if err := f.save("domain", d.ID, d); err != nil {
-		return err
-	}
 	var parent *model.Configuration
 	if d.CurrentConfigurationID != "" {
 		if cfg, cfgErr := f.getConfig(d.CurrentConfigurationID); cfgErr == nil {
@@ -223,10 +220,7 @@ func (f *Factory) refreshDomainRuntime(d model.Domain) error {
 	}
 	cfg := f.newConfiguration(runtime, parent, dActiveLessons(parent))
 	d.CurrentConfigurationID = cfg.ID
-	if err := f.save("configuration", cfg.ID, cfg); err != nil {
-		return err
-	}
-	if err := f.save("domain", d.ID, d); err != nil {
+	if err := f.putInForce(d, cfg); err != nil {
 		return err
 	}
 	f.mcpMu.Lock()

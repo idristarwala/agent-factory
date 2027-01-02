@@ -152,10 +152,15 @@ def main() -> int:
     ]:
         if not (ROOT / doc).exists():
             errors.append(f"missing {doc}")
-    for skill in ["onboarding", "authoring-a-domain", "running-evals", "debugging"]:
+    for skill in ["onboarding", "authoring-a-domain", "running-evals", "debugging", "benchmark-integrity", "self-review"]:
         skill_path = ROOT / ".agents" / "skills" / skill / "SKILL.md"
         if not skill_path.exists():
             errors.append(f"missing {skill_path.relative_to(ROOT).as_posix()}")
+    template = (ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md").read_text(encoding="utf-8")
+    for name, text in {"AGENTS.md": CANONICAL, ".github/PULL_REQUEST_TEMPLATE.md": template}.items():
+        for skill in ["benchmark-integrity", "self-review"]:
+            if f".agents/skills/{skill}/SKILL.md" not in text:
+                errors.append(f"{name} does not link .agents/skills/{skill}/SKILL.md")
     sys.path.insert(0, str(ROOT / "scripts"))
     from check_prepared_scorecard import missing_prepared_scorecard
 

@@ -32,6 +32,7 @@ Claude, Grok, and Codex share this repository. Claude reviews Grok's pull reques
 
 **Handing over**
 
+- Before you ask for review, work through `.agents/skills/self-review/SKILL.md` on your full diff and write the result in the Handoff section. If you changed a benchmark, a fixture, or scoring, also follow `.agents/skills/benchmark-integrity/SKILL.md`.
 - To ask for review, get CI green, mark the pull request ready, and comment `Ready for review: <full sha>`. Name the reviewer in the pull request: Claude for Grok's work, Grok for Claude's work. If Codex built the change, name Grok or Claude. After you fix review comments, comment `Ready for review: <full sha>` again on the new commit. No script or workflow depends on the `gemini-review` label, so do not add it. The request for review is that comment.
 - If you stop early, push your work, leave the pull request in draft, and update its Handoff section with what is done, what is left, and what failed. Then comment `Released by <agent>` on the issue.
 - Take over another agent's branch only after that release comment or when Idris says so. Read the Handoff section first.
@@ -50,14 +51,16 @@ Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Nobody
 
 ## Invariants
 
-- Evidence states stay distinct: `present`, `absent`, `unknown`, `failed`. Never treat `unknown` or `failed` as `absent`.
-- Snapshots and configurations are immutable versions. A proposal names exactly one configuration.
-- Five strict boundaries are atomic: single-use authorizations, durable send intentions, config activation, one decision per proposal, budget reservation.
-- PostgreSQL claims work with `FOR UPDATE SKIP LOCKED`. SQLite claims work under a write lock.
-- An outside action with no proof is `Unknown`. Recovery never resends blindly.
-- Feedback, lessons, and model output cannot widen authority.
-- Explain reads the record. It never asks a model to invent a reason.
-- The foundation contains no names from one field of work. New domains are folders under `examples/` or a copy of one.
+The check named on each line is described in `docs/agents/invariants.md`. Run them with `go run scripts/check_deps.go` and `go test ./tools/invariantlint`.
+
+- Evidence states stay distinct: `present`, `absent`, `unknown`, `failed`. Never treat `unknown` or `failed` as `absent`. Check: `evidencestates`.
+- Snapshots and configurations are immutable versions. A proposal names exactly one configuration. Check: `versionwrites`.
+- Five strict boundaries are atomic: single-use authorizations, durable send intentions, config activation, one decision per proposal, budget reservation. Check: `strictwrites`, `FuzzAuthorization`, `FuzzBudget`.
+- PostgreSQL claims work with `FOR UPDATE SKIP LOCKED`. SQLite claims work under a write lock. Check: `claimlocks`.
+- An outside action with no proof is `Unknown`. Recovery never resends blindly. Check: `TestReach`, `FuzzAuthorization`.
+- Feedback, lessons, and model output cannot widen authority. Check: `TestReach`.
+- Explain reads the record. It never asks a model to invent a reason. Check: `TestReach`.
+- The foundation contains no names from one field of work. New domains are folders under `examples/` or a copy of one. Check: `domainnames`.
 
 ## Contribution rules
 
@@ -130,5 +133,6 @@ Hashed UI bundles are not committed. Git keeps `internal/webui/dist/placeholder.
 | Pattern discovery and findings | `docs/agents/discovery.md` |
 | Scoring, Prove It, forecasting, benchmarks | `docs/agents/evaluation.md` |
 | Workers, storage, streams, metrics | `docs/agents/operations.md` |
+| Anything an invariant covers, or the linter itself | `docs/agents/invariants.md` |
 
 Diagrams are in `docs/ARCHITECTURE.md`. Reasons behind design choices are in `DESIGN.md`. Release history is in `CHANGELOG.md`.

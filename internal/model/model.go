@@ -91,6 +91,11 @@ const (
 	ActionShadowed              ActionState = "shadowed"
 )
 
+// Unsent reports whether the action still waits, so it can be withdrawn.
+func (s ActionState) Unsent() bool {
+	return s == ActionProposed || s == ActionPendingSecondApproval || s == ActionAuthorized
+}
+
 const (
 	ModeLive     = "live"
 	ModePractice = "practice"
