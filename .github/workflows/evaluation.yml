@@ -64,7 +64,9 @@ jobs:
         env:
           AGENT_FACTORY_BIN: ${{ github.workspace }}/agent-factory
         run: |
-          python3 benchmarks/proveit/smoke.py
+          python3 -m unittest discover -s benchmarks/integrity/tests
+          # reproduce.py below runs the same false-discovery trials and the same gate.
+          python3 benchmarks/proveit/smoke.py --without-trials
           python3 -m unittest discover -s benchmarks/proveit/tests
           python3 benchmarks/proveit/reproduce.py --offline --out /tmp/proveit-scorecard-a --commit "$GITHUB_SHA"
           python3 benchmarks/proveit/reproduce.py --offline --out /tmp/proveit-scorecard-b --commit "$GITHUB_SHA"
@@ -96,8 +98,8 @@ jobs:
           python3 benchmarks/phase13/harness/pack_guard.py --binary ./agent-factory
       - name: offline learning-curve replay
         run: |
-          ./agent-factory learning-curve --dataset retail-inventory --scenario stable --months 6 --seed 13
-          ./agent-factory learning-curve --dataset energy-gefcom --scenario regime --months 6 --seed 13
+          ./agent-factory learning-curve --dataset online-retail --scenario stable --months 6 --seed 13
+          ./agent-factory learning-curve --dataset household-power --scenario regime --months 6 --seed 13
       - uses: actions/upload-artifact@v7
         with:
           name: evaluation-report

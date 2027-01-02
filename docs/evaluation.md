@@ -45,10 +45,12 @@ Every release includes a scorecard, called Prove It, that compares Agent Factory
 | --- | --- |
 | Baselines | Classical forecasting and anomaly methods, SQL slice search, and a single model, on the same data and graders |
 | Sealed holdouts | Data whose rows and labels stay outside the repository. Only commitment hashes are public |
-| False discoveries | Pattern discovery on data with no pattern. A release is blocked above a 5% rate |
+| False discoveries | Pattern discovery on each field's own data, with and without a planted pattern. A release is blocked above a 5% rate |
 | Generality | Domain packs from several fields, run on the same unmodified engine |
-| Learning curves | A copy that learns against a frozen copy over six simulated months |
+| Learning curves | A copy that learns against a frozen copy over six months of real daily data |
 | Business value | Modeled retail cost and analyst hours, from published assumptions |
+
+Agent Factory runs [sealed](../benchmarks/proveit/METHODOLOGY.md#sealed-runs): it cannot reach the answers, the repository, or any network address except the model. Every run is then checked for leaked answers, and a scorecard without a clean check is refused.
 
 ```mermaid
 flowchart LR
