@@ -4,7 +4,7 @@ A release starts from a tag. The workflow in `.github/workflows/release.yml` bui
 
 ## Before you tag
 
-1. Confirm that CI is green on `main`.
+1. Confirm that CI, Windows, and Evaluation are all green on the commit of `main` that you will tag. The Windows tests and part of Evaluation do not run on most pull requests. If a newer commit replaced that run, start the workflow by hand from the Actions tab.
 2. Move the entries under **Unreleased** in `CHANGELOG.md` to the new version, and write `docs/release-notes/vX.Y.Z.md`. The workflow publishes that file as the release notes.
 3. Generate the scorecard and check it from a full clone:
 
