@@ -398,7 +398,7 @@ func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTar
 		schedWG = f.StartScheduler(stopSched)
 	}
 	stopRetain := make(chan struct{})
-	go runRetentionLoop(f.Store, stopRetain)
+	retainWG := startRetention(f.Store, stopRetain)
 	token, issued, err := f.BootstrapAuth()
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -407,6 +407,7 @@ func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTar
 		if schedWG != nil {
 			schedWG.Wait()
 		}
+		retainWG.Wait()
 		if pool != nil {
 			pool.Stop()
 		}
@@ -430,43 +431,17 @@ func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTar
 		if err != nil && err != http.ErrServerClosed {
 			slog.Error("http serve failed", "err", err)
 			fmt.Fprintln(stderr, err)
-			shutdownRuntime(srv, stopSched, stopRetain, schedWG, pool, f)
+			shutdownRuntime(srv, stopSched, stopRetain, schedWG, retainWG, pool, f)
 			return 1
 		}
 	case <-sigCtx.Done():
 		slog.Info("shutting down", "signal", "interrupt")
 	}
-	shutdownRuntime(srv, stopSched, stopRetain, schedWG, pool, f)
+	shutdownRuntime(srv, stopSched, stopRetain, schedWG, retainWG, pool, f)
 	return 0
 }
 
-func runRetentionLoop(st *store.Store, stop <-chan struct{}) {
-	ticker := time.NewTicker(time.Hour)
-	defer ticker.Stop()
-	holder := fmt.Sprintf("retain-%d", os.Getpid())
-	fence := fmt.Sprintf("retain-%d-%d", os.Getpid(), time.Now().UnixNano())
-	defer func() { _ = st.ReleaseLease("retention", holder, fence) }()
-	for {
-		select {
-		case <-stop:
-			return
-		case <-ticker.C:
-			_, held, err := st.AcquireLease("retention", holder, fence, 2*time.Minute, time.Now().UTC())
-			if err != nil {
-				slog.Error("retention lease failed", "err", err)
-				continue
-			}
-			if !held {
-				continue
-			}
-			if _, err := st.Retain(store.RetentionFromEnv(), time.Now().UTC()); err != nil {
-				slog.Error("retention failed", "err", err)
-			}
-		}
-	}
-}
-
-func shutdownRuntime(srv *http.Server, stopSched, stopRetain chan struct{}, schedWG interface{ Wait() }, pool *worker.Pool, f *engine.Factory) {
+func shutdownRuntime(srv *http.Server, stopSched, stopRetain chan struct{}, schedWG, retainWG interface{ Wait() }, pool *worker.Pool, f *engine.Factory) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
@@ -476,6 +451,9 @@ func shutdownRuntime(srv *http.Server, stopSched, stopRetain chan struct{}, sche
 	close(stopRetain)
 	if schedWG != nil {
 		schedWG.Wait()
+	}
+	if retainWG != nil {
+		retainWG.Wait()
 	}
 	if pool != nil {
 		pool.Stop()
