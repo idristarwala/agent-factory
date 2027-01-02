@@ -251,6 +251,7 @@ func generatedRouteDescriptors() []RouteDescriptor {
 		{Method: "GET", Path: "/api/domains/{id}/discovery-memory", ReadScope: "decide", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "POST", Path: "/api/domains/{id}/discovery-memory", ReadScope: "", WriteScope: "policy", MinAuthority: "owner_or_policy", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "GET", Path: "/api/hypotheses", ReadScope: "decide", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
+		{Method: "GET", Path: "/api/data-requests", ReadScope: "decide", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "GET", Path: "/api/proveit/catalog", ReadScope: "decide", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "GET", Path: "/api/proveit/baselines", ReadScope: "decide", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "POST", Path: "/api/proveit/baselines", ReadScope: "", WriteScope: "policy", MinAuthority: "owner_or_policy", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},

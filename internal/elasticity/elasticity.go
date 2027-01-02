@@ -149,6 +149,9 @@ func Estimate(ctx context.Context, rows []map[string]any, spec Spec) (Result, er
 	if err != nil {
 		return Result{}, err
 	}
+	if fit.FreeRows < 1 {
+		return Result{}, fmt.Errorf("%d rows are too few for this many series and periods, so no interval can be given", fit.Rows)
+	}
 	own, ok := fit.Coef(columnPrice)
 	if !ok {
 		return Result{}, fmt.Errorf("no series changed its price on its own, so the rows cannot show an elasticity")

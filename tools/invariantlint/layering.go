@@ -50,7 +50,7 @@ var allowedImports = map[string]string{
 	"governance":  "auth canonical clock errs ids learning model obs providers redact store",
 	"ids":         "",
 	"images":      "egress ids model",
-	"investigate": "affinity causal codemode discovery economics elasticity optimize providers rca redact source timeseries",
+	"investigate": "affinity answerkey causal codemode discovery economics elasticity optimize providers rca redact source timeseries",
 	"learning":    "errs model predicate",
 	"lessons":     "checks clock discovery errs governance ids images learning model obs predicate providers redact replication runtime source steward store target",
 	"llm":         "",

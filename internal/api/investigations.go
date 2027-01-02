@@ -121,3 +121,12 @@ func (s *Server) hypotheses(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.fac(r).ListHypotheses(r.URL.Query().Get("domain_id"), r.URL.Query().Get("investigation_id"))
 	writeResult(w, rows, err)
 }
+
+func (s *Server) dataRequests(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeMethod(w, "GET /api/data-requests")
+		return
+	}
+	rows, err := s.fac(r).ListDataRequests(r.URL.Query().Get("domain_id"), r.URL.Query().Get("investigation_id"))
+	writeResult(w, rows, err)
+}

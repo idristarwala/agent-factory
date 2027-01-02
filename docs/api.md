@@ -196,6 +196,7 @@
 | GET | `/api/investigations/{id}/hypotheses` `/rounds` `/partitions` `/traces` | Read the tried-hypothesis ledger, coordinator rounds, search partitions, and per-hypothesis traces |
 | GET/POST | `/api/domains/{id}/discovery-memory` | Read or write cross-run discovery memory. Validated writes need verification |
 | GET | `/api/hypotheses` | List durable hypotheses for a domain or investigation |
+| GET | `/api/data-requests` | List the data that investigations asked for to settle a hypothesis. Nothing is fetched. Filter by `domain_id` and `investigation_id` |
 | GET | `/api/proveit/catalog` | List Prove It domains and sealed-holdout commitments |
 | GET/POST | `/api/proveit/baselines` | List or record baseline comparison runs |
 | GET | `/api/proveit/baselines/{id}` | Read one baseline comparison run |

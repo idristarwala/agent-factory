@@ -205,6 +205,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/investigations", s.investigations)
 	mux.HandleFunc("/api/investigations/", s.investigationByID)
 	mux.HandleFunc("GET /api/hypotheses", s.hypotheses)
+	mux.HandleFunc("GET /api/data-requests", s.dataRequests)
 	mux.HandleFunc("GET /api/proveit/catalog", s.proveitCatalog)
 	mux.HandleFunc("GET /api/proveit/baselines", s.proveitBaselines)
 	mux.HandleFunc("POST /api/proveit/baselines", s.proveitBaselines)

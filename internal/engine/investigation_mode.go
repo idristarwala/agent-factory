@@ -95,7 +95,7 @@ func (f *Factory) investigationSession(d model.Domain, caseID string) (*investig
 	}
 	f.investMu.Unlock()
 	granted := d.PatternVocab.Tools
-	return &investigate.Session{Data: data, Budget: budget, Limits: investigate.Limits{}, Granted: granted}, nil
+	return &investigate.Session{Data: data, Budget: budget, Limits: investigate.Limits{}, Granted: granted, Catalog: domainCatalog{f: f, domain: d, investigationID: caseID}}, nil
 }
 
 func (f *Factory) saveInvestigationDataset(domainID string, datasets map[string][]map[string]any, hidden []string) error {
@@ -205,6 +205,7 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 		session := &investigate.Session{
 			Data: data, Budget: runBudget,
 			Limits: investigate.Limits{}, Granted: granted, Canaries: req.Canaries, Spend: spend,
+			Catalog: domainCatalog{f: f, domain: d, investigationID: run.ID},
 		}
 		provider := f.ProviderFor(first(agent.ModelTier, "worker"))
 		if provider == nil {

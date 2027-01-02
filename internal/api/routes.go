@@ -257,6 +257,7 @@ func HTTPRoutes() []HTTPRoute {
 		{"GET", "/api/domains/{id}/discovery-memory"},
 		{"POST", "/api/domains/{id}/discovery-memory"},
 		{"GET", "/api/hypotheses"},
+		{"GET", "/api/data-requests"},
 		{"GET", "/api/proveit/catalog"},
 		{"GET", "/api/proveit/baselines"},
 		{"POST", "/api/proveit/baselines"},

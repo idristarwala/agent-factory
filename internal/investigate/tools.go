@@ -28,10 +28,11 @@ const (
 
 // ToolNames are the investigation tools a steward may grant.
 func ToolNames() []string {
-	return []string{
+	names := []string{
 		ToolQuerySQL, ToolRunScript, ToolCompareRecords, ToolScoreAnomalies,
 		ToolDetectChangepoints, ToolDiscoverCausal, ToolEstimateCausal, ToolLocalizeRCA, ToolEstimateImpact,
 	}
+	return append(append(names, analysisToolNames...), catalogToolNames...)
 }
 
 // IsTool reports whether name is an investigation tool.
@@ -55,7 +56,7 @@ type Tool struct {
 func Tools() []Tool {
 	text := map[string]any{"type": "string"}
 	numberSeries := map[string]any{"type": "array", "items": map[string]any{"type": "number"}}
-	return []Tool{
+	tools := []Tool{
 		{ToolListTables, "List the dataset tables and columns this run may read.", map[string]any{"type": "object", "properties": map[string]any{}}},
 		{ToolQuerySQL, "Run one read-only SQL SELECT or WITH against the named dataset tables. Joins are allowed. Writes, DDL, and ATTACH are refused.", map[string]any{
 			"type": "object", "properties": map[string]any{"query": text, "sql": text},
@@ -91,6 +92,7 @@ func Tools() []Tool {
 			}, "required": []any{"measure", "slice"},
 		}},
 	}
+	return append(append(tools, analysisTools()...), catalogTools()...)
 }
 
 // Session binds one dataset, budget, and limits for tool calls.
@@ -101,6 +103,8 @@ type Session struct {
 	Granted  []string
 	Canaries []string
 	Spend    Spend
+	// Catalog knows the sources beyond Data. Without one only the tables are listed.
+	Catalog Catalog
 }
 
 // Spend reserves cost before a model call and records the actual cost after.
@@ -189,8 +193,17 @@ func (s *Session) Call(ctx context.Context, name string, args map[string]any) (a
 		got, err = s.localize(args)
 	case ToolEstimateImpact:
 		got, err = s.impact(args)
+	case ToolListSources:
+		got, err = s.sources()
+	case ToolSchemaCatalog:
+		got, err = s.schemaCatalog(args)
+	case ToolRequestData:
+		got, err = s.requestData(args)
 	default:
-		return nil, fmt.Errorf("unknown investigation tool %s", name)
+		var handled bool
+		if got, handled, err = s.analyze(ctx, name, args, lim); !handled {
+			return nil, fmt.Errorf("unknown investigation tool %s", name)
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -369,6 +382,10 @@ func (s *Session) series(args map[string]any) ([]float64, error) {
 	if column == "" || column == "<nil>" {
 		return nil, fmt.Errorf("values or column is required")
 	}
+	return numericColumn(rows, column)
+}
+
+func numericColumn(rows []map[string]any, column string) ([]float64, error) {
 	var values []float64
 	for _, row := range rows {
 		value, ok := lookup(row, column)
