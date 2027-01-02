@@ -48,45 +48,7 @@ func (f *Factory) persistDomainSecrets(d *model.Domain) error {
 	if d == nil || f.Store == nil {
 		return nil
 	}
-	for i := range d.ActionTargets {
-		item := &d.ActionTargets[i]
-		if strings.TrimSpace(item.Token) != "" {
-			if err := f.Store.PutConnectorSecret("action_target", item.Name, "token", item.Token); err != nil {
-				return err
-			}
-			item.Token = ""
-		}
-		for key, value := range item.Headers {
-			if strings.TrimSpace(value) == "" {
-				continue
-			}
-			if err := f.Store.PutConnectorSecret("action_target", item.Name, "header:"+key, value); err != nil {
-				return err
-			}
-		}
-		if len(item.Headers) > 0 {
-			item.Headers = nil
-		}
-	}
-	for i := range d.MCP {
-		item := &d.MCP[i]
-		name := d.ID + "/" + item.Name
-		for key, value := range item.Headers {
-			if strings.TrimSpace(value) == "" {
-				continue
-			}
-			if err := f.Store.PutConnectorSecret("mcp_header", name, "header:"+key, value); err != nil {
-				return err
-			}
-		}
-		if len(item.Headers) > 0 {
-			item.Headers = nil
-		}
-		if item.OAuth != nil && strings.TrimSpace(item.OAuth.RefreshTokenEnv) == "" {
-			// Refresh tokens obtained interactively live in the vault, not domain JSON.
-		}
-	}
-	return nil
+	return f.Store.VaultDomainSecrets(d)
 }
 
 func (f *Factory) rehydrateDomainSecrets(d *model.Domain) error {

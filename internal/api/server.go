@@ -580,7 +580,7 @@ func (s *Server) sessionCookie(r *http.Request, value string, ttl time.Duration)
 }
 
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
-	domains, _ := s.fac(r).ListDomains()
+	domains, _ := s.publicDomains(r)
 	status := map[string]any{
 		"counts": s.fac(r).CaseCounts(""), "provider": s.fac(r).Provider.Name(),
 		"token_usage": s.fac(r).TokenUsage(), "targets": s.fac(r).ListTargetNames(),
@@ -763,7 +763,7 @@ func (s *Server) define(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"domain": d, "configuration": cfg})
+	writeJSON(w, 200, map[string]any{"domain": d.Public(), "configuration": cfg})
 }
 
 func (s *Server) admit(w http.ResponseWriter, r *http.Request) {
@@ -847,7 +847,16 @@ func (s *Server) loadDomain(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"domain": d, "configuration": cfg})
+	writeJSON(w, 200, map[string]any{"domain": d.Public(), "configuration": cfg})
+}
+
+// publicDomains lists domains without connector credentials.
+func (s *Server) publicDomains(r *http.Request) ([]model.Domain, error) {
+	rows, err := s.fac(r).ListDomains()
+	for i := range rows {
+		rows[i] = rows[i].Public()
+	}
+	return rows, err
 }
 
 func (s *Server) domains(w http.ResponseWriter, r *http.Request) {
@@ -855,7 +864,7 @@ func (s *Server) domains(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/domains")
 		return
 	}
-	rows, err := s.fac(r).ListDomains()
+	rows, err := s.publicDomains(r)
 	writeResult(w, rows, err)
 }
 
@@ -934,14 +943,14 @@ func (s *Server) domainByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d, err := s.fac(r).SetExecutionMode(id, actor(r).ID, in.Mode)
-		writeResult(w, d, err)
+		writeResult(w, d.Public(), err)
 		return
 	}
 	if r.Method != http.MethodGet {
 		writeMethod(w, "GET /api/domains/{id}")
 		return
 	}
-	d, err := s.fac(r).ListDomains()
+	d, err := s.publicDomains(r)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -1068,7 +1077,7 @@ func (s *Server) specialistsAction(w http.ResponseWriter, r *http.Request, path 
 			return
 		}
 		d, err := s.fac(r).PromoteSpecialists(in.DomainID, actor(r).ID, in.OverrideReason, in.Force)
-		writeResult(w, d, err)
+		writeResult(w, d.Public(), err)
 	case "disable":
 		if r.Method != http.MethodPost {
 			writeMethod(w, "POST /api/specialists/disable")
@@ -1082,7 +1091,7 @@ func (s *Server) specialistsAction(w http.ResponseWriter, r *http.Request, path 
 			return
 		}
 		d, err := s.fac(r).DisableSpecialists(in.DomainID, actor(r).ID)
-		writeResult(w, d, err)
+		writeResult(w, d.Public(), err)
 	default:
 		if r.Method != http.MethodGet {
 			writeMethod(w, "GET /api/specialists")

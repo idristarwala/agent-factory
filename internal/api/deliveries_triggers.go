@@ -212,7 +212,7 @@ func (s *Server) domainDecisionMemory(w http.ResponseWriter, r *http.Request, do
 			return
 		}
 		d, err := s.fac(r).SetDecisionMemory(domainID, actor(r).ID, in.Enabled, in.TopK)
-		writeResult(w, d, err)
+		writeResult(w, d.Public(), err)
 	default:
 		writeMethod(w, "GET or POST /api/domains/{id}/decision-memory")
 	}

@@ -56,6 +56,10 @@ func Open(dsn string) (*Store, error) {
 		_ = st.Close()
 		return nil, err
 	}
+	if err := st.vaultStoredDomainSecrets(); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
 	return st, nil
 }
 

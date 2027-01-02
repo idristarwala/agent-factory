@@ -719,6 +719,12 @@ func nullIfEmpty(v string) any {
 // ActivateConfiguration puts a configuration in force together with the lesson it
 // was made for and the lessons that go off for it: all of them, or nothing.
 func (s *Store) ActivateConfiguration(domain model.Domain, lesson model.Lesson, config model.Configuration, off ...model.Lesson) error {
+	// The caller's domain may hold live credentials, which it still needs.
+	domain.ActionTargets = append([]model.ActionTarget(nil), domain.ActionTargets...)
+	domain.MCP = append([]model.MCPServer(nil), domain.MCP...)
+	if err := s.VaultDomainSecrets(&domain); err != nil {
+		return err
+	}
 	return s.Tx(func(tx *sql.Tx) error {
 		for _, other := range off {
 			if err := s.PutTx(tx, "lesson", other.ID, other); err != nil {
