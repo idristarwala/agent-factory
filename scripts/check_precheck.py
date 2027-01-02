@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""Fail if a required CI run step has no equivalent in scripts/precheck.sh."""
+
+from __future__ import annotations
+
+import argparse
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
+PRECHECK = ROOT / "scripts" / "precheck.sh"
+
+# Required merge checks and the jobs they wait for. Windows jobs are optional.
+REQUIRED_JOB_NAMES = (
+    "go",
+    "postgres",
+    "web",
+    "binary-quickstart",
+    "agent-docs",
+)
+OPTIONAL_JOB_PREFIXES = ("windows",)
+
+MARKER = re.compile(r"^\s*# ci-step:\s+(.+?)\s*$")
+
+
+def parse_workflow(text: str) -> dict[str, dict]:
+    """Parse the subset of GitHub Actions YAML used by ci.yml."""
+    jobs: dict[str, dict] = {}
+    in_jobs = False
+    job_id: str | None = None
+    job: dict | None = None
+    in_steps = False
+    step: dict | None = None
+    run_indent: int | None = None
+    run_lines: list[str] = []
+    needs_list = False
+
+    def finish_run() -> None:
+        nonlocal run_indent, run_lines
+        if step is not None and run_indent is not None:
+            step["run"] = "\n".join(run_lines).rstrip() + ("\n" if run_lines else "")
+        run_indent = None
+        run_lines = []
+
+    def finish_step() -> None:
+        nonlocal step
+        finish_run()
+        if job is not None and step is not None:
+            job["steps"].append(step)
+        step = None
+
+    def finish_job() -> None:
+        nonlocal job_id, job, in_steps, needs_list
+        finish_step()
+        if job_id is not None and job is not None:
+            jobs[job_id] = job
+        job_id = None
+        job = None
+        in_steps = False
+        needs_list = False
+
+    for raw in text.splitlines():
+        if run_indent is not None:
+            if raw.strip() == "":
+                run_lines.append("")
+                continue
+            indent = len(raw) - len(raw.lstrip(" "))
+            if indent >= run_indent:
+                run_lines.append(raw[run_indent:])
+                continue
+            finish_run()
+
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        stripped = raw.strip()
+
+        if indent == 0:
+            finish_job()
+            in_jobs = stripped == "jobs:"
+            continue
+        if not in_jobs:
+            continue
+        if indent == 2 and stripped.endswith(":"):
+            finish_job()
+            job_id = stripped[:-1]
+            job = {"id": job_id, "name": job_id, "needs": [], "steps": []}
+            continue
+        if job is None:
+            continue
+        if indent == 4:
+            finish_step()
+            in_steps = False
+            needs_list = False
+            if stripped.startswith("name:"):
+                job["name"] = _scalar(stripped[5:])
+            elif stripped == "needs:":
+                needs_list = True
+            elif stripped.startswith("needs:"):
+                job["needs"] = _needs(stripped[6:])
+            elif stripped == "steps:":
+                in_steps = True
+            continue
+        if needs_list and indent == 6 and stripped.startswith("- "):
+            job["needs"].append(stripped[2:].strip())
+            continue
+        if not in_steps:
+            continue
+        if indent == 6 and stripped.startswith("- "):
+            finish_step()
+            step = {}
+            rest = stripped[2:]
+            if rest:
+                _assign_step(step, rest)
+            continue
+        if step is not None and indent >= 8:
+            if stripped.startswith("run: |") or stripped.startswith("run: >"):
+                finish_run()
+                run_indent = indent + 2
+                run_lines = []
+            else:
+                _assign_step(step, stripped)
+    finish_job()
+    return jobs
+
+
+def _scalar(value: str) -> str:
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
+        return value[1:-1]
+    return value
+
+
+def _needs(value: str) -> list[str]:
+    value = value.strip()
+    if value.startswith("[") and value.endswith("]"):
+        inner = value[1:-1].strip()
+        if not inner:
+            return []
+        return [part.strip() for part in inner.split(",") if part.strip()]
+    if value:
+        return [value]
+    return []
+
+
+def _assign_step(step: dict, line: str) -> None:
+    if ":" not in line:
+        return
+    key, value = line.split(":", 1)
+    key = key.strip()
+    value = value.strip()
+    if key in {"name", "uses", "run", "if"}:
+        step[key] = _scalar(value) if key != "run" or not value.startswith("|") else value
+
+
+def job_is_optional(job: dict) -> bool:
+    name = str(job.get("name") or job["id"])
+    return name.startswith(OPTIONAL_JOB_PREFIXES) or job["id"].startswith(OPTIONAL_JOB_PREFIXES)
+
+
+def required_jobs(jobs: dict[str, dict]) -> list[str]:
+    by_name = {job["name"]: job_id for job_id, job in jobs.items()}
+    missing = [name for name in REQUIRED_JOB_NAMES if name not in by_name]
+    if missing:
+        raise SystemExit("ci.yml is missing required jobs: " + ", ".join(missing))
+    wanted: set[str] = set()
+
+    def add(job_id: str) -> None:
+        if job_id in wanted:
+            return
+        job = jobs.get(job_id)
+        if job is None:
+            raise SystemExit(f"ci.yml job {job_id} is needed but missing")
+        if job_is_optional(job):
+            return
+        wanted.add(job_id)
+        for dep in job.get("needs") or []:
+            add(dep)
+
+    for name in REQUIRED_JOB_NAMES:
+        add(by_name[name])
+    return sorted(wanted)
+
+
+def step_key(job_id: str, step: dict, index: int) -> str:
+    if step.get("name"):
+        return f"{job_id}/{step['name']}"
+    run = (step.get("run") or "").strip().splitlines()
+    first = run[0].strip() if run else f"step-{index}"
+    first = re.sub(r"\s+", " ", first)
+    return f"{job_id}/{first}"
+
+
+def required_run_steps(jobs: dict[str, dict]) -> list[str]:
+    keys: list[str] = []
+    for job_id in required_jobs(jobs):
+        for index, step in enumerate(jobs[job_id]["steps"], start=1):
+            if "run" not in step:
+                continue
+            keys.append(step_key(job_id, step, index))
+    return keys
+
+
+def precheck_markers(text: str) -> list[str]:
+    found: list[str] = []
+    for line in text.splitlines():
+        match = MARKER.match(line)
+        if match:
+            found.append(match.group(1))
+    return found
+
+
+def coverage_errors(workflow_text: str, precheck_text: str) -> list[str]:
+    jobs = parse_workflow(workflow_text)
+    needed = required_run_steps(jobs)
+    markers = precheck_markers(precheck_text)
+    errors: list[str] = []
+    marker_set = set(markers)
+    for key in needed:
+        if key not in marker_set:
+            errors.append(f"required CI step has no precheck equivalent: {key}")
+    needed_set = set(needed)
+    for key in markers:
+        if key not in needed_set:
+            errors.append(f"precheck marker does not match a required CI step: {key}")
+    if len(markers) != len(marker_set):
+        errors.append("scripts/precheck.sh repeats a ci-step marker")
+    return errors
+
+
+def self_test() -> list[str]:
+    """Prove the checker fails when a required CI step has no precheck marker."""
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    precheck = PRECHECK.read_text(encoding="utf-8")
+    errors = coverage_errors(workflow, precheck)
+    if errors:
+        return ["self-test expected the current files to pass:"] + errors
+    needle = "      - run: python3 scripts/check_agent_docs.py\n"
+    if needle not in workflow:
+        return ["self-test could not find the agent-docs check_agent_docs step"]
+    drifted = workflow.replace(
+        needle,
+        needle + "      - name: invented required step\n        run: echo drifted\n",
+        1,
+    )
+    drifted_errors = coverage_errors(drifted, precheck)
+    if not any("invented required step" in item for item in drifted_errors):
+        return ["self-test failed: a new required CI step was not reported"]
+    stripped = "\n".join(
+        line for line in precheck.splitlines() if "ci-step: go-packages/gofmt" not in line
+    )
+    missing_errors = coverage_errors(workflow, stripped + "\n")
+    if not any("go-packages/gofmt" in item for item in missing_errors):
+        return ["self-test failed: a missing precheck marker was not reported"]
+    return []
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--workflow", type=pathlib.Path, default=WORKFLOW)
+    parser.add_argument("--precheck", type=pathlib.Path, default=PRECHECK)
+    args = parser.parse_args()
+    if args.self_test:
+        errors = self_test()
+    else:
+        errors = coverage_errors(
+            args.workflow.read_text(encoding="utf-8"),
+            args.precheck.read_text(encoding="utf-8"),
+        )
+        errors.extend(self_test())
+        errors.extend(isolation_errors(args.precheck.read_text(encoding="utf-8")))
+    if errors:
+        print("\n".join(errors))
+        return 1
+    print("precheck covers required CI steps")
+    return 0
+
+
+def isolation_errors(precheck_text: str) -> list[str]:
+    errors: list[str] = []
+    if "CREATE DATABASE ${PRECHECK_PG_ENGINE}" not in precheck_text:
+        errors.append("precheck --postgres must create a temporary engine database")
+    if "CREATE DATABASE ${PRECHECK_PG_STORE}" not in precheck_text:
+        errors.append("precheck --postgres must create a temporary store database")
+    if "precheck_engine_$$" not in precheck_text or "precheck_store_$$" not in precheck_text:
+        errors.append("precheck must not drop the database named in DATABASE_URL")
+    if "--no-workers" not in precheck_text:
+        errors.append("serve smoke must pass --no-workers")
+    if 'AGENT_FACTORY_DB="$db"' not in precheck_text:
+        errors.append("serve smoke must use a temporary AGENT_FACTORY_DB")
+    if "quickstart.db" in precheck_text and "PRECHECK_TMP/quickstart" not in precheck_text:
+        errors.append("quickstart must run in a temporary directory")
+    if "PRECHECK_TMP/quickstart" not in precheck_text:
+        errors.append("quickstart must run in a temporary directory")
+    return errors
+
+
+if __name__ == "__main__":
+    sys.exit(main())
