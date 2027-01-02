@@ -2268,15 +2268,40 @@
                 },
                 "type": "object"
               },
+              "detector_versions": {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "detectors": {
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "author": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "created_at": {
+                      "type": "string"
+                    },
                     "group_by": {
                       "items": {
                         "type": "string"
                       },
                       "type": "array"
+                    },
+                    "holdout_split": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string"
                     },
                     "mechanism": {
                       "type": "string"
@@ -2287,11 +2312,66 @@
                     "min_run": {
                       "type": "integer"
                     },
+                    "retired_reason": {
+                      "type": "string"
+                    },
                     "rule": {
+                      "type": "string"
+                    },
+                    "scores": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "baseline_score": {
+                            "type": "number"
+                          },
+                          "evaluated_at": {
+                            "type": "string"
+                          },
+                          "holdout_score": {
+                            "type": "number"
+                          },
+                          "holdout_split": {
+                            "type": "string"
+                          },
+                          "kept": {
+                            "type": "boolean"
+                          },
+                          "lift": {
+                            "type": "number"
+                          },
+                          "reason": {
+                            "type": "string"
+                          },
+                          "train_score": {
+                            "type": "number"
+                          },
+                          "version": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "version",
+                          "train_score",
+                          "holdout_score",
+                          "baseline_score",
+                          "lift",
+                          "holdout_split",
+                          "evaluated_at",
+                          "kept"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "status": {
                       "type": "string"
                     },
                     "threshold": {
                       "type": "number"
+                    },
+                    "version": {
+                      "type": "integer"
                     }
                   },
                   "type": "object"

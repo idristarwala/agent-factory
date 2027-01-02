@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/canonical"
+	"github.com/idristarwala/agent-factory/internal/discovery"
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/investigate"
@@ -89,6 +90,22 @@ func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, an
 		def.CodeMode.Enabled = true
 		if draft.MaxToolSteps > 0 {
 			def.MaxToolSteps = draft.MaxToolSteps
+		}
+	}
+	if len(draft.Detectors) > 0 {
+		records := stewardDetectorRecords(in)
+		if len(records) >= 6 {
+			probeDomain := model.Domain{ID: def.ID, PatternVocab: def.PatternVocab, CodeMode: def.CodeMode}
+			now := f.Clock.NowISO()
+			for _, cand := range draft.Detectors {
+				res, btErr := discovery.BacktestDetectorModule(context.Background(), cand, probeDomain, records, 0, now)
+				if btErr == nil && res.Kept {
+					if promoted, pErr := discovery.PromoteDetectorVersion(&def.PatternVocab, res.Detector, res.Score, now); pErr == nil {
+						def.CodeMode.Enabled = true
+						_ = promoted
+					}
+				}
+			}
 		}
 	}
 	for _, agent := range draft.Agents {

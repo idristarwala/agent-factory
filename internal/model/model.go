@@ -399,19 +399,44 @@ type PatternVocab struct {
 	Tasks        []string          `json:"tasks,omitempty" yaml:"tasks"`
 	Fixture      string            `json:"fixture,omitempty" yaml:"fixture"`
 	NullFixture  string            `json:"null_fixture,omitempty" yaml:"null_fixture"`
-	Detectors    []PatternDetector `json:"detectors,omitempty" yaml:"detectors"`
+	Detectors        []PatternDetector `json:"detectors,omitempty" yaml:"detectors"`
+	DetectorVersions []PatternDetector `json:"detector_versions,omitempty" yaml:"detector_versions"`
 	// Tools limits which forecasting tools the domain's agents get. Empty allows all of them.
 	Tools []string `json:"tools,omitempty" yaml:"tools"`
 }
 
-// PatternDetector is a domain-independent rule a pack can bind to its own columns.
+// DetectorScore records one backtest evaluation of a versioned detector module.
+type DetectorScore struct {
+	Version       int     `json:"version"`
+	TrainScore    float64 `json:"train_score"`
+	HoldoutScore  float64 `json:"holdout_score"`
+	BaselineScore float64 `json:"baseline_score"`
+	Lift          float64 `json:"lift"`
+	HoldoutSplit  string  `json:"holdout_split"`
+	EvaluatedAt   string  `json:"evaluated_at"`
+	Kept          bool    `json:"kept"`
+	Reason        string  `json:"reason,omitempty"`
+}
+
+// PatternDetector is a domain-independent rule or versioned SQL/Starlark module
+// that a pack or steward can bind to a domain's columns.
 type PatternDetector struct {
-	Mechanism string   `json:"mechanism,omitempty" yaml:"mechanism"`
-	GroupBy   []string `json:"group_by,omitempty" yaml:"group_by"`
-	Metric    string   `json:"metric,omitempty" yaml:"metric"`
-	Rule      string   `json:"rule,omitempty" yaml:"rule"`
-	Threshold float64  `json:"threshold,omitempty" yaml:"threshold"`
-	MinRun    int      `json:"min_run,omitempty" yaml:"min_run"`
+	ID            string          `json:"id,omitempty" yaml:"id"`
+	Version       int             `json:"version,omitempty" yaml:"version"`
+	Kind          string          `json:"kind,omitempty" yaml:"kind"` // "", "starlark", "sql"
+	Code          string          `json:"code,omitempty" yaml:"code"`
+	Author        string          `json:"author,omitempty" yaml:"author"`
+	Status        string          `json:"status,omitempty" yaml:"status"` // "active", "retired", "superseded"
+	RetiredReason string          `json:"retired_reason,omitempty" yaml:"retired_reason"`
+	HoldoutSplit  string          `json:"holdout_split,omitempty" yaml:"holdout_split"`
+	Scores        []DetectorScore `json:"scores,omitempty" yaml:"scores"`
+	CreatedAt     string          `json:"created_at,omitempty" yaml:"created_at"`
+	Mechanism     string          `json:"mechanism,omitempty" yaml:"mechanism"`
+	GroupBy       []string        `json:"group_by,omitempty" yaml:"group_by"`
+	Metric        string          `json:"metric,omitempty" yaml:"metric"`
+	Rule          string          `json:"rule,omitempty" yaml:"rule"`
+	Threshold     float64         `json:"threshold,omitempty" yaml:"threshold"`
+	MinRun        int             `json:"min_run,omitempty" yaml:"min_run"`
 }
 
 // DeferredPolicy controls human-approval pauses in hybrid governance.
