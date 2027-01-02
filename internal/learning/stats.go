@@ -130,6 +130,17 @@ func AdjustPValues(raw []float64, method string) []float64 {
 	return out
 }
 
+// AdjustPValuesInFamily is AdjustPValues for a few results picked from a larger
+// family of tests. The tests that are not listed count as having found nothing. A
+// family smaller than the list is the list.
+func AdjustPValuesInFamily(raw []float64, method string, family int) []float64 {
+	all := append(make([]float64, 0, max(family, len(raw))), raw...)
+	for len(all) < family {
+		all = append(all, 1)
+	}
+	return AdjustPValues(all, method)[:len(raw)]
+}
+
 func normalizeCorrection(method string) string {
 	switch method {
 	case "bonferroni", "holm", "benjamini_yekutieli", "benjamini_hochberg", "":

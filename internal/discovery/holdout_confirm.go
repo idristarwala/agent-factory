@@ -7,7 +7,7 @@ import (
 // MeanDifferenceEffect is the discovery slice-versus-rest mean gap. Holdout
 // direction uses this rather than a detector count.
 func MeanDifferenceEffect(cand Pattern, records []map[string]any) float64 {
-	in, rest := splitMeasure(cand, records, cand.Measure)
+	in, rest := splitMeasure(cand, cand.over(records), cand.Measure)
 	if len(in) >= 2 && len(rest) >= 2 {
 		return meanOf(in) - meanOf(rest)
 	}
@@ -66,7 +66,7 @@ func levelShiftHoldoutConfirms(cand Pattern, holdout []map[string]any) bool {
 	}
 	values := sliceSeriesValues(cand, holdout, measure)
 	if len(values) < 8 {
-		return false
+		return cand.readings != nil && settledSeriesHoldout(cand, holdout)
 	}
 	spread := seriesSpread(values)
 	claimed := abs(cand.Effect)
@@ -96,7 +96,8 @@ func levelShiftHoldoutConfirms(cand Pattern, holdout []map[string]any) bool {
 
 func settledSeriesHoldout(cand Pattern, holdout []map[string]any) bool {
 	values := sliceSeriesValues(cand, holdout, cand.Measure)
-	if len(values) < 8 {
+	// A finding measured by period has one reading for many rows.
+	if len(values) < 8 && (cand.readings == nil || len(values) < holdoutMinReadings) {
 		return false
 	}
 	if cand.BeforeLevel == 0 && cand.AfterLevel == 0 {
@@ -122,7 +123,9 @@ func settledSeriesHoldout(cand Pattern, holdout []map[string]any) bool {
 
 // FillShiftLevels stores the series means before and after the change point.
 func FillShiftLevels(hit *Pattern, records []map[string]any, measure string) {
-	fillShiftLevels(hit, records, measure)
+	if hit != nil {
+		fillShiftLevels(hit, hit.over(records), measure)
+	}
 }
 
 func fillShiftLevels(hit *Pattern, records []map[string]any, measure string) {

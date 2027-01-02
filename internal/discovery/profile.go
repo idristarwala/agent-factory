@@ -220,13 +220,27 @@ type DiscoverySignal struct {
 // are leads for the model. They are not findings and carry no p-value, so
 // everything still has to pass the discovery and holdout tests.
 func scanDiscoverySignals(tables []DiscoveryTable) []DiscoverySignal {
+	return scanSignals(tables, newTestFamily())
+}
+
+// scanSignals also counts what it looked at, because the agent picks its ideas
+// from the strongest of all of them.
+func scanSignals(tables []DiscoveryTable, family *testFamily) []DiscoverySignal {
+	looked := map[string]int{}
+	defer func() {
+		for key, n := range looked {
+			family.addGroups(key, n)
+		}
+	}()
 	out := []DiscoverySignal{}
 	for _, table := range tables {
 		for _, measure := range table.Measures {
 			best := []DiscoverySignal{}
 			seen := map[string]int{}
 			for _, dims := range dimSets(table.Dims) {
-				for _, sig := range tableSignals(table, dims, measure) {
+				signals, groups := tableSignals(table, dims, measure)
+				looked[familyKey(dims, measure, false)] += groups
+				for _, sig := range signals {
 					// Two slices can hold the same rows, such as a product and the
 					// product within its only category. Keep the fuller name.
 					key := sig.Shape + "|" + sig.members
@@ -272,7 +286,7 @@ func dimSets(dims []string) [][]string {
 	return out
 }
 
-func tableSignals(table DiscoveryTable, dims []string, measure string) []DiscoverySignal {
+func tableSignals(table DiscoveryTable, dims []string, measure string) ([]DiscoverySignal, int) {
 	type group struct {
 		slice map[string]any
 		rows  []int
@@ -305,18 +319,19 @@ func tableSignals(table DiscoveryTable, dims []string, measure string) []Discove
 		g.rows, g.vals = append(g.rows, i), append(g.vals, val)
 	}
 	if n < profileMinRows {
-		return nil
+		return nil, 0
 	}
 	sd := math.Sqrt(math.Max(sq/float64(n)-(sum/float64(n))*(sum/float64(n)), 0))
 	if sd == 0 {
-		return nil
+		return nil, 0
 	}
-	out := []DiscoverySignal{}
+	out, looked := []DiscoverySignal{}, 0
 	for _, key := range order {
 		g := groups[key]
 		if len(g.vals) < profileMinRows {
 			continue
 		}
+		looked++
 		members := fmt.Sprint(g.rows)
 		add := func(shape string, score, effect float64, at int) {
 			if score < profileMinScore {
@@ -386,7 +401,7 @@ func tableSignals(table DiscoveryTable, dims []string, measure string) []Discove
 			add("run_of_zeros", float64(longest)/weight, float64(longest), runAt)
 		}
 	}
-	return out
+	return out, looked
 }
 
 func signalMaps(signals []DiscoverySignal) []map[string]any {
@@ -573,7 +588,7 @@ func bestSplit(values []float64) int {
 func dropRedundantSlices(found []Pattern, records []map[string]any, fallbackMeasure string, timeFields ...string) []Pattern {
 	measureOf := func(hit Pattern) string { return first(hit.Measure, fallbackMeasure) }
 	inside := func(narrow, broad Pattern) bool {
-		return measureOf(narrow) == measureOf(broad) && len(narrow.Slice) > len(broad.Slice) && sliceContains(narrow.Slice, broad.Slice)
+		return narrow.Basis.identity() == broad.Basis.identity() && (broad.Basis == nil || !broad.Basis.Past) && measureOf(narrow) == measureOf(broad) && len(narrow.Slice) > len(broad.Slice) && sliceContains(narrow.Slice, broad.Slice)
 	}
 	// comparable is false when one side has too few rows to say anything.
 	differs := func(hit Pattern, rows []map[string]any) (different, comparable bool) {
@@ -590,7 +605,7 @@ func dropRedundantSlices(found []Pattern, records []map[string]any, fallbackMeas
 				continue
 			}
 			within := []map[string]any{}
-			for _, rec := range records {
+			for _, rec := range broad.over(records) {
 				if SliceMatches(broad.Slice, rec) {
 					within = append(within, rec)
 				}
@@ -611,7 +626,7 @@ func dropRedundantSlices(found []Pattern, records []map[string]any, fallbackMeas
 		if dropped[i] || len(narrower) == 0 {
 			continue
 		}
-		for _, rec := range records {
+		for _, rec := range broad.over(records) {
 			covered := false
 			for _, hit := range narrower {
 				covered = covered || SliceMatches(hit.Slice, rec)

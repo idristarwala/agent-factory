@@ -229,6 +229,8 @@ def main() -> int:
         evaluator_hash = build_lock()["hash"]
         domain_suite = run_suite(tmp_path / "domains")
         paths = path_report()
+        if paths.get("engine_ran") and not paths.get("detector_baseline_ran"):
+            _fail("offline path metrics have no detector baseline to compare with")
         if paths.get("engine_ran") and (paths.get("null") or {}).get("confirmed"):
             _fail(f"offline path metrics confirmed a null pattern: {paths['null']}")
     summary = {
@@ -251,6 +253,7 @@ def main() -> int:
         "v170_fdr": fdr,
         "evaluator_hash": evaluator_hash,
         "path_metrics": paths.get("by_path"),
+        "finding_sources": paths.get("by_source"),
         "domain_suite": {
             "domain13_joint_hits": domain_suite["domain13"]["planted"]["joint_hits"],
             "domain14_eoq": domain_suite["domain14"]["eoq"]["passed"],

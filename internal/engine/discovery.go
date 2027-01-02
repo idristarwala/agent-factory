@@ -34,6 +34,7 @@ type InvestigationRequest struct {
 	GroupBy         []string                    `json:"group_by,omitempty"`
 	MaxRows         int                         `json:"max_rows,omitempty"`
 	MaxTokens       int                         `json:"max_tokens,omitempty"`
+	MaxPromptTokens int                         `json:"max_prompt_tokens,omitempty"`
 	MaxCostUSD      float64                     `json:"max_cost_usd,omitempty"`
 	MaxWallMS       int                         `json:"max_wall_ms,omitempty"`
 	Wait            bool                        `json:"wait,omitempty"`
@@ -119,7 +120,7 @@ func (f *Factory) StartInvestigationContext(ctx context.Context, req Investigati
 		Sources: append([]string{}, req.Sources...), Filters: req.Filters, TimeRange: req.TimeRange,
 		Measures: append([]string{}, req.Measures...), GroupBy: append([]string{}, req.GroupBy...),
 		Budget: map[string]any{
-			"max_rows": req.MaxRows, "max_tokens": req.MaxTokens, "max_cost_usd": req.MaxCostUSD, "max_wall_ms": req.MaxWallMS,
+			"max_rows": req.MaxRows, "max_tokens": req.MaxTokens, "max_prompt_tokens": req.MaxPromptTokens, "max_cost_usd": req.MaxCostUSD, "max_wall_ms": req.MaxWallMS,
 			"memory_scope": req.MemoryScope, "clean_memory": req.CleanMemory,
 			"temperature": req.Temperature,
 		},
@@ -507,6 +508,7 @@ func requestFromRun(run model.InvestigationRun) InvestigationRequest {
 		req.MaxWallMS = int(asFloat(run.Budget["max_wall_ms"]))
 		req.MaxRows = int(asFloat(run.Budget["max_rows"]))
 		req.MaxTokens = int(asFloat(run.Budget["max_tokens"]))
+		req.MaxPromptTokens = int(asFloat(run.Budget["max_prompt_tokens"]))
 		req.MemoryScope = strings.TrimSpace(fmt.Sprint(run.Budget["memory_scope"]))
 		if req.MemoryScope == "<nil>" {
 			req.MemoryScope = ""

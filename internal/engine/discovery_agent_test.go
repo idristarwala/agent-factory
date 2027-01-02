@@ -40,10 +40,14 @@ func TestDiscoverySpecialistHoldoutReexecutesQuery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The offline provider returns no plan, so the pack detector runs and the
-	// result says so.
-	if result.Detector != "engine.discovery.specialist+pack_detector" || result.Path != "pack_detector" || result.Recovery != "pack_detector" {
+	// The pack's checks are only ever a separate baseline.
+	if strings.Contains(result.Detector, "pack_detector") || result.Path == "pack_detector" || result.Recovery == "pack_detector" {
 		t.Fatalf("detector %s path %s recovery %s", result.Detector, result.Path, result.Recovery)
+	}
+	for _, row := range append(result.Candidates, result.Confirmed...) {
+		if row["path"] == "pack_detector" || row["source"] == "pack_detector" {
+			t.Fatalf("a built-in check was reported as a discovery: %#v", row)
+		}
 	}
 }
 
@@ -122,10 +126,10 @@ func loadDiscoveryPackBySliceKeys(t *testing.T, f *engine.Factory, keys ...strin
 
 func plantedPhase13RecordsForEngine() (discovery, holdout []map[string]any) {
 	return []map[string]any{
-			{"table": "sales", "ts": "2026-03-01T00:00:00Z", "store_id": "S1", "category": "dairy", "sku": "SKU-D1", "sales_qty": 5.0},
-		}, []map[string]any{
-			{"table": "sales", "ts": "2026-03-04T00:00:00Z", "store_id": "S1", "category": "dairy", "sku": "SKU-D1", "sales_qty": 0.0},
-		}
+		{"table": "sales", "ts": "2026-03-01T00:00:00Z", "store_id": "S1", "category": "dairy", "sku": "SKU-D1", "sales_qty": 5.0},
+	}, []map[string]any{
+		{"table": "sales", "ts": "2026-03-04T00:00:00Z", "store_id": "S1", "category": "dairy", "sku": "SKU-D1", "sales_qty": 0.0},
+	}
 }
 
 func TestProveItMinNullTrialsMatchesPythonGate(t *testing.T) {
@@ -166,8 +170,8 @@ func TestConfirmDiscoveryHoldoutKeepsPostShiftDirection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Confirmed) == 0 {
-		t.Fatalf("expected directional holdout confirmation, candidates=%#v", result.Candidates)
+	if base := result.DetectorBaseline; base == nil || len(base.Confirmed) == 0 {
+		t.Fatalf("expected directional holdout confirmation, got %#v", base)
 	}
 }
 
@@ -198,40 +202,53 @@ func TestConfirmDiscoveryScansFullPartitionIncludingLaterTables(t *testing.T) {
 		t.Fatal(err)
 	}
 	found := false
-	for _, cand := range result.Candidates {
+	if result.DetectorBaseline == nil {
+		t.Fatal("the pack has built-in checks, so their score must be reported")
+	}
+	for _, cand := range result.DetectorBaseline.Candidates {
 		if fmt.Sprint(cand["mechanism"]) == "regime_shift" {
 			found = true
 			break
 		}
 	}
 	if !found {
-		t.Fatalf("expected regime_shift from later series table, got %#v", result.Candidates)
+		t.Fatalf("expected regime_shift from later series table, got %#v", result.DetectorBaseline)
 	}
 }
 
-func TestDiscoverySpecialistRecoversInvalidStarlarkWithToolScan(t *testing.T) {
-	f := openFactory(t)
-	scripted := scriptedDiscoveryProvider{plan: map[string]any{
-		"kind":     "starlark",
-		"starlark": "import statistics\nresult = statistics.mean(records)",
-		"measure":  "sales_qty",
+// brokenThenProvider answers with a script that cannot run, and then with good.
+func brokenThenProvider(script string, good map[string]any) *recordingDiscoveryProvider {
+	return &recordingDiscoveryProvider{handler: func(n int, req providers.Request) (providers.Response, error) {
+		plan := map[string]any{"kind": "starlark", "starlark": script, "measure": "sales_qty"}
+		if req.Purpose != "discovery_specialist" {
+			plan = map[string]any{"answer": "complete"}
+		} else if n > 1 && good != nil {
+			plan = good
+		}
+		raw, _ := json.Marshal(plan)
+		return providers.Response{Text: string(raw), Parsed: plan}, nil
 	}}
-	f.Provider = scripted
-	f.Roles.Worker = scripted
+}
+
+func TestDiscoverySpecialistRecoversInvalidStarlark(t *testing.T) {
+	f := openFactory(t)
 	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"store_id", "sku"}, Mechanisms: []string{"phantom_inventory"}})
-	plan, found, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "find phantom inventory", Measures: []string{"sales_qty"}, GroupBy: []string{"store_id", "sku"}}, discoveryStarlarkFixtureRecords(), "all")
+	run := func(good map[string]any) (engine.DiscoveryQueryPlan, int, error) {
+		prov := brokenThenProvider("import statistics\nresult = statistics.mean(records)", good)
+		f.Provider, f.Roles.Worker = prov, prov
+		plan, found, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "find phantom inventory", Measures: []string{"sales_qty"}, GroupBy: []string{"store_id", "sku"}}, discoveryStarlarkFixtureRecords(), "all")
+		return plan, len(found), err
+	}
+	// The general scan flags the planted slice, but a scan is not an answer.
+	if plan, found, err := run(nil); err == nil || found != 0 || !strings.Contains(err.Error(), "starlark preflight") {
+		t.Fatalf("an agent that never ran anything found nothing: %d findings, %v, %#v", found, err, plan)
+	}
+	plan, found, err := run(map[string]any{"findings": []any{map[string]any{"mechanism": "phantom_inventory", "slice": map[string]any{"store_id": "S2", "sku": "SKU-G1"}, "measure": "sales_qty"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The scan already found the planted slice, so the pack detector is not needed.
-	if !plan.Recovered || plan.Recovery != "tool_scan" || plan.Path != "tool_scan" || plan.Fallback != "execution_error" {
-		t.Fatalf("expected tool scan recovery, got %#v", plan)
-	}
-	if !strings.Contains(plan.OriginalError, "starlark preflight") {
-		t.Fatalf("recovery must record the original execution error, got %q", plan.OriginalError)
-	}
-	if len(found) == 0 {
-		t.Fatal("tool scan recovery should still return findings")
+	if !plan.Recovered || plan.Recovery != "repair_retry" || plan.Path != "repair_retry" || found != 1 {
+		t.Fatalf("the next answer must recover the run: %d findings, %#v", found, plan)
 	}
 	events, err := f.Store.Events()
 	if err != nil {
@@ -239,10 +256,7 @@ func TestDiscoverySpecialistRecoversInvalidStarlarkWithToolScan(t *testing.T) {
 	}
 	seen := false
 	for _, event := range events {
-		if event.Kind == "discovery_plan_recovered" {
-			seen = true
-			break
-		}
+		seen = seen || event.Kind == "discovery_plan_recovered"
 	}
 	if !seen {
 		t.Fatal("recovery must be recorded as a discovery_plan_recovered event")
@@ -275,12 +289,8 @@ func discoveryStarlarkFixtureRecords() []map[string]any {
 
 func TestSwarmInvestigationRecoversInvalidDiscoveryPlan(t *testing.T) {
 	f := openFactory(t)
-	scripted := scriptedDiscoveryProvider{plan: map[string]any{
-		"kind":     "starlark",
-		"starlark": "try:\n    result = []",
-	}}
-	f.Provider = scripted
-	f.Roles.Worker = scripted
+	prov := brokenThenProvider("try:\n    result = []", map[string]any{"findings": []any{}})
+	f.Provider, f.Roles.Worker = prov, prov
 	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"store_id", "sku"}, Mechanisms: []string{"phantom_inventory"}})
 	run, err := f.StartInvestigation(engine.InvestigationRequest{
 		DomainID: d.ID, Question: "recover swarm", Records: discoveryStarlarkFixtureRecords(),

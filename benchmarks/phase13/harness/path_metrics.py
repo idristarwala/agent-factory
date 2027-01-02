@@ -203,6 +203,14 @@ def _findings_by_source(result: dict[str, Any]) -> dict[str, list[dict[str, Any]
     return grouped
 
 
+def _baseline_of(result: dict[str, Any]) -> list[dict[str, Any]]:
+    """What the pack's own checks confirmed. The engine reports it apart from the agents."""
+    baseline = result.get("detector_baseline") or {}
+    if baseline.get("error"):
+        raise RuntimeError(f"detector baseline failed: {baseline['error']}")
+    return list(baseline.get("confirmed") or [])
+
+
 def _slice_of(row: dict[str, Any]) -> dict[str, str]:
     slice_ = row.get("slice") or {}
     if isinstance(slice_, str):
@@ -280,18 +288,28 @@ def report(binary: Path | None = None) -> dict[str, Any]:
             null_work.mkdir()
             null_result = _run_discover(binary, null, null_holdout, null_work)
             engine_ran = True
-            planted_path = _path_of(planted_result)
-            null_path = _path_of(null_result)
-            planted_score = _score_source(planted_result.get("confirmed") or [], labels, True)
-            by_path[planted_path]["planted_runs"] += 1
-            by_path[planted_path]["hits"] += planted_score["hits"]
-            by_path[planted_path]["false_discoveries"] += planted_score["false_discoveries"]
-            by_path[planted_path]["confirmed"] += len(planted_result.get("confirmed") or [])
-            by_path[null_path]["null_runs"] += 1
-            by_path[null_path]["false_discoveries"] += len(null_result.get("confirmed") or [])
-            by_path[null_path]["confirmed"] += len(null_result.get("confirmed") or [])
+            for path, confirmed in (
+                (_path_of(planted_result), planted_result.get("confirmed") or []),
+                ("pack_detector", _baseline_of(planted_result)),
+            ):
+                score = _score_source(confirmed, labels, True)
+                by_path[path]["planted_runs"] += 1
+                by_path[path]["hits"] += score["hits"]
+                by_path[path]["false_discoveries"] += score["false_discoveries"]
+                by_path[path]["confirmed"] += len(confirmed)
+            for path, confirmed in (
+                (_path_of(null_result), null_result.get("confirmed") or []),
+                ("pack_detector", _baseline_of(null_result)),
+            ):
+                by_path[path]["null_runs"] += 1
+                by_path[path]["false_discoveries"] += len(confirmed)
+                by_path[path]["confirmed"] += len(confirmed)
             planted_groups = _findings_by_source(planted_result)
             null_groups = _findings_by_source(null_result)
+            if "pack_detector" in planted_groups or "pack_detector" in null_groups:
+                raise RuntimeError("a pack detector finding was reported as a discovery")
+            planted_groups["pack_detector"] = _baseline_of(planted_result)
+            null_groups["pack_detector"] = _baseline_of(null_result)
             for source in sorted(set(planted_groups) | set(null_groups) | {"model_plan", "pack_detector"}):
                 planted_score = _score_source(planted_groups.get(source) or [], labels, True)
                 null_score = _score_source(null_groups.get(source) or [], {"patterns": []}, False)
@@ -315,12 +333,13 @@ def report(binary: Path | None = None) -> dict[str, Any]:
         "offline": True,
         "llm_calls": 0,
         "engine_ran": engine_ran,
+        "detector_baseline_ran": bool(planted_result.get("detector_baseline")) and bool(null_result.get("detector_baseline")),
         "by_path": {},
         "by_source": by_source,
         "model_plan_recall": (by_source.get("model_plan") or {}).get("recall", 0.0),
         "pack_detector_recall": (by_source.get("pack_detector") or {}).get("recall", 0.0),
         "planted": planted_result,
-        "null": {"confirmed": (null_result.get("confirmed") or []), "path": _path_of(null_result) if null_result else ""},
+        "null": {"confirmed": (null_result.get("confirmed") or []) + _baseline_of(null_result), "path": _path_of(null_result) if null_result else ""},
     }
     for path, row in by_path.items():
         planted_runs = row["planted_runs"]
@@ -341,7 +360,7 @@ def main() -> int:
     out.mkdir(exist_ok=True)
     (out / "phase13-path-metrics.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps({"by_path": summary["by_path"], "by_source": summary["by_source"], "engine_ran": summary["engine_ran"]}, indent=2, sort_keys=True))
-    if summary["engine_ran"] and summary["null"]["confirmed"]:
+    if summary["engine_ran"] and (summary["null"]["confirmed"] or not summary["detector_baseline_ran"]):
         return 1
     return 0
 

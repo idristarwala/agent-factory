@@ -52,7 +52,12 @@ func (f *Factory) bindDiscoveryBudgetSpent(d model.Domain, req InvestigationRequ
 	if limit <= 0 {
 		limit = 0
 	}
-	budget := discovery.NewBudget(limit, req.MaxTokens, d.UnitCosts)
+	tokens := req.MaxTokens
+	if limit <= 0 && tokens <= 0 {
+		// The long discovery loop only runs under a limit that is enforced.
+		tokens = discovery.DefaultRunTokens
+	}
+	budget := discovery.NewBudget(limit, tokens, d.UnitCosts)
 	budget.SeedSpent(spentCost, spentTokens)
 	budget.BindDomainHold(
 		func(amount float64) (string, error) {

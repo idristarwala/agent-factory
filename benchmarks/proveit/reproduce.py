@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT.parent))
 sys.path.insert(0, str(REPO / "benchmarks" / "phase13"))
 
 from proveit.catalog import catalog, holdout_manifest, missing_holdouts  # noqa: E402
-from proveit.fdr import evaluate_gate, run_offline_trials  # noqa: E402
+from proveit.fdr import evaluate_offline_gates, run_offline_trials  # noqa: E402
 from proveit.holdouts import coverage_errors  # noqa: E402
 from proveit.runner import run_offline_suite  # noqa: E402
 from proveit.scorecard import (  # noqa: E402
@@ -156,7 +156,8 @@ def collect_offline(binary: str) -> dict[str, Any]:
     missing = missing_holdouts()
     suite = run_offline_suite()
     trials = run_offline_trials(null_seeds=list(range(100, 160)), planted_seeds=[7, 13])
-    gate = evaluate_gate(trials)
+    gates = evaluate_offline_gates(trials)
+    gate = gates["detector_baseline"]
     env = os.environ.copy()
     env["AGENT_FACTORY_BIN"] = binary
     env["AGENT_FACTORY_DB"] = str(REPO / ".agent-factory" / "scorecard-offline.db")
