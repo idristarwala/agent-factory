@@ -323,8 +323,12 @@ func postgresDatabaseName(s *Store) string {
 	return name
 }
 
-// RotateSecrets re-encrypts stored webhook and session secrets under the current KEK.
+// RotateSecrets wraps the stored data key under the current KEK, then re-encrypts
+// stored webhook, session, and connector secrets with it.
 func (s *Store) RotateSecrets() (int, error) {
+	if err := secrets.RotateProcessDEK(s); err != nil {
+		return 0, err
+	}
 	n := 0
 	rows, err := s.db.Query(`SELECT tenant_id, id, secret FROM inbound_triggers WHERE secret IS NOT NULL AND secret <> ''`)
 	if err != nil {

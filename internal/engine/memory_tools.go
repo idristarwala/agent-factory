@@ -464,7 +464,7 @@ func (f *Factory) readMemoryFile(d model.Domain, p string) (string, *model.Memor
 				return "", nil, err
 			}
 		}
-		if page == nil {
+		if page == nil || page.DomainID != d.ID {
 			return "", nil, fmt.Errorf("memory path %s does not exist", p)
 		}
 		return page.Body, nil, nil
@@ -475,7 +475,7 @@ func (f *Factory) readMemoryFile(d model.Domain, p string) (string, *model.Memor
 		if err != nil {
 			return "", nil, err
 		}
-		if src == nil {
+		if src == nil || src.DomainID != d.ID {
 			return "", nil, fmt.Errorf("memory path %s does not exist", p)
 		}
 		return src.Content, nil, nil

@@ -1307,12 +1307,11 @@ func (s *Service) WithdrawLesson(lessonID, actorID string) (map[string]any, erro
 			if getErr != nil {
 				continue
 			}
-			if action.State == model.ActionProposed || action.State == model.ActionAuthorized {
-				action.Flagged = true
-				action.FlagReason = "a lesson it used was withdrawn"
-				if err := s.Host.Save("action", action.ID, action); err != nil {
-					return nil, err
-				}
+			flagged, err := s.Host.Store().FlagUnsentAction(action.ID, "a lesson it used was withdrawn")
+			if err != nil {
+				return nil, err
+			}
+			if flagged {
 				flaggedActs = append(flaggedActs, action.ID)
 			}
 		}

@@ -25,6 +25,8 @@ A domain grants actions such as `decide`, `act`, and `policy` to roles. Every `/
 These steps always need more than a normal role:
 
 - Activating a rule (a `lesson` in the API) that failed its test needs `owner` or `policy` and a written reason.
+- Granting a standing permission needs the action it covers. Only `owner` or `policy` can grant one for every action.
+- Deleting personal data needs `owner` or `policy`.
 - Approving an outside change needs `act` or `decide` in that domain, or a standing permission.
 - Domains can require two people for high-risk changes. The second approval must come from a different person and session.
 
@@ -33,6 +35,8 @@ These steps always need more than a normal role:
 A change moves through preview, authorize, execute, and settle.
 
 - An authorization works once. It is void if the facts it relied on have changed.
+- Only a proposed change can be authorized, and a sent change can never be authorized again.
+- A change can be withdrawn until it is sent, also while it waits for a second approval.
 - The intention to send is saved before anything is sent. After a crash or lost reply, the result is `unknown`, and the change is never resent blindly.
 - Only the operator can register a target. The HTTP API cannot.
 - If a target is missing, the send is refused and the approval stays unused.
@@ -47,6 +51,7 @@ SQLite and PostgreSQL isolate rows by tenant. The store tenant comes from the si
 
 - While proposing an answer, an agent can call only tools the operator marked read-only.
 - The trust ladder sets each tool to `allowed`, `not_yet`, or `never`. A tool loses trust after a violation or a leaked secret.
+- Secrets are masked in tool inputs before the tool runs.
 - Tool results are scanned for prompt injection before they reach the model.
 - Domains loaded over HTTP cannot start local MCP commands unless you allow the command by name. They also cannot carry inline MCP credentials.
 - Domains loaded from disk by the operator can start local processes. Those stdio MCP children receive only a minimal OS allowlist (`PATH`, `HOME`, `TMPDIR`/`TEMP`, `LANG`, and on Windows `SystemRoot`) plus variables the server declares in `env`. A declared value may name a secret as `${secret:NAME}`. HTTP-loaded domains cannot set loader or interpreter-startup names in `env`. `inherit_env: true` is an explicit opt-in for a trusted local server and logs a warning. Load only folders you trust.
@@ -62,6 +67,7 @@ Files that HTTP callers load must be inside `AGENT_FACTORY_ALLOWED_ROOT`. When i
 
 ## Browser and webhook requests
 
+- Signing out of the web app, or an expired session, clears everything the browser held for that person.
 - Requests that change data are refused when they come from another site, unless its origin is in `AGENT_FACTORY_ALLOWED_ORIGINS`.
 - Webhooks must carry an HMAC-SHA256 signature and, by default, a signed timestamp. A repeated idempotency key returns the first run. The trigger id selects the tenant before the webhook is accepted.
 - `GET /metrics` requires operator authentication when credentials exist, and an owner-scoped token or full-authority session. The numbers cover the whole process, including every tenant.
@@ -69,7 +75,7 @@ Files that HTTP callers load must be inside `AGENT_FACTORY_ALLOWED_ROOT`. When i
 
 ## Secrets
 
-- Set `AGENT_FACTORY_MASTER_KEY` or `AGENT_FACTORY_KMS_KEY_ID` in production. Stored webhook, session, and connector secrets are then encrypted with AES-256-GCM. Rotate keys with `agent-factory db rotate-keys`.
+- Set `AGENT_FACTORY_MASTER_KEY` or `AGENT_FACTORY_KMS_KEY_ID` in production. Stored webhook, session, and connector secrets are then encrypted with AES-256-GCM. Rotate keys with `agent-factory db rotate-keys`, which also replaces the data key.
 - Secrets are removed from logs, tool traces, and streamed output.
 - A webhook secret set in a domain file is kept with the trigger. Domain records and API responses show only `has_secret`.
 - Personal data such as emails, phones, SSNs, payment cards, names, addresses, and loyalty IDs is masked on discovery prompts, stored investigation runs, and retention archives. Secret redaction stays separate, so other agents still see the contact fields their work needs.

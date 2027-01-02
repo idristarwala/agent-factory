@@ -134,6 +134,9 @@ func (s *Service) RenewClaim(caseID, actorID, sessionID string) (model.ReviewCla
 }
 
 func (s *Service) ReleaseClaim(caseID, actorID string) error {
+	if strings.TrimSpace(actorID) == "" {
+		return s.Host.Refuse("claim", "releasing a claim needs the person who releases it")
+	}
 	claim, err := s.Host.Store().GetReviewClaim(caseID)
 	if err != nil {
 		return err
@@ -141,7 +144,7 @@ func (s *Service) ReleaseClaim(caseID, actorID string) error {
 	if claim == nil {
 		return nil
 	}
-	if actorID != "" && claim.ClaimedBy != actorID {
+	if claim.ClaimedBy != actorID {
 		person, perr := s.Host.Person(actorID)
 		if perr != nil || (!contains(person.Authorities, "owner") && !contains(person.Authorities, "policy")) {
 			return s.Host.Refuse("claim", "only the claimant or an owner can release this claim")

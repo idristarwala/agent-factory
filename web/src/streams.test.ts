@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setUnauthorizedHandler } from "./api";
-import { catchUp, loadOffset, reconnectDelay, saveOffset, subscribeStream } from "./streams";
+import { catchUp, clearOffsets, loadOffset, reconnectDelay, saveOffset, subscribeStream } from "./streams";
 import { casePath, lessonPath, parseRoute, proposalPath } from "./route";
 
 describe("operator routes", () => {
@@ -75,6 +75,16 @@ describe("live stream recovery", () => {
     subscribeStream(path, () => undefined);
     await vi.advanceTimersByTimeAsync(120_000);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores a 401 that arrives after the visit ended", async () => {
+    const signOut = vi.fn();
+    setUnauthorizedHandler(signOut);
+    vi.stubGlobal("fetch", reply(401, "9"));
+    const late = catchUp(path);
+    clearOffsets();
+    await expect(late).rejects.toThrow("signed out");
+    expect(signOut).not.toHaveBeenCalled();
   });
 
   it("does not save the offset of a failed response", async () => {

@@ -177,6 +177,13 @@ func (s *Store) DeleteReviewClaim(caseID string) error {
 	return err
 }
 
+// DeleteReviewClaimTx drops this tenant's claim on a case inside tx.
+func (s *Store) DeleteReviewClaimTx(tx *sql.Tx, caseID string) error {
+	query, args := s.bindTenant(`DELETE FROM review_claims WHERE case_id = ?`, []any{caseID}, "", true)
+	_, err := tx.Exec(s.q(query), args...)
+	return err
+}
+
 func (s *Store) ListReviewClaims() ([]ReviewClaim, error) {
 	query, args := s.bindTenant(`SELECT case_id, claimed_by, claimed_until, claimed_at, session_id, renewed_at FROM review_claims`, nil, "", false)
 	rows, err := s.reader().Query(s.q(query), args...)

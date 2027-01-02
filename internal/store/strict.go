@@ -249,6 +249,70 @@ func (s *Store) UseAuthorization(tx *sql.Tx, authID, contentHash, now string) (m
 	return auth, nil
 }
 
+// LockAction reads an action inside tx and keeps other writers away from it until
+// tx ends. Take it before the action's authorization, so locks never cross.
+func (s *Store) LockAction(tx *sql.Tx, id string) (model.Action, error) {
+	raw, err := s.GetTxForUpdate(tx, "action", id)
+	if err != nil {
+		return model.Action{}, err
+	}
+	if raw == nil {
+		return model.Action{}, fmt.Errorf("unknown action")
+	}
+	return Decode[model.Action](raw)
+}
+
+// VoidUnsentAction voids an action and its authorization. It reports false, and
+// changes nothing, when the action was already sent or is void.
+func (s *Store) VoidUnsentAction(id, reason string) (bool, error) {
+	changed := false
+	err := s.Tx(func(tx *sql.Tx) error {
+		changed = false
+		action, err := s.LockAction(tx, id)
+		if err != nil || !action.State.Unsent() {
+			return err
+		}
+		action.State = model.ActionVoid
+		if err := s.PutTx(tx, "action", action.ID, action); err != nil {
+			return err
+		}
+		changed = true
+		if action.AuthorizationID == "" {
+			return nil
+		}
+		raw, err := s.GetTxForUpdate(tx, "authorization", action.AuthorizationID)
+		if err != nil || raw == nil {
+			return err
+		}
+		auth, err := Decode[model.Authorization](raw)
+		if err != nil {
+			return err
+		}
+		auth.Void = true
+		auth.VoidReason = reason
+		return s.PutTx(tx, "authorization", auth.ID, auth)
+	})
+	return changed && err == nil, err
+}
+
+// FlagUnsentAction marks an action that waits, so nobody authorizes it unseen. It
+// reports false when the action was already sent or is void.
+func (s *Store) FlagUnsentAction(id, reason string) (bool, error) {
+	changed := false
+	err := s.Tx(func(tx *sql.Tx) error {
+		changed = false
+		action, err := s.LockAction(tx, id)
+		if err != nil || !action.State.Unsent() {
+			return err
+		}
+		action.Flagged = true
+		action.FlagReason = reason
+		changed = true
+		return s.PutTx(tx, "action", action.ID, action)
+	})
+	return changed && err == nil, err
+}
+
 func (s *Store) EnqueueWork(tx *sql.Tx, item model.WorkItem) error {
 	_, err := tx.Exec(s.q(`INSERT INTO work_queue(id, case_id, kind, status, fencing_token, worker_id, lease_until, attempts, next_attempt_at, created_at, tenant_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),

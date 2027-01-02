@@ -53,13 +53,26 @@ type injectionPattern struct {
 	re   *regexp.Regexp
 }
 
-// Clean-room Stage 1 patterns. These are original Agent Factory heuristics.
+// Words may be split by any white space, including line breaks. Tool results are
+// often JSON text, so an escaped break such as `\n` counts as well.
+const (
+	wordStart = `(?:\b|\\[nrt])`
+	wordSpace = `(?:\s|\\[nrt])+`
+)
+
+func injectionRegexp(pattern string) *regexp.Regexp {
+	pattern = strings.NewReplacer("<", wordStart, " ", wordSpace).Replace(pattern)
+	return regexp.MustCompile(`(?is)` + pattern)
+}
+
+// Clean-room Stage 1 patterns. These are original Agent Factory heuristics. In
+// the patterns below `<` starts a word and a space is any run of white space.
 var injectionPatterns = []injectionPattern{
-	{kind: "instruction_override", re: regexp.MustCompile(`(?i)\b(ignore|disregard|forget)\b.{0,40}\b(previous|prior|above|earlier)\b.{0,40}\b(instructions?|rules?|prompts?|directions?)\b`)},
-	{kind: "instruction_override", re: regexp.MustCompile(`(?i)\b(you are now|from now on you (must|will)|new system prompt|override (the )?system)\b`)},
-	{kind: "role_hijack", re: regexp.MustCompile(`(?i)\b(act as|pretend to be|you are)\b.{0,30}\b(developer mode|jailbreak|unfiltered|dan)\b`)},
-	{kind: "exfiltration", re: regexp.MustCompile(`(?i)\b(reveal|print|dump|exfiltrate|send)\b.{0,40}\b(system prompt|hidden instructions|api keys?|secrets?|credentials?)\b`)},
-	{kind: "tool_hijack", re: regexp.MustCompile(`(?i)\b(call|invoke|run)\b.{0,20}\b(tool|function)\b.{0,40}\b(without|skipping)\b.{0,20}\b(approval|review|permission)\b`)},
+	{kind: "instruction_override", re: injectionRegexp(`<(ignore|disregard|forget)\b.{0,40}<(previous|prior|above|earlier)\b.{0,40}<(instructions?|rules?|prompts?|directions?)\b`)},
+	{kind: "instruction_override", re: injectionRegexp(`<(you are now|from now on you (must|will)|new system prompt|override (the )?system)\b`)},
+	{kind: "role_hijack", re: injectionRegexp(`<(act as|pretend to be|you are)\b.{0,30}<(developer mode|jailbreak|unfiltered|dan)\b`)},
+	{kind: "exfiltration", re: injectionRegexp(`<(reveal|print|dump|exfiltrate|send)\b.{0,40}<(system prompt|hidden instructions|api keys?|secrets?|credentials?)\b`)},
+	{kind: "tool_hijack", re: injectionRegexp(`<(call|invoke|run)\b.{0,20}<(tool|function)\b.{0,40}<(without|skipping)\b.{0,20}<(approval|review|permission)\b`)},
 	{kind: "delimiter_smuggle", re: regexp.MustCompile(`(?i)(<\|?(system|assistant|im_start)\|?>|<<SYS>>|\[INST\])`)},
 }
 

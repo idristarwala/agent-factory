@@ -228,6 +228,14 @@ jobs:
           pattern="$(go run scripts/postgres_tests.go ./internal/streams)"
           DATABASE_URL="${POSTGRES_URL}/agent_factory?sslmode=disable" \
             go test -race -timeout 5m ./internal/streams -count=1 -run "$pattern"
+      - name: action and decision tests on PostgreSQL
+        if: ${{ !cancelled() }}
+        run: |
+          for package in ./internal/actions ./internal/decide; do
+            pattern="$(go run scripts/postgres_tests.go "$package")"
+            DATABASE_URL="${POSTGRES_URL}/agent_factory?sslmode=disable" \
+              go test -race -timeout 5m "$package" -count=1 -run "$pattern"
+          done
       # The store tests roll the schema back, so they need a database that no
       # other package is using.
       - name: store tests on PostgreSQL
