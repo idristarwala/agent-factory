@@ -18,6 +18,17 @@ Each dataset reports three steps:
 
 A simple baseline is reported beside each step. Recorded answers can be passed with `--predictions`, a directory of `heizen.json`, `dataco.json`, `inventory.json`, `perpetual.json`, and `governance.json`. Missing predictions count as wrong.
 
+Record the answers in [sealed runs](../../benchmarks/proveit/METHODOLOGY.md#sealed-runs):
+
+```bash
+python3 benchmarks/exception-sensing/eval/sealed.py --out /tmp/answers
+python3 benchmarks/exception-sensing/eval/run.py --offline --predictions /tmp/answers
+```
+
+Agent Factory gets the agent-visible rows and cannot reach the labels, the repository, or the network. Without `--model` the offline rules answer. With `--model` and `--spend-cap-usd`, only calls to that model leave the sandbox, and the command is refused in CI. The audit result is saved as `integrity.json`. The scorecard sets `publishable` to true only when that file shows an isolated run with a clean audit and no predictions are missing.
+
+The pack does not ask for the planted scenario name, so read recorded perpetual-inventory answers by root cause, duplicates, and false discoveries, not by `detection_recall`.
+
 Without recorded answers, governance routing accuracy is not scored. The count of cases held for a person comes from the answer key. In hybrid and human-governed mode, a judgment or severity `1` answer waits for a person. Autonomous mode does not hold those answers.
 
 ## Datasets
@@ -44,6 +55,6 @@ Heizen planted repeats share the original date, so dedup scores the unordered pa
 
 - The committed samples are small. They show that scoring works. They are not industry statistics. Heizen says its file is synthetic.
 - DataCo and store-inventory routing fields are derived, not source labels.
-- This eval does not call a model. A live score needs recorded or model answers passed in.
+- `run.py` does not call a model. A live score needs answers recorded with `sealed.py`.
 - Live-domain proof is not included.
 - Roboflow vision cases are out of scope.

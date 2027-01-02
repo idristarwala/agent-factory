@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
-import subprocess
-import tempfile
+import random
 import time
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from .baselines.anomaly import isolation_forest, stl_residuals
@@ -35,6 +37,8 @@ from pathlib import Path
 _PHASE13 = Path(__file__).resolve().parents[1] / "phase13"
 if str(_PHASE13) not in sys.path:
     sys.path.insert(0, str(_PHASE13))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from integrity.seal import Seal  # noqa: E402
 from harness.bizvalue import fixture_payload, load_assumptions, score_report  # noqa: E402
 
 
@@ -115,111 +119,114 @@ def run_anomaly_baselines(values: list[float], *, full: bool = False) -> dict[st
     return out
 
 
-def _forecast_cases(n: int = 56) -> list[dict[str, Any]]:
+FORECAST_HORIZON = 6
+FORECAST_HISTORY = 24 * 8
+FORECAST_CASES_PER_SHAPE = 10
+FORECAST_SHAPES = ("daily_cycle", "rising_cycle", "level_shift", "drift", "steady", "intermittent")
+
+
+def _hourly_series(shape: str, rng: random.Random, length: int) -> list[float]:
+    """One hourly series. Level, size, phase, and noise are drawn for each series."""
+    level = rng.uniform(30, 120)
+    size = level * rng.uniform(0.15, 0.4)
+    phase = rng.uniform(0, 24)
+    noise = level * rng.uniform(0.02, 0.06)
+    slope = level * rng.uniform(0.0015, 0.004) * rng.choice((-0.5, 1))
+    jump = level * rng.uniform(0.2, 0.5) * rng.choice((-1, 1))
+    jump_at = rng.randrange(length // 3, 3 * length // 4)
+    demand_rate = rng.uniform(0.15, 0.4)
+    walk = level
+    out = []
+    for hour in range(length):
+        cycle = size * math.sin(2 * math.pi * (hour + phase) / 24)
+        walk += rng.gauss(0, noise)
+        value = {
+            "daily_cycle": level + cycle,
+            "rising_cycle": level + cycle + slope * hour,
+            "level_shift": level + (jump if hour >= jump_at else 0.0),
+            "drift": walk,
+            "steady": level,
+            "intermittent": rng.uniform(2, 9) if rng.random() < demand_rate else 0.0,
+        }[shape]
+        if shape not in ("drift", "intermittent"):
+            value += rng.gauss(0, noise)
+        out.append(round(max(0.0, value), 4))
+    return out
+
+
+def forecast_cases() -> list[dict[str, Any]]:
+    """Independent series. Each has its own seed, so paired intervals resample real variety."""
     cases = []
-    for i in range(n):
-        history = [40 + ((j + i) % 24) * 0.2 for j in range(72)]
-        actual = 40 + ((72 + i) % 24) * 0.2
-        cases.append({"id": f"offline-forecast-{i:02d}", "history": history, "actual": actual, "lag": history[-1]})
+    for index, shape in enumerate(FORECAST_SHAPES):
+        for offset in range(FORECAST_CASES_PER_SHAPE):
+            seed = 3000 + index * 100 + offset
+            series = _hourly_series(shape, random.Random(seed), FORECAST_HISTORY + FORECAST_HORIZON)
+            cases.append({"id": f"{shape}-{seed}", "shape": shape, "seed": seed, "history": series[:FORECAST_HISTORY], "actual": series[FORECAST_HISTORY:]})
     return cases
 
 
 def run_agent_factory_forecasts(cases: list[dict[str, Any]]) -> dict[str, Any]:
+    """Forecast each history with the engine's own forecasting tool. The actual values never leave this process."""
     binary = _binary()
-    domain = Path(__file__).resolve().parent / "fixtures" / "offline-forecast"
-    labeled = []
-    for case in cases:
-        labeled.append(
-            {
-                "id": case["id"],
-                "item_id": case["id"],
-                "expected": {"forecast": case["actual"]},
-                "evidence": [
-                    {
-                        "name": "forecast",
-                        "status": "present",
-                        "value": case["lag"],
-                        "source": "offline-lag",
-                        "sensitivity": "internal",
-                    }
-                ],
-            }
-        )
-    with tempfile.TemporaryDirectory() as tmp:
-        cases_path = Path(tmp) / "cases.jsonl"
-        cases_path.write_text("".join(json.dumps(row) + "\n" for row in labeled), encoding="utf-8")
-        env = os.environ.copy()
-        env["AGENT_FACTORY_DB"] = str(Path(tmp) / "eval.db")
-        env["AGENT_FACTORY_PROVIDER"] = "offline"
-        proc = subprocess.run(
-            [binary, "eval", "--domain", str(domain), "--cases", str(cases_path)],
-            cwd=tmp,
-            capture_output=True,
-            text=True,
-            env=env,
+
+    def one(case: dict[str, Any]) -> tuple[list[float], str]:
+        proc = seal.run(
+            ["forecast", "--tool", "forecast_series", "--input", "{input.json}"],
+            {"input.json": {"values": case["history"], "horizon": len(case["actual"]), "model": "auto"}},
         )
         if proc.returncode != 0:
-            raise RuntimeError(f"agent-factory eval failed: {proc.stderr or proc.stdout}")
-        text = proc.stdout.strip()
-        start = text.find("{")
-        if start < 0:
-            raise RuntimeError("agent-factory eval produced no JSON")
-        payload = json.loads(text[start:])
-    rows = ((payload.get("scorecard") or {}).get("cases")) or []
-    preds = []
-    errors = []
-    by_id = {str(row.get("id")): row for row in rows}
-    for case in cases:
-        row = by_id.get(case["id"]) or {}
-        proposed = row.get("proposed")
-        value = None
-        if isinstance(proposed, dict):
-            value = proposed.get("forecast")
-        elif proposed is not None:
-            value = proposed
-        if value is None:
-            raise RuntimeError(f"agent-factory eval omitted forecast for {case['id']}")
-        pred = float(value)
-        preds.append(pred)
-        errors.append(abs(pred - float(case["actual"])))
+            raise RuntimeError(f"agent-factory forecast failed for {case['id']}: {proc.stderr or proc.stdout}")
+        payload = json.loads(proc.stdout)
+        point = [float(value) for value in payload.get("point") or []]
+        if len(point) != len(case["actual"]):
+            raise RuntimeError(f"agent-factory forecast omitted values for {case['id']}")
+        return point, str(payload.get("selected") or "")
+
+    with Seal(binary) as seal:
+        # The values that came next, as they would look in a file. A run of equal values, such as zeros, identifies nothing.
+        seal.hold({case["id"]: case["actual"] for case in cases}, values=[json.dumps(case["actual"])[1:-1] for case in cases if len(set(case["actual"])) > 1])
+        with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
+            results = list(pool.map(one, cases))
+        integrity = seal.audit()
+    preds = [point for point, _ in results]
+    errors = [mae(point, case["actual"]) for point, case in zip(preds, cases)]
     return {
         "invoked": True,
         "binary": binary,
-        "provider": "offline",
+        "provider": "forecast_series",
         "n": len(preds),
+        "integrity": integrity,
         "predictions": preds,
+        "models": dict(sorted(Counter(model for _, model in results).items())),
         "errors": errors,
         "mae": sum(errors) / len(errors),
-        "eval_run_id": payload.get("id"),
     }
 
 
 def run_offline_suite(agent_scores: dict[str, float] | None = None) -> dict[str, Any]:
     if agent_scores:
         raise RuntimeError("hardcoded agent_scores are refused; the suite must execute agent-factory")
-    cases = _forecast_cases(56)
+    cases = forecast_cases()
     agent = run_agent_factory_forecasts(cases)
-    checksum = input_checksum({"cases": [{"id": c["id"], "lag": c["lag"]} for c in cases], "horizon": 1})
+    checksum = input_checksum({"cases": [{"id": c["id"], "history": c["history"], "actual": c["actual"]} for c in cases], "horizon": FORECAST_HORIZON})
     baseline_errors: dict[str, list[float]] = {}
     forecasts: dict[str, Any] = {}
     for case in cases:
-        one = run_forecast_baselines(case["history"], 1, [case["actual"]], full=False)
+        one = run_forecast_baselines(case["history"], FORECAST_HORIZON, case["actual"], full=False)
         for name, row in one.items():
             forecasts.setdefault(name, {"status": row["status"], "error": row["error"], "metrics": {}, "latency_ms": 0.0, "predictions": []})
             if row["status"] != "ok":
                 forecasts[name]["status"] = "error"
                 forecasts[name]["error"] = row["error"]
                 continue
-            pred = float((row.get("predictions") or [0.0])[0])
-            forecasts[name]["predictions"].append(pred)
+            forecasts[name]["predictions"].append(row["predictions"])
             forecasts[name]["latency_ms"] += float(row.get("latency_ms") or 0.0)
-            baseline_errors.setdefault(name, []).append(abs(pred - float(case["actual"])))
+            baseline_errors.setdefault(name, []).append(row["metrics"]["mae"])
     for name, row in forecasts.items():
         errs = baseline_errors.get(name) or []
         if row["status"] == "ok" and errs:
             row["metrics"] = {"mae": sum(errs) / len(errs)}
     history = cases[0]["history"]
-    actual = [cases[0]["actual"]]
     anomalies = run_anomaly_baselines(history + [80.0], full=False)
     records = [{"store_id": "S1", "category": "dairy", "outcome": 1} for _ in range(24)]
     records += [{"store_id": "S2", "category": "grocery", "outcome": 0} for _ in range(24)]
@@ -248,15 +255,17 @@ def run_offline_suite(agent_scores: dict[str, float] | None = None) -> dict[str,
         for name, row in forecasts.items()
     }
     forecasts_for_value["agent_factory"] = {"status": "ok", "predictions": agent["predictions"]}
-    actuals = [float(case["actual"]) for case in cases]
+    for row in forecasts_for_value.values():
+        row["predictions"] = [point[0] for point in row["predictions"]]
+    actuals = [float(case["actual"][0]) for case in cases]
     return {
         "offline": True,
         "agent_factory_invoked": True,
-        "provider": "offline",
+        "provider": agent["provider"],
         "agent_scores": {"mae": agent_mae, "n": agent["n"]},
         "agent_factory": {k: v for k, v in agent.items() if k != "predictions"},
         "input_checksum": checksum,
-        "grader": "agent-factory eval + benchmarks/phase13/harness/grade.py + internal/learning/score.go metrics",
+        "grader": "agent-factory forecast + benchmarks/phase13/harness/grade.py + internal/learning/score.go metrics",
         "forecasts": {k: {kk: vv for kk, vv in v.items() if kk != "predictions"} for k, v in forecasts.items()},
         "anomalies": {k: {kk: vv for kk, vv in v.items() if kk != "flags"} for k, v in anomalies.items()},
         "sql_findings": len(sql),
@@ -266,6 +275,7 @@ def run_offline_suite(agent_scores: dict[str, float] | None = None) -> dict[str,
         "live_policy": "spend cap required; expensive models excluded by default",
         "business_value": score_retail_baselines(forecasts_for_value, actuals),
         "paired_n": agent["n"],
+        "integrity": agent["integrity"],
     }
 
 

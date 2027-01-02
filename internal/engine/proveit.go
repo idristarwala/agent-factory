@@ -97,6 +97,8 @@ type FDRGateReport struct {
 	MinTrials        int                       `json:"min_trials"`
 	MinRecall        float64                   `json:"min_recall"`
 	PooledFDR        float64                   `json:"pooled_fdr"`
+	PooledNullFDR    float64                   `json:"pooled_null_fdr"`
+	PooledPlantedFDR float64                   `json:"pooled_planted_fdr"`
 	PooledGeneralFDR float64                   `json:"pooled_general_fdr"`
 	PooledRecall     float64                   `json:"pooled_recall"`
 	Domains          map[string]FDRDomainScore `json:"domains"`
@@ -109,6 +111,8 @@ type FDRGateReport struct {
 type FDRDomainScore struct {
 	Trials          int     `json:"trials"`
 	FDR             float64 `json:"fdr"`
+	NullFDR         float64 `json:"null_fdr"`
+	PlantedFDR      float64 `json:"planted_fdr"`
 	GeneralFDR      float64 `json:"general_fdr"`
 	CILow           float64 `json:"ci_low"`
 	CIHigh          float64 `json:"ci_high"`
@@ -510,7 +514,9 @@ func (r *detRand) Intn(n int) int {
 	return int(r.state % uint64(n))
 }
 
-// EvaluateFDRGate scores null and planted trials. Missing results fail closed.
+// EvaluateFDRGate scores null and planted trials. The limit applies to each kind on
+// its own, so quiet null trials cannot hide false finds beside a planted pattern.
+// Missing results fail closed.
 func EvaluateFDRGate(trials []FDRTrial, required []string, minTrials int, maxFDR, minRecall float64) FDRGateReport {
 	if minTrials <= 0 {
 		minTrials = ProveItMinNullTrials
@@ -537,7 +543,7 @@ func EvaluateFDRGate(trials []FDRTrial, required []string, minTrials int, maxFDR
 		}
 		byDomain[trial.DomainID] = append(byDomain[trial.DomainID], trial)
 	}
-	var pooledFDP, pooledGeneral []float64
+	var pooledNull, pooledPlanted, pooledGeneral []float64
 	plantedHits, plantedTotal := 0, 0
 	for _, domainID := range required {
 		rows := byDomain[domainID]
@@ -557,26 +563,29 @@ func EvaluateFDRGate(trials []FDRTrial, required []string, minTrials int, maxFDR
 			report.Domains[domainID] = score
 			continue
 		}
-		fdps := make([]float64, 0, len(nulls))
-		generals := make([]float64, 0, len(nulls))
-		for _, row := range nulls {
-			fdp := falseDiscoveryProportion(row)
-			fdps = append(fdps, fdp)
+		nullFDP, plantedFDP, generals := []float64{}, []float64{}, []float64{}
+		for _, row := range rows {
+			if row.Kind == "planted" {
+				plantedFDP = append(plantedFDP, falseDiscoveryProportion(row))
+			} else {
+				nullFDP = append(nullFDP, falseDiscoveryProportion(row))
+			}
 			generals = append(generals, generalFDR(row))
 			score.Candidates += row.Candidates
 			score.Confirmed += row.Confirmed
 			score.HypothesesTried += row.HypothesesTried
-			pooledFDP = append(pooledFDP, fdp)
-			pooledGeneral = append(pooledGeneral, generalFDR(row))
 		}
-		score.FDR = meanFloat(fdps)
+		pooledNull = append(pooledNull, nullFDP...)
+		pooledPlanted = append(pooledPlanted, plantedFDP...)
+		pooledGeneral = append(pooledGeneral, generals...)
+		all := append(append([]float64{}, nullFDP...), plantedFDP...)
+		score.NullFDR, score.PlantedFDR, score.FDR = meanFloat(nullFDP), meanFloat(plantedFDP), meanFloat(all)
 		score.GeneralFDR = meanFloat(generals)
-		score.CILow, score.CIHigh = wilsonOrBootstrap(fdps)
+		score.CILow, score.CIHigh = wilsonOrBootstrap(all)
 		hits, total := 0, 0
 		for _, row := range planted {
 			hits += row.TrueHits
 			total += row.Planted
-			score.HypothesesTried += row.HypothesesTried
 		}
 		plantedHits += hits
 		plantedTotal += total
@@ -584,8 +593,10 @@ func EvaluateFDRGate(trials []FDRTrial, required []string, minTrials int, maxFDR
 			score.Recall = float64(hits) / float64(total)
 		}
 		switch {
-		case score.FDR > maxFDR:
-			score.Reason = fmt.Sprintf("FDR %.4f exceeds %.2f", score.FDR, maxFDR)
+		case score.NullFDR > maxFDR:
+			score.Reason = fmt.Sprintf("FDR %.4f on null trials exceeds %.2f", score.NullFDR, maxFDR)
+		case score.PlantedFDR > maxFDR:
+			score.Reason = fmt.Sprintf("FDR %.4f on planted trials exceeds %.2f", score.PlantedFDR, maxFDR)
 		case len(planted) == 0:
 			score.Reason = "missing planted recall trials"
 			report.Missing = append(report.Missing, domainID+":recall")
@@ -596,7 +607,8 @@ func EvaluateFDRGate(trials []FDRTrial, required []string, minTrials int, maxFDR
 		}
 		report.Domains[domainID] = score
 	}
-	report.PooledFDR = meanFloat(pooledFDP)
+	report.PooledFDR = meanFloat(append(append([]float64{}, pooledNull...), pooledPlanted...))
+	report.PooledNullFDR, report.PooledPlantedFDR = meanFloat(pooledNull), meanFloat(pooledPlanted)
 	report.PooledGeneralFDR = meanFloat(pooledGeneral)
 	if plantedTotal > 0 {
 		report.PooledRecall = float64(plantedHits) / float64(plantedTotal)
@@ -606,8 +618,8 @@ func EvaluateFDRGate(trials []FDRTrial, required []string, minTrials int, maxFDR
 		report.Reason = "provider or detector errors fail closed"
 	case len(report.Missing) > 0:
 		report.Reason = "missing domain results fail closed"
-	case report.PooledFDR > maxFDR:
-		report.Reason = fmt.Sprintf("pooled FDR %.4f exceeds %.2f", report.PooledFDR, maxFDR)
+	case math.Max(report.PooledNullFDR, report.PooledPlantedFDR) > maxFDR:
+		report.Reason = fmt.Sprintf("pooled FDR %.4f exceeds %.2f", math.Max(report.PooledNullFDR, report.PooledPlantedFDR), maxFDR)
 	default:
 		report.Passed = true
 		for _, domainID := range required {

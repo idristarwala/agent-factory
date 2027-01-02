@@ -33,4 +33,5 @@ Read this when you need more than the short map in `AGENTS.md`.
 - `examples/` — starter domains
 - `docs/` — architecture, domain authoring, customizing, releasing, handover
 - `benchmarks/phase13/` — Phase 13 planted-pattern harness, dataset manifests, domain packs, and offline smoke. v1.7.0 reuses `generate_v170_scenario` and the hash-locked slice/mechanism grader. Standing domains 13–15 are `incident-rca`, `inventory-anomaly`, and `forecast-regime`. Run `python3 benchmarks/phase13/harness/standing.py` for the offline suite.
+- `benchmarks/integrity/` — sealed benchmark runs and the leak audit
 - `benchmarks/proveit/` — v1.3.0 baselines, sealed holdouts, the FDR release gate, and the published scorecard

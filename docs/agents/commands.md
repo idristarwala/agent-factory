@@ -64,7 +64,7 @@ AGENT_FACTORY_EGRESS_ALLOWLIST=127.0.0.1 ./agent-factory serve --http-target war
 ./agent-factory investigation-cancel --id <id>
 ./agent-factory reassess-lessons --domain <id>
 ./agent-factory generality --root benchmarks/phase13/domains
-./agent-factory learning-curve --dataset retail-inventory --scenario stable --months 6
+./agent-factory learning-curve --dataset online-retail --scenario stable --months 6
 ./agent-factory triage --domain <id> --items items.json
 ./agent-factory intake-confirm --id <id> --restatement "corrected goal"
 python3 benchmarks/phase13/harness/generality.py

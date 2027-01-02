@@ -142,7 +142,6 @@ def grade_predictions(labels: dict[str, Any], predictions: list[dict[str, Any]],
     vocab = vocab or vocab_from_labels(labels)
     planted = list(labels.get("patterns") or [])
     confirmed = [normalize_prediction(p) for p in predictions if _confirmed(normalize_prediction(p))]
-    unmatched_preds = list(range(len(confirmed)))
     matches: list[dict[str, Any]] = []
     slice_hits = 0
     mechanism_hits = 0
@@ -152,66 +151,59 @@ def grade_predictions(labels: dict[str, Any], predictions: list[dict[str, Any]],
     partial_slice_scores: list[float] = []
     used_gold: set[int] = set()
 
-    for pred_idx in list(unmatched_preds):
-        pred = confirmed[pred_idx]
+    golds = [(slice_tuple(gold.get("slice"), vocab), str(gold.get("mechanism") or "").strip()) for gold in planted]
+    pairs: list[tuple[int, int, int, str, int]] = []
+    touches: dict[int, tuple[int, int, bool, bool]] = {}
+    for pred_idx, pred in enumerate(confirmed):
         if _timestamp_only(pred, vocab):
             timestamp_only += 1
-            unmatched_preds.remove(pred_idx)
             continue
         pred_slice = slice_tuple(pred.get("slice") if isinstance(pred.get("slice"), dict) else pred, vocab)
         pred_mech = str(pred.get("mechanism") or "").strip()
-        best = None
-        for gold_idx, gold in enumerate(planted):
-            gold_slice = slice_tuple(gold.get("slice"), vocab)
-            gold_mech = str(gold.get("mechanism") or "").strip()
+        for gold_idx, (gold_slice, gold_mech) in enumerate(golds):
             slice_ok = pred_slice == gold_slice and bool(gold_slice)
             mech_ok = pred_mech == gold_mech and bool(gold_mech)
             partial_slice_scores.append(_partial_slice(pred_slice, gold_slice))
             if slice_ok or mech_ok:
-                score = (2 if slice_ok and mech_ok else 1 if slice_ok or mech_ok else 0)
-                if best is None or score > best[0]:
-                    best = (score, gold_idx, slice_ok, mech_ok)
-        if best is None:
-            continue
-        _, gold_idx, slice_ok, mech_ok = best
-        if gold_idx in used_gold:
-            duplicates += 1
-            unmatched_preds.remove(pred_idx)
-            matches.append(
-                {
-                    "prediction_index": pred_idx,
-                    "gold_id": planted[gold_idx].get("id"),
-                    "duplicate": True,
-                    "slice_match": slice_ok,
-                    "mechanism_match": mech_ok,
-                    "joint_match": False,
-                }
-            )
+                score = int(slice_ok) + int(mech_ok)
+                # Settle equal scores by content, never by where a row stands in the file.
+                pairs.append((-score, gold_idx, 0 if slice_ok else 1, str((pred_mech, pred_slice)), pred_idx))
+                if pred_idx not in touches or score > touches[pred_idx][0]:
+                    touches[pred_idx] = (score, gold_idx, slice_ok, mech_ok)
+
+    # Exact matches are assigned first, so a partial match cannot take the pattern
+    # that another prediction names in full.
+    assigned: dict[int, tuple[int, bool, bool]] = {}
+    for score, gold_idx, rank, _, pred_idx in sorted(pairs):
+        if pred_idx in assigned or gold_idx in used_gold:
             continue
         used_gold.add(gold_idx)
-        unmatched_preds.remove(pred_idx)
-        if slice_ok:
-            slice_hits += 1
-        if mech_ok:
-            mechanism_hits += 1
-        joint = slice_ok and mech_ok
-        if joint:
-            joint_hits += 1
+        assigned[pred_idx] = (gold_idx, score == -2 or rank == 0, score == -2 or rank == 1)
+
+    for pred_idx in sorted(touches):
+        duplicate = pred_idx not in assigned
+        if duplicate:
+            _, gold_idx, slice_ok, mech_ok = touches[pred_idx]
+            duplicates += 1
+        else:
+            gold_idx, slice_ok, mech_ok = assigned[pred_idx]
+            slice_hits += int(slice_ok)
+            mechanism_hits += int(mech_ok)
+            joint_hits += int(slice_ok and mech_ok)
         matches.append(
             {
                 "prediction_index": pred_idx,
                 "gold_id": planted[gold_idx].get("id"),
-                "duplicate": False,
+                "duplicate": duplicate,
                 "slice_match": slice_ok,
                 "mechanism_match": mech_ok,
-                "joint_match": joint,
+                "joint_match": not duplicate and slice_ok and mech_ok,
             }
         )
 
     n_gold = len(planted)
     n_pred = len(confirmed)
-    false_discoveries = n_pred - joint_hits - duplicates
-    # timestamp-only confirmed rows were removed from unmatched but still count as FD
+    # Every confirmed prediction that is not an exact match is a false discovery.
     false_discoveries = max(0, n_pred - joint_hits)
     precision = (joint_hits / n_pred) if n_pred else (1.0 if n_gold == 0 else 0.0)
     recall = (joint_hits / n_gold) if n_gold else (1.0 if n_pred == 0 else 0.0)
