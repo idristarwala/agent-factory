@@ -1,6 +1,7 @@
 package governance
 
 import (
+	"database/sql"
 	"encoding/json"
 
 	"github.com/idristarwala/agent-factory/internal/errs"
@@ -18,12 +19,11 @@ func (s *Service) AuthorizeSession(previewID, actorID string, hours float64, sta
 	if err != nil {
 		return authz, err
 	}
-	authz.SessionID = sessionID
-	authz.Signature = quorumSignature(secret, authz.ID, actorID, sessionID, authz.CreatedAt)
-	if err := s.save("authorization", authz.ID, authz); err != nil {
-		return authz, err
-	}
-	return authz, nil
+	return s.store().UpdateAuthorization(authz.ID, func(_ *sql.Tx, fresh *model.Authorization) error {
+		fresh.SessionID = sessionID
+		fresh.Signature = quorumSignature(secret, fresh.ID, actorID, sessionID, fresh.CreatedAt)
+		return nil
+	})
 }
 
 func (s *Service) CosignSession(authID, actorID, sessionID string) (model.Authorization, error) {
@@ -49,12 +49,12 @@ func (s *Service) CosignSession(authID, actorID, sessionID string) (model.Author
 	if err != nil {
 		return authz, err
 	}
-	authz.SecondSessionID = sessionID
-	authz.SecondSignature = quorumSignature(secret, authz.ID, actorID, sessionID, s.clock().NowISO())
-	if err := s.save("authorization", authz.ID, authz); err != nil {
-		return authz, err
-	}
-	return authz, nil
+	signedAt := s.clock().NowISO()
+	return s.store().UpdateAuthorization(authz.ID, func(_ *sql.Tx, fresh *model.Authorization) error {
+		fresh.SecondSessionID = sessionID
+		fresh.SecondSignature = quorumSignature(secret, fresh.ID, actorID, sessionID, signedAt)
+		return nil
+	})
 }
 
 func (s *Service) DomainNeedsForceQuorum(domainID string) bool {

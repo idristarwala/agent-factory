@@ -87,10 +87,6 @@ func (f *Factory) UnbindWorkContext(caseID string) {
 	runtime.UnbindWorkContext(caseID)
 }
 
-func (f *Factory) callContext(caseID string) context.Context {
-	return runtime.CallContext(caseID)
-}
-
 func (f *Factory) CaseTraceContext(ctx context.Context, caseID string) (context.Context, error) {
 	return f.runtimeRunner().CaseTraceContext(ctx, caseID)
 }
@@ -241,6 +237,10 @@ func (h factoryRuntimeHost) SentActions() ([]model.Action, error) {
 	return store.FindTyped[model.Action](h.f.Store, "action", "state", string(model.ActionSent))
 }
 
+func (h factoryRuntimeHost) InterruptAction(actionID string, receipt model.Receipt) error {
+	return h.f.Store.InterruptAction(actionID, receipt)
+}
+
 func (h factoryRuntimeHost) GetCase(id string) (model.Case, error) {
 	return h.f.getCase(id)
 }
@@ -309,7 +309,7 @@ func (h factoryRuntimeHost) CanAffordRetry(d model.Domain, c model.Case, cost fl
 }
 
 func (h factoryRuntimeHost) CallContext(caseID string) context.Context {
-	return runtime.CallContext(caseID)
+	return h.f.callContext(caseID)
 }
 
 func (h factoryRuntimeHost) Store() *store.Store {
@@ -587,8 +587,8 @@ func (h factoryRuntimeHost) SearchWeb(ctx context.Context, c model.Case, d model
 func (h factoryRuntimeHost) HandleCompareRecordsTool(name string, args map[string]any) (any, bool, error) {
 	return h.f.handleCompareRecordsTool(name, args)
 }
-func (h factoryRuntimeHost) HandleMCPResourceTool(d model.Domain, name string, args map[string]any) (any, bool, error) {
-	return h.f.handleMCPResourceTool(d, name, args)
+func (h factoryRuntimeHost) HandleMCPResourceTool(ctx context.Context, d model.Domain, name string, args map[string]any) (any, bool, error) {
+	return h.f.handleMCPResourceTool(ctx, d, name, args)
 }
 func (h factoryRuntimeHost) HandleMemoryTool(c model.Case, d model.Domain, name string, args map[string]any) (any, bool, error) {
 	return h.f.handleMemoryTool(c, d, name, args)

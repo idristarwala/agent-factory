@@ -219,14 +219,14 @@ func boundedScore(err float64, spec ScoreSpec, actual float64) float64 {
 		return 0
 	}
 	switch spec.Metric {
-	case MetricMAE, MetricRMSE, MetricMASE, MetricPinball:
+	case MetricMAE, MetricRMSE, MetricPinball:
 		scale := spec.Scale
 		if scale <= 0 {
 			scale = math.Max(math.Abs(actual), 1)
 		}
 		return clamp01(1 / (1 + err/scale))
 	default:
-		// Relative metrics are already on a roughly [0, +inf) scale.
+		// Relative metrics, MASE included, are already on a roughly [0, +inf) scale.
 		return clamp01(1 / (1 + err))
 	}
 }

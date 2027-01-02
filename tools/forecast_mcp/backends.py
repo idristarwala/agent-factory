@@ -527,6 +527,20 @@ def forecast_global_panel(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _planned_rows(rows: list[dict[str, Any]], origin: int) -> dict[tuple[str, int], dict[str, float]]:
+    """Plans by series and time. An outcome or a past period is refused."""
+    planned: dict[tuple[str, int], dict[str, float]] = {}
+    for row in rows:
+        if any(row.get(name) is not None for name in ("y", "value", "sales", "demand")):
+            raise ValueError("a future row holds an outcome; give only plans, such as price, promo, and holiday")
+        when = int(row.get("t", row.get("time", row.get("day"))))
+        if when <= origin:
+            raise ValueError(f"future row at time {when} is not after the forecast origin {origin}")
+        key = (str(row.get("series_id") or row.get("sku") or ""), when)
+        planned[key] = {name: float(row[name]) for name in ("price", "promo", "holiday") if row.get(name) is not None}
+    return planned
+
+
 def _lightgbm_panel(args: dict[str, Any]) -> dict[str, Any]:
     import lightgbm as lgb
     import numpy as np
@@ -537,6 +551,10 @@ def _lightgbm_panel(args: dict[str, Any]) -> dict[str, Any]:
     train = [r for r in rows if not cutoff or int(r.get("t", r.get("time", 0))) <= cutoff]
     if len(train) < 16:
         raise MissingBackend("not enough panel rows")
+    if args.get("series") or any(row.get("features") for row in rows):
+        raise MissingBackend("the LightGBM panel does not read series attributes or further features; use backend go-fallback")
+    origin = cutoff or max(int(r.get("t", r.get("time", 0))) for r in train)
+    planned = _planned_rows(args.get("future") or [], origin)
     by: dict[str, list[dict[str, Any]]] = {}
     for row in train:
         by.setdefault(str(row.get("series_id") or row.get("sku") or "s"), []).append(row)
@@ -566,14 +584,16 @@ def _lightgbm_panel(args: dict[str, Any]) -> dict[str, Any]:
         last = series[-1]
         fc = []
         for h in range(horizon):
+            when = int(last.get("t", len(hist))) + h + 1
+            plan = {**planned.get(("", when), {}), **planned.get((sid, when), {})}
             feat = [
                 hist[-1],
                 hist[-7] if len(hist) >= 7 else hist[-1],
                 sum(hist[-7:]) / min(7, len(hist)),
-                (int(last.get("t", len(hist))) + h + 1) % 7,
-                float(last.get("price") or 0),
-                0.0,
-                0.0,
+                when % 7,
+                float(plan.get("price", last.get("price") or 0)),
+                float(plan.get("promo", 0)),
+                float(plan.get("holiday", 0)),
             ]
             pred = max(0.0, float(model.predict(np.array([feat]))[0]))
             fc.append(pred)

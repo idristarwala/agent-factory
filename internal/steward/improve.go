@@ -2,18 +2,27 @@ package steward
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
 )
 
-// Design is what the steward remembers about a domain it built. Cases it
-// has practiced on and cases it must not see keep their side for good.
+// Design is what the steward remembers about a domain it built. A case it has
+// practiced on is never held back later. A held-back case becomes practice once
+// an improvement was decided on it, or once newer cases are held back instead.
 type Design struct {
 	DomainID string          `json:"domain_id"`
 	Input    BuildSwarmInput `json:"input"`
 	Practice []Case          `json:"practice"`
 	HeldOut  []Case          `json:"held_out"`
+	// Aside are cases that would leak on either side, see split.
+	Aside []Case `json:"aside,omitempty"`
+	// Retired are held-back cases of an entity split that decided an improvement.
+	Retired []Case `json:"retired,omitempty"`
+	// HoldoutUses says which improvement used up which held-back cases.
+	HoldoutUses []learning.HoldoutUse `json:"holdout_uses,omitempty"`
 	// Unseen are the positions in Practice the steward is not shown.
 	Unseen    []int    `json:"unseen,omitempty"`
 	Draft     Draft    `json:"draft"`
@@ -124,7 +133,8 @@ func (b *Builder) prepareImprove(domainID, actorID string) (*run, error) {
 	if left <= 0 {
 		return nil, b.host.Refuse("ImproveSwarm", "the domain has used its spending limit, so nothing is left for an improvement")
 	}
-	run := &run{host: b.host, steward: steward, in: in, practice: design.Practice, heldOut: design.HeldOut, unseen: design.Unseen, maySpend: left, answers: answers, fields: fields, bestDraft: design.Draft, seen: design.SeenCases, current: design, rules: rules, checks: design.Checks, earlier: len(design.Checks)}
+	run := &run{host: b.host, steward: steward, in: in, practice: design.Practice, heldOut: design.HeldOut, aside: design.Aside, unseen: design.Unseen, maySpend: left, answers: answers, fields: fields, bestDraft: design.Draft, seen: design.SeenCases, current: design, rules: rules, checks: design.Checks, earlier: len(design.Checks)}
+	run.adviseOnHeldOut()
 	run.settleWaiting()
 	run.build = model.SwarmBuild{
 		ID: ids.New("build"), Kind: "improve", DomainID: domainID, Goal: in.Goal, Status: model.SwarmBuildRunning, CreatedBy: actorID, CreatedAt: b.host.NowISO(),
@@ -137,7 +147,11 @@ func (b *Builder) prepareImprove(domainID, actorID string) (*run, error) {
 func (r *run) improve(ctx context.Context) error {
 	draft, teamKept := r.current.Draft, r.current.TeamKept
 	asked := newTeamRules(r.rules, r.current.TeamRules)
-	if len(usable(r.heldOut, r.checks)) == 0 && len(asked) == 0 {
+	if fresh := len(usable(r.heldOut, r.checks)); len(asked) > 0 {
+		// A person's rule about the team decides without a comparison.
+	} else if len(r.current.HoldoutUses) > 0 && fresh < minFinalTestCases {
+		return r.unchanged(fmt.Sprintf("the earlier held-back cases already decided an improvement, and a new one needs %d that did not; there are %d", minFinalTestCases, fresh))
+	} else if fresh == 0 {
 		return r.unchanged("there are too few settled cases to compare designs")
 	}
 	current, err := r.host.StewardDomain(r.in, draft, r.answers, r.fields)
@@ -221,5 +235,5 @@ func (r *run) unchanged(why string) error {
 	r.build.Agents, r.build.TeamKept = r.current.Draft.Agents, r.current.TeamKept
 	r.build.AnswerChecks = append([]model.AnswerCheck{}, r.checks...)
 	r.build.Reason += answersSummary(r.build)
-	return r.saveChecks()
+	return r.saveFindings()
 }

@@ -98,7 +98,7 @@ func (f *Factory) patternBuiltinTools() []registeredTool {
 			},
 			"required": []any{"records", "dimensions"},
 		}),
-		builtinTool(toolDiscoverCausal, "Discover a lagged causal graph with PCMCI-style partial correlations, returning directed edges, lags, and p-values.", map[string]any{
+		builtinTool(toolDiscoverCausal, "Discover a lagged causal graph with partial correlations, returning directed edges, lags, and p-values adjusted for every pair tested.", map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"series":  map[string]any{"type": "object"},

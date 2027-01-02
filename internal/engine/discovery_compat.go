@@ -5,6 +5,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/discovery"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
@@ -22,7 +23,11 @@ const (
 	eventOverReason        = discovery.EventOverReason
 )
 
-type factoryDiscoveryHost struct{ f *Factory }
+type factoryDiscoveryHost struct {
+	f *Factory
+	// outside is nil for a run that may not use MCP tools.
+	outside *outsideTools
+}
 
 func (h factoryDiscoveryHost) WorkerProvider() providers.Provider {
 	if h.f == nil {
@@ -50,10 +55,18 @@ func (h factoryDiscoveryHost) DiscoveryTools(d model.Domain) []discovery.Tool {
 	for _, tool := range registered {
 		out = append(out, discovery.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema})
 	}
+	if h.outside != nil {
+		for _, tool := range h.outside.Tools() {
+			out = append(out, discovery.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema, Outside: true})
+		}
+	}
 	return out
 }
 
 func (h factoryDiscoveryHost) CallDiscoveryTool(d model.Domain, name string, args map[string]any) (any, error) {
+	if h.outside != nil && h.outside.offers(name) {
+		return h.outside.forLoop(name, args)
+	}
 	return h.f.callDiscoveryRegistryTool(d, name, args)
 }
 
@@ -189,7 +202,7 @@ func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryP
 func (f *Factory) replicateDiscoveryHoldout(ctx context.Context, plan DiscoveryQueryPlan, cand detectedPattern, holdout []map[string]any, d model.Domain, req InvestigationRequest) (bool, detectedPattern, error) {
 	loop, done := f.discoveryLoopFrom(ctx)
 	defer done()
-	return loop.ReplicateDiscoveryHoldout(plan, cand, holdout, d, discoveryRequest(req))
+	return loop.ReplicateDiscoveryHoldout(obs.WithoutContent(ctx), plan, cand, holdout, d, discoveryRequest(req))
 }
 
 func detectCompared(records []map[string]any) []detectedPattern {

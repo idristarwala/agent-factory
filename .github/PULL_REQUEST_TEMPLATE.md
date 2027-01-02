@@ -13,6 +13,7 @@ Closes #
 - **Left to do:** <!-- "Nothing" when ready for review -->
 - **Failed or not tried:** <!-- failing checks, dead ends, anything you could not test -->
 - **Look closely at:** <!-- the riskiest files or decisions -->
+- **Self-review:** <!-- the commit you read, what you found and fixed, what you could not check; see .agents/skills/self-review/SKILL.md -->
 
 ## Test plan
 
@@ -32,6 +33,8 @@ Tick only what you ran on the latest commit. Next to anything unticked, say why.
 ## Before asking for review
 
 - [ ] No other open pull request changes the same files, or the overlap is explained above
+- [ ] Self-review done on the full diff, and its result is in the Handoff section
+- [ ] Benchmark, fixture, or scoring change: followed `.agents/skills/benchmark-integrity/SKILL.md` (or not applicable)
 - [ ] `make precheck` summary pasted above
 - [ ] Up to date with `main`, and CI is green
 - [ ] `Ready for review: <full sha>` commented, and the other agent named as reviewer

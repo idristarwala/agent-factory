@@ -249,6 +249,70 @@ func (s *Store) UseAuthorization(tx *sql.Tx, authID, contentHash, now string) (m
 	return auth, nil
 }
 
+// LockAction reads an action inside tx and keeps other writers away from it until
+// tx ends. Take it before the action's authorization, so locks never cross.
+func (s *Store) LockAction(tx *sql.Tx, id string) (model.Action, error) {
+	raw, err := s.GetTxForUpdate(tx, "action", id)
+	if err != nil {
+		return model.Action{}, err
+	}
+	if raw == nil {
+		return model.Action{}, fmt.Errorf("unknown action")
+	}
+	return Decode[model.Action](raw)
+}
+
+// VoidUnsentAction voids an action and its authorization. It reports false, and
+// changes nothing, when the action was already sent or is void.
+func (s *Store) VoidUnsentAction(id, reason string) (bool, error) {
+	changed := false
+	err := s.Tx(func(tx *sql.Tx) error {
+		changed = false
+		action, err := s.LockAction(tx, id)
+		if err != nil || !action.State.Unsent() {
+			return err
+		}
+		action.State = model.ActionVoid
+		if err := s.PutTx(tx, "action", action.ID, action); err != nil {
+			return err
+		}
+		changed = true
+		if action.AuthorizationID == "" {
+			return nil
+		}
+		raw, err := s.GetTxForUpdate(tx, "authorization", action.AuthorizationID)
+		if err != nil || raw == nil {
+			return err
+		}
+		auth, err := Decode[model.Authorization](raw)
+		if err != nil {
+			return err
+		}
+		auth.Void = true
+		auth.VoidReason = reason
+		return s.PutTx(tx, "authorization", auth.ID, auth)
+	})
+	return changed && err == nil, err
+}
+
+// FlagUnsentAction marks an action that waits, so nobody authorizes it unseen. It
+// reports false when the action was already sent or is void.
+func (s *Store) FlagUnsentAction(id, reason string) (bool, error) {
+	changed := false
+	err := s.Tx(func(tx *sql.Tx) error {
+		changed = false
+		action, err := s.LockAction(tx, id)
+		if err != nil || !action.State.Unsent() {
+			return err
+		}
+		action.Flagged = true
+		action.FlagReason = reason
+		changed = true
+		return s.PutTx(tx, "action", action.ID, action)
+	})
+	return changed && err == nil, err
+}
+
 func (s *Store) EnqueueWork(tx *sql.Tx, item model.WorkItem) error {
 	_, err := tx.Exec(s.q(`INSERT INTO work_queue(id, case_id, kind, status, fencing_token, worker_id, lease_until, attempts, next_attempt_at, created_at, tenant_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
@@ -287,6 +351,14 @@ func (s *Store) ClaimWork(workerID, token, now, leaseUntil string) (*model.WorkI
 		if err != nil {
 			return err
 		}
+		raw, err := s.GetTx(tx, "work", item.ID)
+		if err != nil {
+			return err
+		}
+		item.Trace, _ = raw["trace"].(string)
+		item.AttemptTrace, _ = raw["attempt_trace"].(string)
+		// The record still says leased when a worker lost the work without failing it.
+		item.TakenOver = raw["status"] == "leased"
 		item.Status = "leased"
 		item.WorkerID = workerID
 		item.FencingToken = token
@@ -307,6 +379,26 @@ func (s *Store) ClaimWork(workerID, token, now, leaseUntil string) (*model.WorkI
 		return nil
 	})
 	return claimed, err
+}
+
+// NoteWorkAttempt records the trace of the attempt that holds the lease, so the
+// next attempt can link to it. It does nothing when the lease is gone.
+func (s *Store) NoteWorkAttempt(workID, token, traceparent string) error {
+	return s.Tx(func(tx *sql.Tx) error {
+		held, err := s.lockHeldWork(tx, workID, token, false)
+		if err == sql.ErrNoRows {
+			return nil
+		}
+		if err != nil || !held {
+			return err
+		}
+		raw, err := s.GetTx(tx, "work", workID)
+		if err != nil || raw == nil {
+			return err
+		}
+		raw["attempt_trace"] = traceparent
+		return s.PutTx(tx, "work", workID, raw)
+	})
 }
 
 func (s *Store) CompleteWork(workID, token string, result map[string]any) (bool, error) {
@@ -719,6 +811,12 @@ func nullIfEmpty(v string) any {
 // ActivateConfiguration puts a configuration in force together with the lesson it
 // was made for and the lessons that go off for it: all of them, or nothing.
 func (s *Store) ActivateConfiguration(domain model.Domain, lesson model.Lesson, config model.Configuration, off ...model.Lesson) error {
+	// The caller's domain may hold live credentials, which it still needs.
+	domain.ActionTargets = append([]model.ActionTarget(nil), domain.ActionTargets...)
+	domain.MCP = append([]model.MCPServer(nil), domain.MCP...)
+	if err := s.VaultDomainSecrets(&domain); err != nil {
+		return err
+	}
 	return s.Tx(func(tx *sql.Tx) error {
 		for _, other := range off {
 			if err := s.PutTx(tx, "lesson", other.ID, other); err != nil {
@@ -728,10 +826,7 @@ func (s *Store) ActivateConfiguration(domain model.Domain, lesson model.Lesson, 
 		if err := s.PutTx(tx, "lesson", lesson.ID, lesson); err != nil {
 			return err
 		}
-		if err := s.PutTx(tx, "configuration", config.ID, config); err != nil {
-			return err
-		}
-		return s.PutTx(tx, "domain", domain.ID, domain)
+		return s.putInForceTx(tx, domain, config)
 	})
 }
 

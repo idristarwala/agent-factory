@@ -7,6 +7,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/investigate"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
@@ -169,6 +170,12 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 	if err != nil {
 		return f.failInvestigation(run, err)
 	}
+	if len(req.Canaries) > 0 {
+		// A sealed run also checks the pack, whose text the agents read.
+		if err := investigate.AuditTranscript([]investigate.Call{{Tool: "SKILL.md", Result: d.Skill}}, req.Canaries); err != nil {
+			return f.failInvestigation(run, err)
+		}
+	}
 	policy := normalizeSwarmDiscovery(d.SwarmPolicy)
 	limit := discoveryLimitUSD(d, policy, req.MaxCostUSD)
 	guard := NewBudgetGuard(limit)
@@ -203,9 +210,16 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 		if len(granted) == 0 {
 			granted = d.PatternVocab.Tools
 		}
+		outside := f.agentOutsideTools(ctx, d, run.ID, agent.Tools, len(d.Specialists) == 0)
 		session := &investigate.Session{
 			Data: data, Budget: runBudget,
-			Limits: investigate.Limits{}, Granted: granted, Canaries: req.Canaries, Spend: spend,
+			Limits: investigate.Limits{}, Granted: granted, Canaries: req.Canaries, Spend: spend, Guidance: d.Skill,
+		}
+		if outside != nil {
+			session.Outside = outside
+			if err := outside.problem(); err != nil {
+				warning = strings.TrimSpace(warning + " MCP tools were unavailable to " + agent.ID + ": " + err.Error())
+			}
 		}
 		provider := f.ProviderFor(first(agent.ModelTier, "worker"))
 		if provider == nil {
@@ -213,7 +227,11 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 		}
 		spend.provider = provider
 		question := strings.TrimSpace(agent.Prompt + "\n" + first(req.Question, run.Question))
-		got, runErr := session.Run(ctx, provider, question, granted)
+		agentCtx, span := obs.Start(ctx, "invoke_agent "+agent.ID, obs.WithAttrs(
+			"gen_ai.operation.name", "invoke_agent", "gen_ai.agent.name", agent.ID))
+		got, runErr := session.Run(agentCtx, provider, question, granted)
+		span.Set("agent_factory.findings.count", len(got.Findings))
+		endStep(span, runErr)
 		transcript = append(transcript, transcriptMaps(got.Transcript)...)
 		tokens += got.Tokens
 		cost += got.CostUSD
@@ -316,6 +334,9 @@ func transcriptMaps(calls []investigate.Call) []map[string]any {
 	out := make([]map[string]any, 0, len(calls))
 	for _, call := range calls {
 		out = append(out, map[string]any{"tool": call.Tool, "args": call.Args, "result": call.Result, "error": call.Error})
+		if call.Untrusted {
+			out[len(out)-1]["untrusted"] = true
+		}
 	}
 	return out
 }

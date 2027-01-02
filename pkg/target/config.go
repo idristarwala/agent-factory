@@ -128,8 +128,11 @@ func ParseHTTPFlag(raw string) (Spec, error) {
 	return Spec{Name: strings.TrimSpace(name), Kind: "http", URL: strings.TrimSpace(url)}, nil
 }
 
-// Open constructs a live target from a spec.
-func Open(spec Spec) (Target, error) {
+// Open constructs a live target from a spec with default options.
+func Open(spec Spec) (Target, error) { return OpenWith(spec, Options{}) }
+
+// OpenWith constructs a live target that uses the factory's options.
+func OpenWith(spec Spec, opts Options) (Target, error) {
 	kind := strings.ToLower(strings.TrimSpace(spec.Kind))
 	if kind == "" {
 		if spec.Tool != "" || spec.Command != "" || spec.Transport == "stdio" {
@@ -156,7 +159,7 @@ func Open(spec Spec) (Target, error) {
 		return NewMCP(MCPConfig{
 			Name: spec.Name, Transport: spec.Transport, Command: spec.Command, Args: spec.Args,
 			URL: spec.URL, Tool: spec.Tool, StateTool: spec.StateTool, LookupTool: spec.LookupTool,
-			UndoTool: spec.UndoTool, TimeoutSeconds: spec.TimeoutSeconds,
+			UndoTool: spec.UndoTool, TimeoutSeconds: spec.TimeoutSeconds, Options: opts,
 		})
 	default:
 		return nil, fmt.Errorf("unknown action target kind %q", spec.Kind)
@@ -165,11 +168,16 @@ func Open(spec Spec) (Target, error) {
 
 // Register opens each spec and registers it with register.
 func Register(specs []Spec, register func(name string, t Target)) error {
+	return RegisterWith(specs, Options{}, register)
+}
+
+// RegisterWith is Register with the factory's options.
+func RegisterWith(specs []Spec, opts Options, register func(name string, t Target)) error {
 	for _, spec := range specs {
 		if strings.TrimSpace(spec.Name) == "" {
 			return fmt.Errorf("action target needs a name")
 		}
-		opened, err := Open(spec)
+		opened, err := OpenWith(spec, opts)
 		if err != nil {
 			return err
 		}

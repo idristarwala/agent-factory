@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -15,7 +16,7 @@ var approveVerdict = map[string]any{"verdict": "approve", "reason": "the evidenc
 
 func deferredDecision(t *testing.T, f *Factory, d model.Domain, caseID string) map[string]any {
 	t.Helper()
-	_, out, resumed, err := f.runtimeRunner().HandleDeferredPause(liveContext(), model.Case{ID: caseID, DomainID: d.ID}, d, "run-1", 1,
+	_, out, resumed, err := f.runtimeRunner().HandleDeferredPause(context.Background(), model.Case{ID: caseID, DomainID: d.ID}, d, "run-1", 1,
 		providers.ToolCall{ID: "t-refund", Function: providers.ToolCallFunction{Name: "refund", Arguments: `{"amount":5}`}},
 		map[string]any{"deferred": true, "kind": model.DeferredKindHumanApproval, "arbiter": "approve", "reason": "customer asked"})
 	if err != nil || !resumed {
@@ -141,7 +142,7 @@ func TestDomainCannotCallToolsItWasNotOffered(t *testing.T) {
 		"code_mode":          `{"script":"result = 1"}`,
 		"await_approval":     `{"reason":"x"}`,
 	} {
-		trace := f.executeToolCall(liveContext(), c, d, trustTools(), providers.ToolCall{ID: "t", Function: providers.ToolCallFunction{Name: name, Arguments: args}}, 1, nil, nil)
+		trace := f.executeToolCall(context.Background(), c, d, trustTools(), providers.ToolCall{ID: "t", Function: providers.ToolCallFunction{Name: name, Arguments: args}}, 1, nil, nil)
 		if !trace.IsError || trace.Result != "unknown tool "+name {
 			t.Fatalf("%s: %#v", name, trace)
 		}
@@ -151,7 +152,7 @@ func TestDomainCannotCallToolsItWasNotOffered(t *testing.T) {
 func TestCompareRecordsRunsOutsideInvestigations(t *testing.T) {
 	f := openTrustFactory(t)
 	d := defineTrustDomain(t, f, model.GovernanceHybrid, model.TrustLadderConfig{}, model.CriticConfig{})
-	trace := f.executeToolCall(liveContext(), model.Case{ID: "c-cmp", DomainID: d.ID}, d, []registeredTool{f.compareRecordsTool()}, providers.ToolCall{
+	trace := f.executeToolCall(context.Background(), model.Case{ID: "c-cmp", DomainID: d.ID}, d, []registeredTool{f.compareRecordsTool()}, providers.ToolCall{
 		ID: "t", Function: providers.ToolCallFunction{Name: "compare_records", Arguments: `{"records":[{"id":"a","price":1},{"id":"b","price":2}]}`},
 	}, 1, nil, nil)
 	if strings.Contains(fmt.Sprint(trace.Result), "investigation dataset") {

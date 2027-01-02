@@ -227,6 +227,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Why:** Agents cannot find unlabeled problems if they can only forecast or classify one labeled case. Binding the tools to an interface keeps this work independent of the data-layer rewrite.
 
+### Discovery agents read live systems and never change them
+
+**Decision:** A domain pack with `mode: investigation` gives discovery agents its `SKILL.md` and the MCP tools its author marked read-only. The steward may grant those tools. Calls go through the same gates as in a case: pinned manifests, trust tiers, secret scans, and rules that forbid a tool. Answers are fenced as untrusted text and never become findings by themselves. Dataset records are not sent to a server automatically. A tool that is not marked read-only is refused in discovery. A change to a live system is a proposed action that the arbiter or a person approves.
+
+**Why:** New fields of work should need a folder, not Go code. An agent that explores freely must not be able to change a price or an order on the way.
+
 ### Governance stays ordinary code
 
 **Decision:** The trust ladder, arbiter, approvals, rules, critic, quorum, and standing permissions live in `internal/governance`. The engine still runs cases, scores rules in throwaway factories, and supplies store, clock, and model routing. Lesson changes still go through `ruleMu`. Money is still compared with `Domain.LimitUSD()`. The arbiter still calls a model and fails closed.
@@ -380,3 +386,11 @@ This record explains the main choices in Agent Factory, why they were made, and 
 **Decision:** Git stores the TypeScript source and a tiny placeholder page. `make build`, CI, and the release workflow compile `web/` and copy the result into `internal/webui/dist` before `go build`. Hashed JavaScript and CSS bundles stay out of git. A plain `go build` or `go install` still succeeds without Node. `serve` refuses to start until the real UI is embedded. CI and the release workflow check that the binary serves the UI built from the current source. The app shell lives in `web/src/App.tsx`; shared state is in hooks, and each screen is a route or view component.
 
 **Why:** Committed hashed bundles conflict whenever two changes touch the UI. Building from source keeps the binary honest, and the placeholder keeps a Node-free Go toolchain able to compile.
+
+### Vendor-neutral agent tracing
+
+**Decision:** Each case is one trace, recorded with the official OpenTelemetry Go SDK and exported over OTLP. Model, tool, and agent spans follow the OpenTelemetry semantic conventions for generative AI, version 1.41.0. Names those conventions do not have start with `agent_factory.`. Langfuse, Jaeger, and Grafana Tempo are set up with the standard `OTEL_*` settings, and no vendor SDK is a dependency. Every agent step has a span, including a round that did no work and a review that never reached a model. The W3C trace context travels through queues, other workers, tools, MCP servers, and action targets. Prompts and replies are off by default, scored work never exports them, and each tenant can have its own backend. Verdicts and scores are events on the trace, and agents never read a trace. [Tracing](docs/tracing.md) lists the spans and settings.
+
+**Why:** A step that silently does nothing is hard to see in a final answer and easy to see in a trace. Backends change more often than the standard does, so a team can switch or combine them without a code change.
+
+**Trade-off:** The conventions for generative AI are still changing, so the version is pinned and moves in one place. A backend's own features, such as Langfuse's score charts, need a call to its API outside Agent Factory.

@@ -12,6 +12,8 @@ type Call struct {
 	Args   map[string]any `json:"args,omitempty"`
 	Result any            `json:"result,omitempty"`
 	Error  string         `json:"error,omitempty"`
+	// Untrusted marks an answer that came from an outside tool.
+	Untrusted bool `json:"untrusted,omitempty"`
 }
 
 // AuditTranscript scans tool calls and results for label leakage. It looks

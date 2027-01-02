@@ -91,8 +91,8 @@ func (r *Runner) GetDeferred(id string) (model.DeferredToolRequest, error) {
 	return *got, nil
 }
 
-// ResolveDeferred records a DeferredToolResult and resumes the paused run.
-func (r *Runner) ResolveDeferred(id, actorID string, result model.DeferredToolResult) (TurnResult, error) {
+// resolveDeferred records a DeferredToolResult and resumes the paused run.
+func (r *Runner) resolveDeferred(id, actorID string, result model.DeferredToolResult) (TurnResult, error) {
 	req, err := r.GetDeferred(id)
 	if err != nil {
 		return TurnResult{}, err
@@ -192,7 +192,7 @@ func (r *Runner) ResumeDeferredTurn(req model.DeferredToolRequest, result model.
 		return TurnResult{}, err
 	}
 	_ = r.SaveCheckpoint(c.ID, req.RunID, req.Turn, 0, "deferred_result", map[string]any{"deferred_id": req.ID, "result": output})
-	loop, err := r.RunToolLoopResume(liveContext(), c.ID, d, req.RunID, req.Turn, messages)
+	loop, err := r.RunToolLoopResume(r.live(c.ID), c.ID, d, req.RunID, req.Turn, messages)
 	if err != nil {
 		if pause, ok := IsDeferredPause(err); ok {
 			c, _ = r.host.GetCase(req.CaseID)
@@ -243,7 +243,7 @@ func ResponseFromCheckpoint(payload map[string]any) providers.Response {
 func CheckpointFromTrace(trace model.ToolTrace) map[string]any {
 	return map[string]any{
 		"turn": trace.Turn, "tool_name": trace.ToolName, "tool_call_id": trace.ToolCallID,
-		"arguments": trace.Arguments, "result": trace.Result, "is_error": trace.IsError, "duration_ms": trace.DurationMS, "usage": trace.Usage,
+		"arguments": trace.Arguments, "result": trace.Result, "is_error": trace.IsError, "duration_ms": trace.DurationMS, "usage": trace.Usage, "untrusted": trace.Untrusted,
 	}
 }
 
@@ -260,6 +260,7 @@ func TraceFromCheckpoint(payload map[string]any, turn int, call providers.ToolCa
 	}
 	trace.Result = payload["result"]
 	trace.IsError, _ = payload["is_error"].(bool)
+	trace.Untrusted, _ = payload["untrusted"].(bool)
 	if raw, ok := payload["usage"].(map[string]any); ok {
 		if spent, err := decode[model.TokenUsage](raw); err == nil {
 			trace.Usage = &spent
@@ -271,7 +272,7 @@ func TraceFromCheckpoint(payload map[string]any, turn int, call providers.ToolCa
 	return trace
 }
 
-func (r *Runner) RunToolLoopResume(ctx context.Context, caseID string, d model.Domain, runID string, turn int, messages []model.ChatMessage) (LoopOutcome, error) {
+func (r *Runner) runToolLoopResume(ctx context.Context, caseID string, d model.Domain, runID string, turn int, messages []model.ChatMessage) (LoopOutcome, error) {
 	c, err := r.host.GetCase(caseID)
 	if err != nil {
 		return LoopOutcome{}, err
@@ -379,7 +380,7 @@ func (r *Runner) RunToolLoopResume(ctx context.Context, caseID string, d model.D
 			}
 			_ = r.SaveCheckpoint(c.ID, runID, turn, 1000+steps, "tool", CheckpointFromTrace(trace))
 			traces = append(traces, trace)
-			messages = append(messages, model.ChatMessage{Role: "tool", Name: call.Function.Name, ToolCallID: call.ID, Content: fmt.Sprint(trace.Result)})
+			messages = append(messages, model.ChatMessage{Role: "tool", Name: call.Function.Name, ToolCallID: call.ID, Content: fmt.Sprint(trace.Result), Untrusted: trace.Untrusted})
 			r.NoteToolObservation(c, trace)
 			if steps >= maxSteps {
 				messages, traces = appendSkippedToolCalls(messages, traces, turn, resp.ToolCalls[i+1:], formatSkippedReason("max_tool_steps"))

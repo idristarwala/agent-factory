@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import sys
 import tempfile
@@ -89,6 +90,46 @@ class GradeTests(unittest.TestCase):
         self.assertEqual(report["joint_hits"], len(self.oracle))
         self.assertGreaterEqual(report["duplicates_ignored"], 1)
         self.assertFalse(report["passed"])
+
+
+class MatchingOrderTests(unittest.TestCase):
+    """Scores depend on what was predicted, not on the order of the rows."""
+
+    LABELS = {
+        "patterns": [
+            {"id": "A", "mechanism": "promo_spike", "slice": {"store_id": "S1", "category": "dairy"}},
+            {"id": "B", "mechanism": "promo_spike", "slice": {"store_id": "S2", "category": "dairy"}},
+            {"id": "C", "mechanism": "phantom_inventory", "slice": {"store_id": "S3", "category": "dairy"}},
+        ]
+    }
+    KEYS = (
+        "joint_hits", "joint_recall", "joint_precision", "joint_f1", "false_discoveries",
+        "slice_accuracy", "mechanism_accuracy", "duplicates_ignored",
+    )
+
+    def _scores(self, predictions: list[dict]) -> dict:
+        report = grade_predictions(self.LABELS, predictions)
+        return {key: report[key] for key in self.KEYS}
+
+    def test_a_partial_match_cannot_take_an_exact_one(self) -> None:
+        exact = {"confirmed": True, "mechanism": "promo_spike", "slice": {"store_id": "S1", "category": "dairy"}}
+        wrong_slice = {"confirmed": True, "mechanism": "promo_spike", "slice": {"store_id": "S9", "category": "dairy"}}
+        first, second = self._scores([wrong_slice, exact]), self._scores([exact, wrong_slice])
+        self.assertEqual(first, second)
+        self.assertEqual(first["joint_hits"], 1)
+        self.assertEqual(first["false_discoveries"], 1)
+
+    def test_every_order_scores_the_same(self) -> None:
+        predictions = [
+            {"confirmed": True, "mechanism": "promo_spike", "slice": {"store_id": "S2", "category": "dairy"}},
+            {"confirmed": True, "mechanism": "promo_spike", "slice": {"store_id": "S3", "category": "dairy"}},
+            {"confirmed": True, "mechanism": "phantom_inventory", "slice": {"store_id": "S1", "category": "dairy"}},
+            {"confirmed": True, "mechanism": "promo_spike", "slice": {"store_id": "S2", "category": "dairy"}},
+            {"confirmed": True, "mechanism": "regime_shift", "slice": {"store_id": "S7"}},
+        ]
+        seen = [self._scores(list(order)) for order in itertools.permutations(predictions)]
+        self.assertTrue(all(row == seen[0] for row in seen))
+        self.assertEqual(seen[0]["joint_hits"], 1)
 
 
 class NullAndLeakTests(unittest.TestCase):

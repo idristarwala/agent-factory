@@ -1,6 +1,9 @@
 package replication
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestWorstOfNTiesErrorsAndShortRuns(t *testing.T) {
 	ties := []Run{
@@ -46,5 +49,26 @@ func TestWorstOfNTiesErrorsAndShortRuns(t *testing.T) {
 func TestNormalizeN(t *testing.T) {
 	if NormalizeN(0) != 3 || NormalizeN(-1) != 3 || NormalizeN(5) != 5 {
 		t.Fatal("normalize n")
+	}
+}
+
+func TestWorstOfNRefusesNumbersThatAreNotFinite(t *testing.T) {
+	runs := func(middle float64) []Run {
+		out := []Run{}
+		for i, score := range []float64{1, middle, 1} {
+			out = append(out, Run{Index: i, Score: score, Passed: true, DoneOK: true})
+		}
+		return out
+	}
+	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if got := WorstOfN(runs(bad), 3, 1); got.Passed || got.Worst != 0 || math.IsNaN(got.Mean) || math.IsInf(got.Mean, 0) {
+			t.Fatalf("score %v: %#v", bad, got)
+		}
+		if got := WorstOfN(runs(1), 3, bad); got.Passed {
+			t.Fatalf("threshold %v: %#v", bad, got)
+		}
+	}
+	if got := WorstOfN(runs(1), 3, 1); !got.Passed {
+		t.Fatalf("finite runs: %#v", got)
 	}
 }

@@ -60,3 +60,28 @@ func TestHTMLReportRenderEscapesAndServesStoredScorecard(t *testing.T) {
 		t.Fatalf("scorecard html: %s", raw)
 	}
 }
+
+func TestScorecardReportRefusesTraversal(t *testing.T) {
+	_, srv, token := startAPI(t, "scorecard-traversal.db")
+	for _, path := range []string{
+		"/api/reports/scorecard?version=/../../../../tmp",
+		"/api/reports/scorecard?version=v..%2F..",
+		"/api/proveit/scorecard/report?version=../../../../tmp",
+		"/api/proveit/scorecard/report?version=%5C..%5Ctmp",
+		"/api/reports/scorecard/..%2F..%2Ftmp",
+	} {
+		req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%s -> %d, want a refusal", path, resp.StatusCode)
+		}
+	}
+}

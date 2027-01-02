@@ -1,48 +1,41 @@
 //go:build ignore
 
+// Checks the invariants in AGENTS.md, including which packages may import which.
+// The rules are in tools/invariantlint, and docs/agents/invariants.md lists them.
 package main
 
 import (
 	"fmt"
 	"os"
 	"os/exec"
-	"strings"
+	"path/filepath"
+	"runtime"
 )
 
-// Layering: api may import engine; engine must not import api; store must not import engine or api.
-var forbidden = map[string][]string{
-	"github.com/idristarwala/agent-factory/internal/store":      {"internal/engine", "internal/api"},
-	"github.com/idristarwala/agent-factory/internal/engine":     {"internal/api"},
-	"github.com/idristarwala/agent-factory/internal/confine":    {"internal/engine", "internal/api", "internal/store"},
-	"github.com/idristarwala/agent-factory/internal/discovery":  {"internal/engine", "internal/api"},
-	"github.com/idristarwala/agent-factory/internal/governance": {"internal/engine", "internal/api"},
-	"github.com/idristarwala/agent-factory/internal/runtime":    {"internal/engine", "internal/api"},
-	"github.com/idristarwala/agent-factory/internal/lessons":    {"internal/engine", "internal/api"},
-	"github.com/idristarwala/agent-factory/internal/observe":    {"internal/engine", "internal/api"},
-	"github.com/idristarwala/agent-factory/internal/decide":     {"internal/engine", "internal/api"},
-	"github.com/idristarwala/agent-factory/internal/actions":    {"internal/engine", "internal/api"},
-	"github.com/idristarwala/agent-factory/internal/steward":    {"internal/engine", "internal/api"},
-	"github.com/idristarwala/agent-factory/internal/scorecard":  {"internal/engine", "internal/api"},
-}
-
 func main() {
-	failed := false
-	for pkg, banned := range forbidden {
-		out, err := exec.Command("go", "list", "-f", "{{join .Imports \"\\n\"}}", pkg).Output()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "go list %s: %v\n", pkg, err)
-			os.Exit(1)
-		}
-		imports := string(out)
-		for _, bad := range banned {
-			if strings.Contains(imports, "github.com/idristarwala/agent-factory/"+bad) {
-				fmt.Fprintf(os.Stderr, "%s must not import %s\n", pkg, bad)
-				failed = true
-			}
-		}
-	}
-	if failed {
+	dir, err := os.MkdirTemp("", "invariantlint")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	fmt.Println("package boundaries ok")
+	tool := filepath.Join(dir, "invariantlint")
+	if runtime.GOOS == "windows" {
+		tool += ".exe"
+	}
+	err = run("go", "build", "-o", tool, "./tools/invariantlint")
+	if err == nil {
+		err = run("go", "vet", "-vettool="+tool, "./...")
+	}
+	_ = os.RemoveAll(dir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "an invariant check failed; see docs/agents/invariants.md")
+		os.Exit(1)
+	}
+	fmt.Println("invariants and package boundaries ok")
+}
+
+func run(name string, args ...string) error {
+	cmd := exec.Command(name, args...)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	return cmd.Run()
 }
