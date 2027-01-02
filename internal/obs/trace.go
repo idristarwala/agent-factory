@@ -241,6 +241,14 @@ func (s *Span) End() {
 	})
 }
 
+// Trace returns the trace ID of the span, or "" for no span.
+func (s *Span) Trace() string {
+	if s == nil {
+		return ""
+	}
+	return s.TraceID
+}
+
 // Traceparent is the span's W3C traceparent, with its real sampling flag.
 func (s *Span) Traceparent() string {
 	if s == nil || s.otel == nil {
@@ -405,6 +413,12 @@ func WithTraceID(ctx context.Context, traceID string) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, traceSeedKey{}, id)
+}
+
+// ValidTraceID reports whether id is a W3C trace ID.
+func ValidTraceID(id string) bool {
+	parsed, err := trace.TraceIDFromHex(id)
+	return err == nil && parsed.IsValid()
 }
 
 // CaseTraceID is the trace ID of a case: the one in its stored traceparent, or

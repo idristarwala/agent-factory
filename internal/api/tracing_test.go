@@ -245,6 +245,20 @@ func TestOneTraceFollowsACaseFromIntakeToReadback(t *testing.T) {
 	checkOutside(t, "MCP", tools.all(), callerTrace, admitted.ID)
 	checkOutside(t, "target", warehouse.all(), callerTrace, admitted.ID)
 	checkOneTree(t, recorder.Spans())
+
+	t.Setenv("AGENT_FACTORY_TRACE_URL_TEMPLATE", "https://traces.example.com/trace/{trace_id}")
+	detail, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/cases/"+admitted.ID, nil)
+	detail.Header.Set("Authorization", "Bearer "+token)
+	shown, err := http.DefaultClient.Do(detail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var view map[string]any
+	_ = json.NewDecoder(shown.Body).Decode(&view)
+	shown.Body.Close()
+	if view["trace_id"] != callerTrace || view["trace_url"] != "https://traces.example.com/trace/"+callerTrace {
+		t.Fatalf("case shows trace %v and link %v", view["trace_id"], view["trace_url"])
+	}
 }
 
 func checkOutside(t *testing.T, name string, seen []map[string]string, traceID, caseID string) {

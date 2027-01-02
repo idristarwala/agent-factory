@@ -85,6 +85,12 @@ type FDRTrial struct {
 	Errors           int     `json:"errors"`
 	HypothesesTried  int     `json:"hypotheses_tried"`
 	FDP              float64 `json:"false_discovery_proportion"`
+	// CaseIDs and InvestigationID name the work behind the trial. Its scores are
+	// written to the traces of that work.
+	CaseIDs         []string `json:"case_ids,omitempty"`
+	InvestigationID string   `json:"investigation_id,omitempty"`
+	TraceID         string   `json:"trace_id,omitempty"`
+	CostUSD         float64  `json:"cost_usd,omitempty"`
 }
 
 // FDRGateReport is the release-blocking false-discovery result.
@@ -685,7 +691,11 @@ func FrozenConfigHash(parts map[string]any) string {
 
 // RecordBaselineRun persists a baseline comparison.
 func (f *Factory) RecordBaselineRun(body map[string]any) (store.ProveItRun, error) {
-	return f.putProveIt(ProveItKindBaseline, asString(body["domain_id"]), asString(body["status"]), body)
+	run, err := f.putProveIt(ProveItKindBaseline, asString(body["domain_id"]), asString(body["status"]), body)
+	if err == nil {
+		f.traceBaseline(run)
+	}
+	return run, err
 }
 
 // ListBaselineRuns returns stored baseline comparisons.
@@ -882,6 +892,9 @@ func (f *Factory) RecordFDRGate(trials []FDRTrial) (FDRGateReport, store.ProveIt
 	}
 	body := map[string]any{"report": report, "trials": trials}
 	run, err := f.putProveIt(ProveItKindFDR, "", status, body)
+	if err == nil {
+		f.traceTrials(run, report, trials)
+	}
 	return report, run, err
 }
 

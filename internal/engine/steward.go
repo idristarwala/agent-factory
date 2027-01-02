@@ -132,7 +132,7 @@ func (f *Factory) stewardScratch(ctx context.Context, def *domains.Domain, team 
 		_ = scratch.Close()
 		_ = os.RemoveAll(dir)
 	}
-	scratch.traceCtx = obs.Detach(ctx)
+	scratch.traceCtx, scratch.throwaway = obs.Detach(ctx), true
 	budget := budgetFrom(ctx)
 	scratch.build, scratch.Provider = budget, budget.Charge(f.Provider, teamCalls)
 	scratch.Roles = providers.RoleSet{

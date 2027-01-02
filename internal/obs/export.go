@@ -81,6 +81,9 @@ func ConfigureFromEnv() {
 	if err != nil {
 		slog.Error("trace routes ignored; tenants are not exported until the file is fixed", "err", redact.Text(err.Error()))
 	}
+	if template := strings.TrimSpace(os.Getenv(traceURLEnv)); template != "" && !validTraceURLTemplate(template) {
+		slog.Warn(traceURLEnv + " is ignored; it must be an http or https address that holds " + traceURLPlaceholder)
+	}
 	shared, sharedErr := sharedExporter()
 	if sharedErr != nil {
 		slog.Error("trace exporter is not usable", "err", redact.Text(sharedErr.Error()))

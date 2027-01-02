@@ -14,9 +14,7 @@ func (f *Factory) baseContext() context.Context {
 	if f.Store == nil {
 		return ctx
 	}
-	if f.build != nil && obs.Tenant(ctx) != "" {
-		// A throwaway factory has its own store. Its spans belong to the tenant
-		// that asked for the build.
+	if f.throwaway {
 		return ctx
 	}
 	return obs.WithTenant(ctx, f.Store.CurrentTenant())
@@ -51,6 +49,9 @@ func (f *Factory) callContext(caseID string) context.Context {
 	}
 	if obs.SameTrace(base, ctx) {
 		return obs.WithDomain(obs.WithCaseID(base, caseID), obs.Domain(ctx))
+	}
+	if f.throwaway {
+		ctx = obs.WithoutContent(obs.WithTenant(ctx, obs.Tenant(base)))
 	}
 	return ctx
 }

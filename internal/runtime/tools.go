@@ -140,6 +140,12 @@ func (r *Runner) CaseView(caseID string) (map[string]any, error) {
 	}
 	c, err := decode[model.Case](raw)
 	if err == nil {
+		// A case from before trace IDs were stored gets the one its spans use.
+		traceID := r.CaseTraceID(c)
+		raw["trace_id"] = traceID
+		if link := obs.TraceURL(traceID); link != "" {
+			raw["trace_url"] = link
+		}
 		pins, _ := r.host.ActivePinsForCase(c)
 		raw["pins"] = pins
 		raw["images"] = r.host.CaseImages(c)

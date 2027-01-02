@@ -159,6 +159,7 @@ func (f *Factory) investigate(ctx context.Context, id string, req InvestigationR
 	if err != nil {
 		return run, err
 	}
+	run.TraceID = obs.SpanFrom(ctx).Trace()
 	if run.TenantID != "" {
 		ctx = store.WithTenant(ctx, run.TenantID)
 		f = f.WithTenant(ctx)

@@ -59,6 +59,9 @@ func traceInvestigation(span *obs.Span, run model.InvestigationRun) {
 	span.Set("agent_factory.findings.confirmed", len(run.ConfirmedPatterns))
 	span.Set("agent_factory.hypotheses", run.HypothesisCount)
 	span.Set("agent_factory.cost_usd", run.CostUSD)
+	if run.CostPerFinding > 0 {
+		span.Set("agent_factory.cost_per_finding_usd", run.CostPerFinding)
+	}
 	if run.Status == model.InvestigationFailed {
 		span.Fail("investigation_failed", run.Error)
 	}

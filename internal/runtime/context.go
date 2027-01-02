@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/obs"
 )
 
@@ -39,10 +40,7 @@ func (r *Runner) CaseTraceContext(caseID string) (context.Context, error) {
 		return ctx, err
 	}
 	ctx = obs.WithDomain(ctx, c.DomainID)
-	traceparent := c.Traceparent
-	if traceparent == "" {
-		traceparent, _ = c.Metadata["traceparent"].(string)
-	}
+	traceparent := storedTraceparent(c)
 	if rid, _ := c.Metadata["request_id"].(string); rid != "" {
 		ctx = obs.WithRequestID(ctx, rid)
 	}
@@ -50,6 +48,21 @@ func (r *Runner) CaseTraceContext(caseID string) (context.Context, error) {
 		return obs.ExtractTraceparent(ctx, traceparent), nil
 	}
 	return obs.NewRoot(ctx, obs.CaseTraceID(r.host.Store().CurrentTenant(), caseID, "")), nil
+}
+
+// storedTraceparent is the trace context that a case was admitted with. Older
+// cases keep it in their metadata.
+func storedTraceparent(c model.Case) string {
+	if c.Traceparent != "" {
+		return c.Traceparent
+	}
+	traceparent, _ := c.Metadata["traceparent"].(string)
+	return traceparent
+}
+
+// CaseTraceID is the trace ID that the spans of a case carry.
+func (r *Runner) CaseTraceID(c model.Case) string {
+	return obs.CaseTraceID(r.host.Store().CurrentTenant(), c.ID, storedTraceparent(c))
 }
 
 // StampTrace copies the current W3C traceparent onto case metadata.

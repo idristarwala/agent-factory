@@ -105,6 +105,9 @@ type Factory struct {
 	caseEscalation     map[string]*EscalatingModel
 	// traceCtx is the trace of the request or job that holds this copy.
 	traceCtx context.Context
+	// throwaway marks a copy with a store of its own, made to test a design or
+	// to score past cases. Its work belongs to the tenant that asked for it.
+	throwaway bool
 }
 
 const (
