@@ -1743,9 +1743,11 @@ func levelShiftIndex(hit Pattern, records []map[string]any, measure string, valu
 			minSide = 2
 		}
 	}
+	// The gap counts for more when both sides are long. Otherwise a few odd readings
+	// at one end, such as orders that have no result yet, hide the real change.
 	bestIdx, bestGap := 0, -1.0
 	for i := minSide; i <= len(values)-minSide; i++ {
-		gap := math.Abs(meanOf(values[i:]) - meanOf(values[:i]))
+		gap := math.Abs(meanOf(values[i:])-meanOf(values[:i])) * math.Sqrt(float64(i*(len(values)-i)))
 		if gap > bestGap {
 			bestGap, bestIdx = gap, i
 		}

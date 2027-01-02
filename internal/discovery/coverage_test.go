@@ -282,3 +282,46 @@ func TestAFewLaterReadingsCanConfirmAgainstManyPeers(t *testing.T) {
 		t.Fatalf("five readings far above seven peers: p %g", p)
 	}
 }
+
+func TestACombinationIsComparedWithEveryOtherCombination(t *testing.T) {
+	rng := rand.New(rand.NewSource(11))
+	hit := Pattern{Slice: map[string]any{"desk": "d1", "task": "t2"}, Measure: "wait", QueryKind: discoveryKindClaim}
+	level := func(desk, task int) float64 { return 10 + []float64{0, 2, 5, 1}[desk] + []float64{0, 4, 1, 6, 2}[task] }
+	plain := deskRows(rng, 4, 5, 30, func(desk, task, _ int) float64 { return level(desk, task) })
+	if _, apart := peerSpread(hit, plain, "wait"); apart {
+		t.Fatal("each part adds its usual amount, so the combination is usual")
+	}
+	broken := deskRows(rng, 4, 5, 30, func(desk, task, _ int) float64 {
+		if desk == 1 && task == 2 {
+			return level(desk, task) + 9
+		}
+		return level(desk, task)
+	})
+	if _, apart := peerSpread(hit, broken, "wait"); !apart {
+		t.Fatal("only this combination is slow")
+	}
+}
+
+func TestOddLastDaysDoNotHideAnEarlierChange(t *testing.T) {
+	rng := rand.New(rand.NewSource(13))
+	rows := []map[string]any{}
+	for day := 0; day < 70; day++ {
+		// Two orders a day. Half of them get no result after day 40, and the last
+		// few have none yet.
+		done := 1.0
+		if day >= 40 {
+			done = float64(rng.Intn(3)) / 2
+		}
+		if day >= 65 {
+			done = 0
+		}
+		rows = append(rows, map[string]any{"ts": time.Date(2026, 1, 1+day, 0, 0, 0, 0, time.UTC).Format("2006-01-02"), "lab": "q", "rate": done})
+	}
+	hit := Pattern{Mechanism: "regime_shift", Slice: map[string]any{"lab": "q"}, Measure: "rate", LevelShift: true, Basis: &Basis{Past: true}, readings: rows}
+	if at := levelShiftIndex(hit, rows, "rate", seriesFromRecords(rows, "rate")); at < 38 || at > 43 {
+		t.Fatalf("the change is at day 40, not %d", at)
+	}
+	if !DiscoveryEffectPasses(hit, nil, "rate") {
+		t.Fatal("the change in the middle is large")
+	}
+}

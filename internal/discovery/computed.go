@@ -358,6 +358,16 @@ func pastSeries(hit *Pattern, rows []map[string]any, fields, known []string, lat
 		order = append(order, at)
 	}
 	sort.Strings(order)
+	if later && hit.peers != nil {
+		// The last days of a period often have only a few of the other slices.
+		full := order[:0]
+		for _, at := range order {
+			if rest[at].n >= serialMinPeers {
+				full = append(full, at)
+			}
+		}
+		order = full
+	}
 	values, peers, shared := make([]float64, len(order)), make([]float64, len(order)), len(order) > 0
 	for i, at := range order {
 		values[i] = own[at].sum / float64(own[at].n)
@@ -637,7 +647,108 @@ func peerSpread(hit Pattern, records []map[string]any, measure string) ([]string
 		all = all && somewhat
 		compared = append(compared, col)
 	}
+	if !(clear && all) && len(hit.Slice) > 1 && len(compared) > 0 && onlyTogether(hit, records, measure) {
+		return compared, true
+	}
 	return compared, clear && all
+}
+
+// onlyTogether asks whether the columns of a slice make a value together that none
+// of them makes alone. What each part usually adds is taken out of every
+// combination, and what is left of this one is compared with what is left of all
+// the others. That says more than three vans or four products beside it can.
+func onlyTogether(hit Pattern, records []map[string]any, measure string) bool {
+	type cell struct {
+		a, b string
+		sum  float64
+		n    int
+	}
+	cols := sortedColumns(hit.Slice)
+	for _, col := range cols {
+		cells, order := map[string]*cell{}, []string{}
+		for _, rec := range records {
+			v, ok := measureValue(rec, measure)
+			if !ok {
+				continue
+			}
+			a, b, whole := "", "", true
+			for _, name := range cols {
+				value, ok := recordField(rec, name)
+				whole = whole && ok && asString(value) != ""
+				if name == col {
+					a = asString(value)
+				} else {
+					b += asString(value) + "\x00"
+				}
+			}
+			if !whole {
+				continue
+			}
+			key := a + "\x01" + b
+			if SliceMatches(hit.Slice, rec) {
+				key = "mine"
+			}
+			if cells[key] == nil {
+				cells[key] = &cell{a: a, b: b}
+				order = append(order, key)
+			}
+			cells[key].sum, cells[key].n = cells[key].sum+v, cells[key].n+1
+		}
+		mine := cells["mine"]
+		if mine == nil {
+			return false
+		}
+		left := func(level func(*cell) float64) (float64, []float64) {
+			rows, columns, total := map[string][2]float64{}, map[string][2]float64{}, [2]float64{}
+			for _, key := range order {
+				if c := cells[key]; key != "mine" && c.n >= 2 {
+					v := level(c)
+					rows[c.a] = [2]float64{rows[c.a][0] + v, rows[c.a][1] + 1}
+					columns[c.b] = [2]float64{columns[c.b][0] + v, columns[c.b][1] + 1}
+					total = [2]float64{total[0] + v, total[1] + 1}
+				}
+			}
+			// own is taken out of its row and column, so that it does not explain itself.
+			rest := func(c *cell, v, own float64) (float64, bool) {
+				r, k := rows[c.a], columns[c.b]
+				if r[1]-own < 2 || k[1]-own < 2 {
+					return 0, false
+				}
+				return v - (r[0]-own*v)/(r[1]-own) - (k[0]-own*v)/(k[1]-own) + (total[0]-own*v)/(total[1]-own), true
+			}
+			at, ok := rest(mine, level(mine), 0)
+			if !ok {
+				return 0, nil
+			}
+			others := []float64{}
+			for _, key := range order {
+				if c := cells[key]; key != "mine" && c.n >= 2 {
+					if v, ok := rest(c, level(c), 1); ok {
+						others = append(others, v)
+					}
+				}
+			}
+			return at, others
+		}
+		average := func(c *cell) float64 { return c.sum / float64(c.n) }
+		value, others := left(average)
+		if len(others) < trimPeers {
+			return false
+		}
+		tries, p := float64(len(others)+1), plainDrawP(value, others)
+		positive := average(mine) > 0
+		for _, key := range order {
+			positive = positive && (cells[key].n < 2 || average(cells[key]) > 0)
+		}
+		if positive {
+			value, others = left(func(c *cell) float64 { return math.Log(average(c)) })
+			p = math.Max(p, plainDrawP(value, others))
+		}
+		if p*tries > learning.DefaultAlpha {
+			return false
+		}
+	}
+	return true
 }
 
 // farFromFew judges a slice that has only one or two others beside it. They cannot
