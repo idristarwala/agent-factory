@@ -54,6 +54,7 @@ func New(f *engine.Factory, concurrency int) *Pool {
 }
 
 func (p *Pool) Start(ctx context.Context) {
+	p.Factory.UseWorkerPool()
 	for i := 0; i < p.Concurrency; i++ {
 		p.wg.Add(1)
 		go p.loop(ctx, i)
@@ -80,7 +81,12 @@ func (p *Pool) loop(ctx context.Context, n int) {
 			return
 		default:
 		}
-		item, err := p.Factory.ClaimWork(id, leaseSeconds)
+		claim := p.Factory.ClaimAnyWork
+		if n == 0 && p.Concurrency > 1 {
+			// Investigations can take long, so one worker always serves cases.
+			claim = p.Factory.ClaimWork
+		}
+		item, err := claim(id, leaseSeconds)
 		if err != nil {
 			slog.Error("claim work failed", "worker_id", id, "err", err)
 			time.Sleep(20 * time.Millisecond)
@@ -88,6 +94,12 @@ func (p *Pool) loop(ctx context.Context, n int) {
 		}
 		if item == nil {
 			time.Sleep(20 * time.Millisecond)
+			continue
+		}
+		if item.Kind == model.WorkInvestigation {
+			if _, err := p.Factory.RunClaimedInvestigation(ctx, item, p.Lease, p.Heartbeat); err != nil {
+				slog.Error("investigation failed", "investigation_id", item.CaseID, "work_id", item.ID, "err", err)
+			}
 			continue
 		}
 		p.runClaimed(ctx, item, leaseSeconds)

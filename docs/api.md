@@ -190,7 +190,7 @@
 | POST | `/api/mcp/oauth/start` | Start interactive OAuth 2.1 authorization-code + PKCE for a domain MCP server |
 | GET | `/api/mcp/oauth/callback` | Finish the MCP OAuth callback and store tokens |
 | GET | `/api/circuit-breakers` | Automatic pause events after live harm breached `h_max` |
-| POST | `/api/investigations` | Start a dataset-level discovery run without creating per-item cases |
+| POST | `/api/investigations` | Start a dataset-level discovery run without creating per-item cases. An `Idempotency-Key` header or `idempotency_key` field returns the first run when a start is repeated, and a 409 when the request differs. A full queue answers 429 |
 | GET | `/api/investigations` `/api/investigations/{id}` `/api/investigations/{id}/results` | List investigations, read status, and fetch ranked patterns, `no_pattern`, or a discovery execution failure |
 | POST | `/api/investigations/{id}/cancel` | Cancel a queued or running investigation |
 | GET/POST | `/api/investigations/{id}/findings` | Read or challenge the shared discovery blackboard |
