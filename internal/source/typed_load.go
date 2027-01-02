@@ -22,9 +22,13 @@ type Catalog struct {
 
 var catalogSeq atomic.Uint64
 var catalogLoads atomic.Uint64
+var catalogOpen atomic.Uint64
 
 // CatalogLoads is how many catalogs have been built. Tests use it to check reuse.
 func CatalogLoads() uint64 { return catalogLoads.Load() }
+
+// OpenCatalogs is how many catalog databases are still open.
+func OpenCatalogs() uint64 { return catalogOpen.Load() }
 
 // LoadCatalog infers types, writes named tables, and keeps a records union so
 // existing single-table queries still run.
@@ -48,6 +52,7 @@ func LoadCatalog(records []map[string]any, schema CatalogSchema, timeFields []st
 	if err != nil {
 		return nil, err
 	}
+	catalogOpen.Add(1)
 	catalog := &Catalog{DB: db, Schema: schema, Aliases: map[string]map[string]string{}}
 	if err := catalog.write(groups, records); err != nil {
 		_ = catalog.Close()
@@ -305,6 +310,7 @@ func (c *Catalog) Close() error {
 	if c.DB != nil {
 		err = c.DB.Close()
 		c.DB = nil
+		catalogOpen.Add(^uint64(0))
 	}
 	return err
 }

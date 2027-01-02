@@ -225,7 +225,9 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 		zero := 0.0
 		req.Temperature = &zero
 	}
-	plan, candidates, err := f.RunDiscoverySpecialist(context.Background(), d, req, discovery, "all")
+	ctx, closeCatalogs := f.retainDiscoveryCatalogs(context.Background())
+	defer closeCatalogs()
+	plan, candidates, err := f.RunDiscoverySpecialist(ctx, d, req, discovery, "all")
 	if err != nil {
 		return result, err
 	}
@@ -244,13 +246,13 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 	split := learning.SplitHoldout(domainID, domainID, holdoutIndex(discovery, holdout), true)
 	result.HoldoutSplitID = split.ID
 	trial := confirmTrial{domain: d, req: req, invID: "proveit-" + domainID, path: result.Path, snap: snapshotHashOf(discovery), discovery: discovery, holdout: holdout}
-	result.Candidates, result.Confirmed, result.HypothesesTried, err = f.confirmCandidates(trial, plan, candidates)
+	result.Candidates, result.Confirmed, result.HypothesesTried, err = f.confirmCandidates(ctx, trial, plan, candidates)
 	if err != nil {
 		return result, err
 	}
 	result.BySource = scoreDiscoverySources(result.Confirmed)
 	if len(d.PatternVocab.Detectors) > 0 {
-		result.DetectorBaseline = f.detectorBaseline(trial)
+		result.DetectorBaseline = f.detectorBaseline(ctx, trial)
 	}
 	return result, nil
 }
@@ -267,13 +269,15 @@ type confirmTrial struct {
 	discovery, holdout []map[string]any
 }
 
-func (f *Factory) detectorBaseline(trial confirmTrial) *DetectorBaselineResult {
+func (f *Factory) detectorBaseline(ctx context.Context, trial confirmTrial) *DetectorBaselineResult {
 	out := &DetectorBaselineResult{Detector: discoveryPathDetector, Candidates: []map[string]any{}, Confirmed: []map[string]any{}}
-	plan, candidates, err := f.discoveryLoop().RunDetectorBaseline(context.Background(), trial.domain, discoveryRequest(trial.req), trial.discovery)
+	loop, done := f.discoveryLoopFrom(ctx)
+	defer done()
+	plan, candidates, err := loop.RunDetectorBaseline(ctx, trial.domain, discoveryRequest(trial.req), trial.discovery)
 	if err == nil {
 		trial.invID += "-baseline"
 		trial.path = discoveryPathDetector
-		out.Candidates, out.Confirmed, out.HypothesesTried, err = f.confirmCandidates(trial, plan, candidates)
+		out.Candidates, out.Confirmed, out.HypothesesTried, err = f.confirmCandidates(ctx, trial, plan, candidates)
 	}
 	if err != nil {
 		out.Error = err.Error()
@@ -283,7 +287,7 @@ func (f *Factory) detectorBaseline(trial confirmTrial) *DetectorBaselineResult {
 
 // confirmCandidates corrects the candidates for every comparison the run made and
 // repeats each of them on the holdout rows.
-func (f *Factory) confirmCandidates(trial confirmTrial, plan DiscoveryQueryPlan, candidates []detectedPattern) (rows, confirmed []map[string]any, tested int, err error) {
+func (f *Factory) confirmCandidates(ctx context.Context, trial confirmTrial, plan DiscoveryQueryPlan, candidates []detectedPattern) (rows, confirmed []map[string]any, tested int, err error) {
 	rows, confirmed = []map[string]any{}, []map[string]any{}
 	domainID := trial.domain.ID
 	raw := make([]float64, 0, len(candidates))
@@ -334,7 +338,7 @@ func (f *Factory) confirmCandidates(trial confirmTrial, plan DiscoveryQueryPlan,
 			holdCand.Effect = meanDifferenceEffect(holdCand, trial.discovery)
 		}
 		fillShiftLevels(&holdCand, trial.discovery, holdCand.Measure)
-		holdOK, _, holdErr := f.replicateDiscoveryHoldout(candidateQueryPlan(cand, plan.SliceKeys), holdCand, trial.holdout, trial.domain, trial.req)
+		holdOK, _, holdErr := f.replicateDiscoveryHoldout(ctx, candidateQueryPlan(cand, plan.SliceKeys), holdCand, trial.holdout, trial.domain, trial.req)
 		if !check("holdout", holdErr == nil && holdOK, "the holdout rows did not show the same pattern") {
 			continue
 		}

@@ -8,7 +8,6 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
-	"github.com/idristarwala/agent-factory/internal/source"
 )
 
 // Request is the discovery-loop view of an investigation request.
@@ -56,7 +55,7 @@ type Loop struct {
 	Host Host
 
 	catalogMu      sync.Mutex
-	catalogs       map[string]*source.Catalog
+	catalogs       []cachedDiscoveryCatalog
 	RetainCatalogs bool
 }
 

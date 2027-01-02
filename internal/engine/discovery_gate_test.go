@@ -79,7 +79,7 @@ func TestSwarmHoldoutUsesCandidateSQLSchema(t *testing.T) {
 	}
 	d := model.Domain{ID: "gate", PatternVocab: model.PatternVocab{SliceKeys: []string{"group"}}}
 	run := model.InvestigationRun{ID: "inv-sql-schema", DomainID: d.ID}
-	got := f.confirmSwarmPatterns(d, run, "snap", []detectedPattern{cand}, allDiscovery, holdout, model.DatasetSnapshot{})
+	got := f.confirmSwarmPatterns(context.Background(), d, run, "snap", []detectedPattern{cand}, allDiscovery, holdout, model.DatasetSnapshot{})
 	if len(got) == 0 {
 		t.Fatal("holdout confirmation rebuilt the SQL schema from other partitions")
 	}
@@ -97,7 +97,7 @@ func TestSwarmConfirmNeedsEBHAndRecordsTheCorrection(t *testing.T) {
 		hit := gateHit("S2")
 		hit.QueryKind, hit.Effect, hit.Support, hit.PValue = "tool", 6, 30, p
 		run := model.InvestigationRun{ID: fmt.Sprintf("inv-%g-%d", p, len(records)), DomainID: d.ID}
-		return f.confirmSwarmPatterns(d, run, "snap", []detectedPattern{hit}, records, holdout, model.DatasetSnapshot{})
+		return f.confirmSwarmPatterns(context.Background(), d, run, "snap", []detectedPattern{hit}, records, holdout, model.DatasetSnapshot{})
 	}
 	if got := confirm(0.01, discovery); len(got) != 0 {
 		t.Fatalf("Benjamini-Yekutieli alone must not confirm: %#v", got)
