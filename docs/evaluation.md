@@ -70,6 +70,10 @@ python3 benchmarks/proveit/reproduce.py --offline
 
 The offline scorecard uses small fixtures, so it shows that the pipeline works. The live sweeps in [Benchmarks](../benchmarks/README.md) measure accuracy with real models.
 
+## Live-domain proof
+
+`BuildSwarm` can be measured on small public domains with `make live-domain-proof`. Each domain gets a goal and training cases only. Held-out cases stay unseen until the build finishes. The harness compares the built team, one agent, and a hand-written baseline, and stops at a spend cap. A stopped run can resume from its results directory with a higher cumulative cap. `make live-domain-proof-offline` runs the same harness against a fake provider. Method, datasets, and licenses are in [Live-domain proof](benchmarks/live-domain-proof.md).
+
 The Heizen exception adapter is separate. `python3 benchmarks/exception-sensing/heizen/prepare.py --offline` loads the committed sample, and `python3 benchmarks/exception-sensing/heizen/score.py --offline` checks that labels stay out of the agent files, that the two planted supplier patterns are found, and that severity and resolution kind are reported next to a text baseline fitted on train descriptions. The per-code majority is labeled `oracle_code_majority` because it uses the held-out code. The committed sample is enriched; the full-file result is SUP-019 with 77 `B-NCF` rows against 10, and SUP-007 with 45 `B-PRC` rows against 8.
 
 The combined offline eval is `python3 benchmarks/exception-sensing/eval/run.py --offline`. It writes a scorecard with detection and dedup, attribution, and routing for all four slices. The methodology is in [Exception-sensing evaluation](benchmarks/exception-sensing.md).

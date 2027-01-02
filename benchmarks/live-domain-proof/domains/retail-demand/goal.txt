@@ -1,0 +1,1 @@
+Forecast next week's unit demand for this retail stock item from the last eight calendar weeks of UK sales. A week with no sales counts as zero.

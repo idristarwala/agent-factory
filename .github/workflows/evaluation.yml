@@ -60,6 +60,12 @@ jobs:
           python3 -m unittest discover -s benchmarks/exception-sensing/eval/tests
       - name: forecasting sidecar unit tests
         run: PYTHONPATH=tools python3 -m unittest discover -s tools/forecast_mcp/tests
+      - name: live-domain proof offline harness
+        env:
+          AGENT_FACTORY_BIN: ${{ github.workspace }}/agent-factory
+        run: |
+          python3 -m unittest discover -s benchmarks/live-domain-proof/tests
+          python3 benchmarks/live-domain-proof/harness/run.py --offline --out /tmp/live-domain-proof-offline
       - name: prove it offline smoke
         env:
           AGENT_FACTORY_BIN: ${{ github.workspace }}/agent-factory

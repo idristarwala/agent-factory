@@ -32,6 +32,7 @@ Run `agent-factory --help` for the full list. A command that takes flags prints 
 | `domain resolve DIR [--json]` | Show the merged result of a domain that uses `extends` |
 | `domain test DIR [--json] [--min-exact-match N] [--min-check-pass N] [--require-eval]` | Validate a domain and score its labeled cases in a temporary database |
 | `eval --domain ID --cases FILE [--live]` | Score a domain on past cases with known answers |
+| `disable-specialists --domain ID` | Run a domain as one agent so a team and a single agent can be compared |
 | `set-mode --domain ID --mode live\|practice` | Switch between live and practice mode |
 | `shadow-summary` | Compare practice-mode results with real outcomes |
 | `outcome-loop [--domain ID]` | Score realized outcomes and update finding-type trust, caps, and rollbacks |
