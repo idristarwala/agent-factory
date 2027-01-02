@@ -44,6 +44,7 @@ A change moves through preview, authorize, execute, and settle.
 - Tool results are scanned for prompt injection before they reach the model.
 - Domains loaded over HTTP cannot start local MCP commands unless you allow the command by name. They also cannot carry inline MCP credentials.
 - Domains loaded from disk by the operator can start local processes. Those stdio MCP children receive only a minimal OS allowlist (`PATH`, `HOME`, `TMPDIR`/`TEMP`, `LANG`, and on Windows `SystemRoot`) plus variables the server declares in `env`. A declared value may name a secret as `${secret:NAME}`. HTTP-loaded domains cannot set loader or interpreter-startup names in `env`. `inherit_env: true` is an explicit opt-in for a trusted local server and logs a warning. Load only folders you trust.
+- MCP tools are approved on first connection. A tool that changes afterwards is held until someone with owner or policy authority approves it. Text from MCP servers is marked as data in prompts, with secrets and personal data masked.
 
 ## Network access
 

@@ -45,6 +45,7 @@ go test -race ./...
 ./agent-factory addon install --path examples/addons/price-checks
 ./agent-factory addon list
 ./agent-factory addon inspect --name price-checks --version 1.0.0
+./agent-factory addon review --name price-checks --version 1.0.0
 ./agent-factory addon pin --domain <id> --name price-checks --version 1.0.0
 ./agent-factory addon remove --name price-checks --version 1.0.0
 ./agent-factory diagnose --domain <id> --window 24h
@@ -63,6 +64,8 @@ go test -race ./...
 python3 benchmarks/phase13/harness/generality.py
 python3 benchmarks/phase13/harness/pack_guard.py --binary ./agent-factory
 ./agent-factory mcp oauth --domain <id> --server <name>
+./agent-factory mcp tools --domain <id>
+./agent-factory mcp approve --domain <id> --server <name> --digest <sha256>
 ./agent-factory db backup --out .agent-factory/backup.db
 ./agent-factory db retain
 ./agent-factory db rotate-keys

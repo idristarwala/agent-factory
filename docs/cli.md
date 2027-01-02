@@ -83,9 +83,12 @@ Run `agent-factory --help` for the full list. A command that takes flags prints 
 | --- | --- |
 | `addon install --path DIR [--global]` | Install an add-on |
 | `addon list` / `addon inspect --name NAME [--version VERSION]` | List or inspect add-ons |
+| `addon review --name NAME --version VERSION` | Mark an add-on as reviewed, which pinning requires |
 | `addon pin --domain ID --name NAME --version VERSION` | Pin a reviewed add-on to a domain |
 | `addon remove --name NAME --version VERSION [--domain ID]` | Remove an add-on |
-| `mcp oauth --domain ID --server NAME` | Sign in to an MCP server |
+| `mcp oauth --domain ID [--server NAME] [--redirect URL] [--timeout 5m]` | Sign in to an MCP server. Waits for the browser on a loopback URL |
+| `mcp tools --domain ID` or `--target NAME` | Compare the tools of MCP servers, or of an MCP action target, with the approved ones |
+| `mcp approve --domain ID --server NAME --digest SHA256` or `--target NAME --digest SHA256` | Approve changed tools. Use the digest that `mcp tools` printed |
 
 ## Database
 
