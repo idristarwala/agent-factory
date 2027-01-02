@@ -388,10 +388,7 @@ func (s *Service) ConfirmCheckDraft(draftID, actorID string) (model.Configuratio
 	d.Checks = append(append([]map[string]any{}, d.Checks...), draft.Check)
 	cfg := s.Host.NewConfiguration(d, &current, current.ActiveLessonIDs)
 	d.CurrentConfigurationID = cfg.ID
-	if err := s.Host.Save("domain", d.ID, d); err != nil {
-		return model.Configuration{}, err
-	}
-	if err := s.Host.Save("configuration", cfg.ID, cfg); err != nil {
+	if err := s.Store().PutInForce(d, cfg); err != nil {
 		return model.Configuration{}, err
 	}
 	draft.State = "confirmed"

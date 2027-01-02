@@ -17,7 +17,7 @@ const (
 
 // untrustedSnapshotKeys are the parts of a snapshot that carry text from the data.
 var untrustedSnapshotKeys = map[string]bool{
-	"tables": true, "signals": true, "scan": true, "previous_error": true,
+	"tables": true, "not_looked_at": true, "notes": true, "signals": true, "scan": true, "previous_error": true,
 	"ledger": true, "findings": true, "observations": true,
 	"team": true, "other_ideas": true, "checks": true,
 }

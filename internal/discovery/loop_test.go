@@ -183,7 +183,7 @@ func TestDiscoveryRecordsEmptyUnparseableAndMissingPlanFallbacks(t *testing.T) {
 	}
 }
 
-func TestDiscoveryPlanSchemaDeclaresSliceKeyItems(t *testing.T) {
+func TestDiscoveryPlanSchemaDeclaresListItems(t *testing.T) {
 	prov := &recordingDiscoveryProvider{handler: func(n int, req providers.Request) (providers.Response, error) {
 		if req.Purpose == "discovery_critic" {
 			return providers.Response{Parsed: map[string]any{"blocked": []any{}}}, nil
@@ -202,11 +202,22 @@ func TestDiscoveryPlanSchemaDeclaresSliceKeyItems(t *testing.T) {
 	if len(prov.schemas) == 0 {
 		t.Fatal("expected a discovery schema")
 	}
-	props, _ := prov.schemas[0]["properties"].(map[string]any)
-	sliceKeys, _ := props["slice_keys"].(map[string]any)
-	items, _ := sliceKeys["items"].(map[string]any)
-	if items["type"] != "string" {
-		t.Fatalf("slice_keys schema missing items: %#v", sliceKeys)
+	lists := 0
+	for _, schema := range append(prov.schemas, discoveryPlanSchema(true)) {
+		props, _ := schema["properties"].(map[string]any)
+		for name, raw := range props {
+			prop, _ := raw.(map[string]any)
+			if prop["type"] != "array" {
+				continue
+			}
+			lists++
+			if items, _ := prop["items"].(map[string]any); items["type"] == nil {
+				t.Fatalf("%s does not say what it lists: %#v", name, prop)
+			}
+		}
+	}
+	if lists == 0 {
+		t.Fatal("the schema has no lists")
 	}
 }
 

@@ -293,7 +293,7 @@ func (l *Loop) testShared(ctx context.Context, in DebateInput, member Pattern, s
 	if err := l.readyClaim(ctx, &hit, in.Domain, in.Request, in.Records); err != nil {
 		return nil, 0, []string{err.Error()}
 	}
-	x := &exploration{loop: l, domain: in.Domain, req: in.Request, records: in.Records, family: newTestFamily(), asked: map[string]int{}}
+	x := &exploration{loop: l, domain: in.Domain, req: in.Request, records: in.Records, family: newTestFamily(), asked: map[string]int{}, coverage: newCoverage(nil)}
 	plan := DiscoveryQueryPlan{Measure: member.Measure, SliceKeys: member.SliceKeys, Path: discoveryPathLoop, TimeFields: in.Domain.PatternVocab.TimeFields}
 	x.judge(ctx, 1, []Pattern{hit}, plan, turnSpend{})
 	if len(x.supported) == 0 {

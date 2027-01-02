@@ -2,6 +2,8 @@ module github.com/idristarwala/agent-factory
 
 go 1.26.0
 
+require golang.org/x/tools v0.53.0
+
 require (
 	github.com/go-git/go-git/v5 v5.19.5
 	github.com/jackc/pgx/v5 v5.14.1

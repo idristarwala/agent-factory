@@ -17,6 +17,7 @@ PRECHECK_TMP="$(mktemp -d "${TMPDIR:-/tmp}/agent-factory-precheck.XXXXXX")"
 PRECHECK_PG_ADMIN=""
 PRECHECK_PG_ENGINE=""
 PRECHECK_PG_STORE=""
+PRECHECK_PG_API=""
 SERVE_PID=""
 # Keep serve, smoke, and other local commands off the developer's own data.
 export AGENT_FACTORY_DB="$PRECHECK_TMP/factory.db"
@@ -220,6 +221,11 @@ routedef_check() {
   git diff --exit-code internal/api/routedef_table.go
 }
 
+leak_test() {
+  python3 benchmarks/integrity/fixtures.py || return 1
+  python3 -m unittest discover -s benchmarks/integrity/tests
+}
+
 govulncheck_run() {
   "$GO_BIN" install golang.org/x/vuln/cmd/govulncheck@latest || return 1
   local bin
@@ -234,7 +240,7 @@ windows_vet() {
 drop_precheck_db() {
   local admin="$1"
   local db="$2"
-  [[ "$db" == precheck_engine_* || "$db" == precheck_store_* ]] || {
+  [[ "$db" == precheck_engine_* || "$db" == precheck_store_* || "$db" == precheck_api_* ]] || {
     echo "refusing to drop database ${db}: precheck drops only databases it created" >&2
     return 1
   }
@@ -258,15 +264,23 @@ postgres_tests() {
   PRECHECK_PG_ADMIN="$admin"
   PRECHECK_PG_ENGINE="precheck_engine_$$"
   PRECHECK_PG_STORE="precheck_store_$$"
+  PRECHECK_PG_API="precheck_api_$$"
   psql "${admin}/postgres" -v ON_ERROR_STOP=1 -c "CREATE DATABASE ${PRECHECK_PG_ENGINE};" || return 1
   psql "${admin}/postgres" -v ON_ERROR_STOP=1 -c "CREATE DATABASE ${PRECHECK_PG_STORE};" || return 1
+  psql "${admin}/postgres" -v ON_ERROR_STOP=1 -c "CREATE DATABASE ${PRECHECK_PG_API};" || return 1
   local pattern
   pattern="$("$GO_BIN" run scripts/postgres_tests.go ./internal/engine)" || return 1
   DATABASE_URL="${admin}/${PRECHECK_PG_ENGINE}${query}" \
     "$GO_BIN" test -race -timeout 10m ./internal/engine -count=1 -run "$pattern" || return 1
+  pattern="$("$GO_BIN" run scripts/postgres_tests.go ./internal/streams)" || return 1
+  DATABASE_URL="${admin}/${PRECHECK_PG_ENGINE}${query}" \
+    "$GO_BIN" test -race -timeout 5m ./internal/streams -count=1 -run "$pattern" || return 1
   pattern="$("$GO_BIN" run scripts/postgres_tests.go ./internal/store)" || return 1
   DATABASE_URL="${admin}/${PRECHECK_PG_STORE}${query}" \
-    "$GO_BIN" test -race -timeout 10m ./internal/store -count=1 -run "$pattern"
+    "$GO_BIN" test -race -timeout 10m ./internal/store -count=1 -run "$pattern" || return 1
+  pattern="$("$GO_BIN" run scripts/postgres_tests.go ./internal/api)" || return 1
+  DATABASE_URL="${admin}/${PRECHECK_PG_API}${query}" \
+    "$GO_BIN" test -race -timeout 10m ./internal/api -count=1 -run "$pattern"
 }
 
 cleanup_precheck() {
@@ -278,6 +292,10 @@ cleanup_precheck() {
   if [[ -n "${PRECHECK_PG_STORE:-}" && -n "${PRECHECK_PG_ADMIN:-}" ]]; then
     drop_precheck_db "$PRECHECK_PG_ADMIN" "$PRECHECK_PG_STORE" || true
     PRECHECK_PG_STORE=""
+  fi
+  if [[ -n "${PRECHECK_PG_API:-}" && -n "${PRECHECK_PG_ADMIN:-}" ]]; then
+    drop_precheck_db "$PRECHECK_PG_ADMIN" "$PRECHECK_PG_API" || true
+    PRECHECK_PG_API=""
   fi
   if [[ -n "${PRECHECK_TMP:-}" && -d "$PRECHECK_TMP" ]]; then
     rm -rf "$PRECHECK_TMP"
@@ -438,6 +456,9 @@ run_step "routedef table" routedef_check
 # ci-step: docs/python3 scripts/check_store_all.py
 run_step "store All list" python3 scripts/check_store_all.py
 
+# ci-step: docs/benchmark leak test
+run_step "benchmark leak test" leak_test
+
 # ci-step: docs/OpenAPI document matches generator
 run_step "OpenAPI document" openapi_check
 
@@ -446,8 +467,9 @@ run_step "OpenAPI document" openapi_check
 run_step "agent docs" python3 scripts/check_agent_docs.py
 
 if [[ "$POSTGRES" -eq 1 ]]; then
-  # ci-step: postgres/engine tests on PostgreSQL
+  # ci-step: postgres/engine and stream tests on PostgreSQL
   # ci-step: postgres/store tests on PostgreSQL
+  # ci-step: postgres/api tests on PostgreSQL
   run_step "postgres" postgres_tests
 else
   echo

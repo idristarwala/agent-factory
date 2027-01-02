@@ -70,15 +70,16 @@ func TestDiscoveryNeverRunsOrMentionsTheBuiltInDetectors(t *testing.T) {
 }
 
 func TestTheLoopLooksThenTestsAndStopsWhenTheEvidenceIsIn(t *testing.T) {
+	look := "SELECT site, AVG(wait_minutes) AS wait FROM records WHERE wait_minutes IS NOT NULL GROUP BY site"
 	prov := &replyProvider{replies: []map[string]any{
-		{"explore": []any{map[string]any{"sql": "SELECT site, AVG(wait_minutes) AS wait FROM records WHERE wait_minutes IS NOT NULL GROUP BY site"}}},
+		{"explore": []any{map[string]any{"sql": look}}},
 		{"hypotheses": []any{
 			map[string]any{"statement": "waits rose in the west", "slice": map[string]any{"site": "west"}, "measure": "wait_minutes"},
 			map[string]any{"statement": "the north is slower on weekends"},
 		}},
 		{"findings": []any{west()}, "explore": []any{map[string]any{"starlark": "result = {\"rows\": len(records)}"}}},
 		{"findings": []any{}},
-		{"dropped": []any{map[string]any{"id": "H2", "reason": "no weekend effect"}}},
+		{"dropped": []any{map[string]any{"id": "H2", "reason": "no weekend effect", "query": look}}},
 		{"findings": []any{}},
 	}}
 	plan, found := discoverWith(t, prov, model.Domain{ID: "goal"}, clinicRecords(true))
@@ -147,7 +148,8 @@ func TestTheLongLoopNeedsAnEnforcedLimit(t *testing.T) {
 func TestTheLoopStopsWhenNewIdeasKeepFailing(t *testing.T) {
 	sites := []string{"west", "south", "north"}
 	prov := &turnProvider{reply: func(turn int, _ providers.Request) map[string]any {
-		return map[string]any{"findings": []any{map[string]any{"mechanism": fmt.Sprint("idea_", turn), "slice": map[string]any{"site": sites[turn%3]}, "measure": "visits"}}}
+		return map[string]any{"findings": []any{map[string]any{"mechanism": fmt.Sprint("idea_", turn), "slice": map[string]any{"site": sites[turn%3]}, "measure": "visits"}},
+			"explore": []any{map[string]any{"sql": "SELECT site, AVG(wait_minutes) AS wait, AVG(visits) AS visits FROM records GROUP BY site"}}}
 	}}
 	plan, found, err := loopWith(prov).RunDiscoverySpecialist(context.Background(), model.Domain{ID: "goal"}, Request{}, clinicRecords(false), "all")
 	if err != nil {

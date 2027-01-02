@@ -80,7 +80,7 @@ func VerifyFinding(hit Pattern, records []map[string]any, plan DiscoveryQueryPla
 		add("placebo", true, "")
 	}
 	if cols, normal := insideNormalSpread(hit, records, measure); normal {
-		add("normal_spread", false, "the others differ from each other as much as this one differs from them (compared by "+cols+"), so it looks like a usual difference; if it changed, compare it with its own past")
+		add("normal_spread", false, "the others differ from each other as much as this one differs from them (compared by "+cols+"), so it looks like a usual difference; if it changed, compare it with its own past, and if a part of it is much worse, such as one weekday or one value of another column, test that part")
 	} else {
 		add("normal_spread", true, "")
 	}
