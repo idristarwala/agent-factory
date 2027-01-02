@@ -17,6 +17,11 @@ DEFAULT_RESERVE_USD = 0.10
 # A request with no max_tokens is sent with this limit, and the reservation
 # covers a reply of that length.
 DEFAULT_MAX_TOKENS = 8192
+# A reasoning model can take several minutes, and this proxy sends nothing until
+# the reply is complete. A caller that gives up sooner pays for the reply, loses
+# it, and asks again.
+UPSTREAM_SECONDS = 900
+CALLER_SECONDS = UPSTREAM_SECONDS + 30
 
 
 class CapReached(Exception):
@@ -206,7 +211,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
             req.add_header("Authorization", "Bearer " + self.api_key)
         cost = 0.0
         try:
-            with urllib.request.urlopen(req, timeout=180) as resp:
+            with urllib.request.urlopen(req, timeout=UPSTREAM_SECONDS) as resp:
                 payload = resp.read()
                 status = resp.status
                 content_type = resp.headers.get("Content-Type") or "application/json"

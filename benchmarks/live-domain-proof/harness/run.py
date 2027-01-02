@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT))
 
 from harness.baselines import predict_baseline  # noqa: E402
 from harness.fake_provider import FakeProvider  # noqa: E402
-from harness.spend_proxy import DEFAULT_RESERVE_USD, SpendCap, SpendProxy  # noqa: E402
+from harness.spend_proxy import CALLER_SECONDS, DEFAULT_RESERVE_USD, SpendCap, SpendProxy  # noqa: E402
 from harness.metrics import budget_refusal, load_jsonl, predictions_from_eval, score_predictions  # noqa: E402
 from harness.models import (  # noqa: E402
     ARBITER_MODEL,
@@ -286,6 +286,7 @@ def set_domain_limit(bin_path: str, domain_id: str, env: dict[str, str], limit: 
 def live_env(base: dict[str, str], api_key: str, base_url: str, steward: str = STEWARD_MODEL, judge: str = JUDGE_MODEL, arbiter: str = ARBITER_MODEL) -> dict[str, str]:
     env = base.copy()
     env["AGENT_FACTORY_PROVIDER"] = "openai-compatible"
+    env["AGENT_FACTORY_HTTP_TIMEOUT"] = f"{CALLER_SECONDS}s"
     env["OPENAI_COMPATIBLE_BASE_URL"] = base_url
     env["OPENAI_COMPATIBLE_API_KEY"] = api_key
     env["OPENAI_COMPATIBLE_MODEL"] = WORKER_MODEL

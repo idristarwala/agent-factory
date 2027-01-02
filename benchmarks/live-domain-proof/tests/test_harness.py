@@ -22,9 +22,9 @@ from harness.fake_provider import FakeProvider, reply_for, worker_answer  # noqa
 from harness.metrics import load_jsonl, score_predictions  # noqa: E402
 from harness.seal import audit_transcripts, id_reveals_answer, strip_case  # noqa: E402
 from harness.models import refuse_model, refuse_shared_roles, token_cost_usd  # noqa: E402
-from harness.run import build_cost_usd, build_incomplete, eval_domain_limit, offline_failed, refuse_resume_cap, saved_build  # noqa: E402
+from harness.run import build_cost_usd, build_incomplete, eval_domain_limit, live_env, offline_failed, refuse_resume_cap, saved_build  # noqa: E402
 from harness.scorecard import render_markdown, write_results  # noqa: E402
-from harness.spend_proxy import CapReached, SpendCap  # noqa: E402
+from harness.spend_proxy import UPSTREAM_SECONDS, CapReached, SpendCap  # noqa: E402
 
 
 class DatasetTests(unittest.TestCase):
@@ -391,6 +391,11 @@ class PolicyTests(unittest.TestCase):
         refuse_model("openai/gpt-6.3-astra", "arbiter")
         with self.assertRaises(SystemExit):
             refuse_model("openai/gpt-6.3-astra", "worker")
+
+    def test_the_factory_waits_longer_than_the_proxy(self) -> None:
+        # Otherwise a slow reply is paid for, thrown away, and asked for again.
+        env = live_env({}, "key", "http://127.0.0.1:1")
+        self.assertGreater(int(env["AGENT_FACTORY_HTTP_TIMEOUT"].rstrip("s")), UPSTREAM_SECONDS)
 
     def test_steward_judge_and_arbiter_must_differ(self) -> None:
         refuse_shared_roles("x-ai/grok-4.7", "anthropic/claude-sonnet-5.6", "openai/gpt-6.3-astra")
