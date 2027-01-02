@@ -1,12 +1,16 @@
 package discovery
 
 import (
+	"sort"
+	"strings"
+
 	"github.com/idristarwala/agent-factory/internal/source"
 )
 
 type cachedDiscoveryCatalog struct {
-	records []map[string]any
-	loaded  *source.Catalog
+	records   []map[string]any
+	schemaKey string
+	loaded    *source.Catalog
 }
 
 func loadDiscoveryCatalog(loop *Loop, key, records []map[string]any, catalogSchema source.CatalogSchema, schema SQLSchema) (*source.Catalog, bool, error) {
@@ -18,14 +22,15 @@ func loadDiscoveryCatalog(loop *Loop, key, records []map[string]any, catalogSche
 	return loaded, false, err
 }
 
-func (l *Loop) lookupDiscoveryCatalog(records []map[string]any) *source.Catalog {
+func (l *Loop) lookupDiscoveryCatalog(records []map[string]any, schema SQLSchema) *source.Catalog {
 	if l == nil {
 		return nil
 	}
+	want := discoveryCatalogSchemaKey(schema)
 	l.catalogMu.Lock()
 	defer l.catalogMu.Unlock()
 	for _, entry := range l.catalogs {
-		if sameRecordSlice(entry.records, records) {
+		if sameRecordSlice(entry.records, records) && entry.schemaKey == want {
 			return entry.loaded
 		}
 	}
@@ -36,23 +41,49 @@ func (l *Loop) cachedDiscoveryCatalog(key, records []map[string]any, catalogSche
 	if l == nil {
 		return source.LoadCatalog(records, catalogSchema, schema.TimeFields)
 	}
-	if loaded := l.lookupDiscoveryCatalog(key); loaded != nil {
+	if loaded := l.lookupDiscoveryCatalog(key, schema); loaded != nil {
 		return loaded, nil
 	}
 	loaded, err := source.LoadCatalog(records, catalogSchema, schema.TimeFields)
 	if err != nil {
 		return nil, err
 	}
+	schemaKey := discoveryCatalogSchemaKey(schema)
 	l.catalogMu.Lock()
 	defer l.catalogMu.Unlock()
 	for _, entry := range l.catalogs {
-		if sameRecordSlice(entry.records, key) {
+		if sameRecordSlice(entry.records, key) && entry.schemaKey == schemaKey {
 			_ = loaded.Close()
 			return entry.loaded, nil
 		}
 	}
-	l.catalogs = append(l.catalogs, cachedDiscoveryCatalog{records: key, loaded: loaded})
+	l.catalogs = append(l.catalogs, cachedDiscoveryCatalog{records: key, schemaKey: schemaKey, loaded: loaded})
 	return loaded, nil
+}
+
+func discoveryCatalogSchemaKey(schema SQLSchema) string {
+	if discoverySchemaEmpty(schema) {
+		return ""
+	}
+	return schema.Identity() + "|" + catalogTypeKey(schema.Catalog) + "|" + strings.Join(schema.TimeFields, ",")
+}
+
+func discoverySchemaEmpty(schema SQLSchema) bool {
+	return len(schema.Names) == 0 && len(schema.Sources) == 0 && len(schema.Aliases) == 0 && len(schema.Catalog.Tables) == 0 && len(schema.TimeFields) == 0
+}
+
+func catalogTypeKey(schema source.CatalogSchema) string {
+	parts := make([]string, 0, len(schema.Tables))
+	for _, table := range schema.Tables {
+		cols := make([]string, 0, len(table.Columns))
+		for _, col := range table.Columns {
+			cols = append(cols, col.Name+":"+col.Type)
+		}
+		sort.Strings(cols)
+		parts = append(parts, table.Name+"{"+strings.Join(cols, ",")+"}")
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, ";")
 }
 
 func sameRecordSlice(a, b []map[string]any) bool {

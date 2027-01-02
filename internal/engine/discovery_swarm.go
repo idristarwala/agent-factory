@@ -359,7 +359,7 @@ func (f *Factory) confirmSwarmPatterns(ctx context.Context, d model.Domain, run 
 		holdFound, cached := holdoutCache[cacheKey]
 		if !cached && planHasQuery(plan) {
 			var holdErr error
-			holdFound, holdErr = f.executeDiscoveryPlan(ctx, plan, d, InvestigationRequest{Measures: []string{cand.Measure}, GroupBy: keys, PartitionBy: keys}, holdout)
+			holdFound, holdErr = f.executeDiscoveryPlan(context.WithoutCancel(ctx), plan, d, InvestigationRequest{Measures: []string{cand.Measure}, GroupBy: keys, PartitionBy: keys}, holdout)
 			if holdErr != nil {
 				holdFound = nil
 			}

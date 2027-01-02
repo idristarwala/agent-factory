@@ -85,6 +85,47 @@ func TestSwarmHoldoutUsesCandidateSQLSchema(t *testing.T) {
 	}
 }
 
+func TestSwarmConfirmKeepsHoldoutAfterRunDeadline(t *testing.T) {
+	f, err := Open(filepath.Join(t.TempDir(), "factory.db"), providers.NewOffline(), clock.NewFrozen())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	d := model.Domain{ID: "gate", PatternVocab: model.PatternVocab{SliceKeys: []string{"store_id"}}}
+	discovery, holdout := gateRecords(24, 6), gateRecords(20, 6)
+	schema, err := discoverySQLSchemaFrom(discovery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := "SELECT store_id, AVG(CAST(value AS REAL)) AS effect, COUNT(*) AS support FROM records GROUP BY store_id"
+	found, err := f.executeDiscoveryPlan(context.Background(), DiscoveryQueryPlan{Kind: "sql", SQL: query, Measure: "value", SliceKeys: []string{"store_id"}, SQLSchema: schema}, d, InvestigationRequest{}, discovery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) < 3 {
+		t.Fatalf("expected three SQL findings, got %#v", found)
+	}
+	for i := range found {
+		found[i].PValue = 1e-9
+		found[i].QueryKind = "sql"
+		found[i].Query = query
+		found[i].SQLSchema = schema
+		found[i].Measure = "value"
+		found[i].SliceKeys = []string{"store_id"}
+	}
+	run := model.InvestigationRun{ID: "inv-deadline", DomainID: d.ID}
+	live := f.confirmSwarmPatterns(context.Background(), d, run, "snap", found, discovery, holdout, model.DatasetSnapshot{})
+	if len(live) == 0 {
+		t.Fatal("live confirmation found no patterns")
+	}
+	expired, cancel := context.WithCancel(context.Background())
+	cancel()
+	got := f.confirmSwarmPatterns(expired, d, run, "snap", found, discovery, holdout, model.DatasetSnapshot{})
+	if len(got) != len(live) {
+		t.Fatalf("expired context confirmed %d, live confirmed %d", len(got), len(live))
+	}
+}
+
 func TestSwarmConfirmNeedsEBHAndRecordsTheCorrection(t *testing.T) {
 	f, err := Open(filepath.Join(t.TempDir(), "factory.db"), providers.NewOffline(), clock.NewFrozen())
 	if err != nil {

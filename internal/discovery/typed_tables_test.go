@@ -139,6 +139,39 @@ func TestDiscoverySQLLoadsCatalogOncePerDataset(t *testing.T) {
 	}
 }
 
+func TestDiscoveryCatalogCacheSeparatesSchemas(t *testing.T) {
+	loop := &Loop{RetainCatalogs: true}
+	defer loop.CloseCatalogs()
+	holdout := []map[string]any{
+		{"id": "h1", "group": "a", "value": 1.0},
+		{"id": "h2", "group": "b", "value": 2.0},
+	}
+	schemaA, err := SQLSchemaFrom([]map[string]any{{"id": "a", "group": "a", "value": 1.0}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	schemaB, err := SQLSchemaFrom([]map[string]any{{"id": "b", "group": "b", "sql_group": "taken", "rush": 1, "value": 2.0}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if schemaA.Aliases["group"] != "sql_group" || schemaB.Aliases["group"] != "sql_group_2" {
+		t.Fatalf("aliases A=%#v B=%#v", schemaA.Aliases, schemaB.Aliases)
+	}
+	if _, err := executeDiscoverySQLOnLoop(context.Background(), loop, `SELECT sql_group FROM records`, holdout, 20, schemaA); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := executeDiscoverySQLOnLoop(context.Background(), loop, `SELECT sql_group_2 AS g, COUNT(rush) AS n FROM records GROUP BY 1`, holdout, 20, schemaB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) == 0 {
+		t.Fatal("schema B query returned no rows")
+	}
+	if loop.CatalogCount() != 2 {
+		t.Fatalf("catalogs = %d, want one per schema", loop.CatalogCount())
+	}
+}
+
 func TestDiscoveryCatalogCacheDistinguishesNaNRows(t *testing.T) {
 	loop := &Loop{RetainCatalogs: true}
 	defer loop.CloseCatalogs()
