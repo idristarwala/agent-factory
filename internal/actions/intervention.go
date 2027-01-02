@@ -335,35 +335,10 @@ func (s *Service) AuthorizeIntervention(previewID, actorID string, hours float64
 		return model.Authorization{}, s.Host.Refuse("Authorize", "finding_id is required on finding-driven actions")
 	}
 
-	// Only allow authorizing a proposed action, or re-authorizing an authorized
-	// action whose prior authorization expired unused. Never re-authorize sent,
-	// confirmed, undone, void, or did_not_happen actions.
-	switch action.State {
-	case model.ActionProposed:
-		// ok
-	case model.ActionAuthorized:
-		if action.AuthorizationID == "" {
-			return model.Authorization{}, s.Host.Refuse("Authorize", "action is already authorized")
-		}
-		prevRaw, err := s.Host.Store().Get("authorization", action.AuthorizationID)
-		if err != nil {
-			return model.Authorization{}, err
-		}
-		if prevRaw == nil {
-			return model.Authorization{}, s.Host.Refuse("Authorize", "action is already authorized")
-		}
-		prevAuth, err := decode[model.Authorization](prevRaw)
-		if err != nil {
-			return model.Authorization{}, err
-		}
-		if prevAuth.Used || prevAuth.Void {
-			return model.Authorization{}, s.Host.Refuse("Authorize", "prior authorization was already used or voided")
-		}
-		exp := parseTime(prevAuth.ExpiresAt)
-		if exp.IsZero() || exp.After(s.Host.Clock().Now().UTC()) {
-			return model.Authorization{}, s.Host.Refuse("Authorize", "action already has an unexpired authorization")
-		}
-	default:
+	// Only allow authorizing a proposed action. Never re-authorize authorized,
+	// sent, confirmed, undone, void, or did_not_happen actions; callers can
+	// preview again if a prior authorization expired.
+	if action.State != model.ActionProposed {
 		return model.Authorization{}, s.Host.Refuse("Authorize", fmt.Sprintf("cannot authorize action in state %s", action.State))
 	}
 
