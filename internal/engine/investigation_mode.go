@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/codemode"
@@ -227,11 +228,14 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 		if len(granted) == 0 {
 			granted = nonModuleTools(d.PatternVocab.Tools)
 		}
-		outside := f.agentOutsideTools(ctx, d, run.ID, agent.Tools, len(d.Specialists) == 0)
+		refused := func(tool string) bool { return !agent.MayUse(tool) }
+		granted = slices.DeleteFunc(slices.Clone(granted), refused)
+		outside := f.agentOutsideTools(ctx, d, run.ID, slices.DeleteFunc(slices.Clone(agent.Tools), refused), len(d.Specialists) == 0)
 		session := &investigate.Session{
 			Data: data, Budget: runBudget,
 			Limits:  f.investigationLimits(d),
 			Granted: granted, Canaries: req.Canaries, Spend: spend, Guidance: d.Skill,
+			Own: investigate.AgentLimits{Turns: agent.Limits.Turns(0), Reached: agent.Limits.Reached},
 		}
 		if outside != nil {
 			session.Outside = outside

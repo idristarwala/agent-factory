@@ -111,6 +111,29 @@ type SpecialistBudget struct {
 	reason    string
 	capped    bool
 	usage     providers.Usage
+	// agents is what each agent used on this case. An agent that is woken to reply
+	// goes on from there, so its own limits hold for the whole case.
+	agents map[string]agentUse
+}
+
+type agentUse struct {
+	tokens        int
+	cost, seconds float64
+}
+
+func (b *SpecialistBudget) usedBy(agent string) agentUse {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.agents[agent]
+}
+
+func (b *SpecialistBudget) setUsedBy(agent string, used agentUse) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.agents == nil {
+		b.agents = map[string]agentUse{}
+	}
+	b.agents[agent] = used
 }
 
 func (b *SpecialistBudget) hitWall() bool {
@@ -472,6 +495,7 @@ func (r *Runner) planSpecialists(c model.Case, d model.Domain, req providers.Req
 		}
 		if err == nil && resp.Parsed != nil {
 			if extra := reportLike(d.Specialists, specialistsFromParsed(resp.Parsed)); len(extra) > 0 {
+				r.holdModelTiers(c, d, extra, call)
 				templates = mergeSpecialists(templates, extra)
 			}
 		}
@@ -546,10 +570,7 @@ func (r *Runner) addSpecialists(c model.Case, d model.Domain, req providers.Requ
 		return nil, asks
 	}
 	created := reportLike(d.Specialists, specialistsFromParsed(resp.Parsed))
-	for i := range created {
-		// The model role is the owner's to choose, so an added agent uses the default.
-		created[i].ModelTier = ""
-	}
+	r.holdModelTiers(c, d, created, call)
 	merged := mergeSpecialists(planned, created)
 	added := merged[len(mergeSpecialists(planned, nil)):]
 	if len(added) > room {
@@ -559,6 +580,21 @@ func (r *Runner) addSpecialists(c model.Case, d model.Domain, req providers.Requ
 		r.host.Event("specialists_added", map[string]any{"case_id": c.ID, "domain_id": d.ID, "count": len(added)})
 	}
 	return added, asks
+}
+
+// holdModelTiers keeps the model tier the coordinator gave an agent when the
+// domain's policy allows it. Any other agent still joins, on the default model,
+// and the refusal is recorded.
+func (r *Runner) holdModelTiers(c model.Case, d model.Domain, created []model.SpecialistTemplate, call SpecialistCall) {
+	for i := range created {
+		tier, err := d.SpecialistPolicy.CheckModelTier(created[i].ModelTier)
+		if err != nil && !call.DryRun {
+			r.host.Event("model_tier_refused", map[string]any{
+				"case_id": c.ID, "domain_id": d.ID, "agent": first(created[i].ID, created[i].Role), "model_tier": created[i].ModelTier, "detail": err.Error(),
+			})
+		}
+		created[i].ModelTier = tier
+	}
 }
 
 // reportLike gives agents created during a run the same output contract as the
@@ -588,7 +624,7 @@ func (r *Runner) CoordinatorRequest(d model.Domain, req providers.Request, call 
 	req.AllowedAnswers, req.AnswerFields = nil, nil
 	req.JSONSchema, req.JSONSchemaName = specialistPlanSchema(), "agent_factory_team"
 	req.Tools = nil
-	req.Instructions = redact.Text(req.Instructions + "\nYou are the coordinator. Spawn only the specialists needed for this case. Do not request mutating tools.")
+	req.Instructions = redact.Text(req.Instructions + "\nYou are the coordinator. Spawn only the specialists needed for this case. Do not request mutating tools. An agent's model_tier can be empty for the default model, or one of " + strings.Join(d.SpecialistPolicy.Tiers(), ", ") + ".")
 	if len(r.host.WebSearchTools(d)) > 0 && !r.host.AsOfActive(call.context()) {
 		req.Instructions += " Agents here can search the web, but an agent you add can do so only when its tools list names web_search. It then has only the tools on that list."
 	}
@@ -694,6 +730,7 @@ func (r *Runner) runSpecialist(c model.Case, d model.Domain, req providers.Reque
 	}
 	scoped := append(filterSpecialistTools(tools, spec.Tools), r.host.NamedForecastTools(d, spec.Tools)...)
 	scoped = append(scoped, r.host.NamedInvestigationTools(d, spec.Tools)...)
+	scoped = slices.DeleteFunc(scoped, func(tool RegisteredTool) bool { return !spec.MayUse(tool.Name) })
 	specialistReq := req
 	specialistReq.Purpose = "specialist"
 	boardCtx := r.readBoard(call.context(), c, spec)
@@ -709,10 +746,29 @@ func (r *Runner) runSpecialist(c model.Case, d model.Domain, req providers.Reque
 		}
 	}
 	var usage model.TokenUsage
-	turns := 0
+	turns, maxTurns := 0, spec.Limits.Turns(policy.MaxTurnsPerSpecialist)
+	begun, used := time.Now(), budget.usedBy(run.Agent)
+	charge := func(spent providers.Usage, provider providers.Provider) {
+		price := r.host.UsageCostFor(d, spent, 0, provider)
+		usage = addProviderUsage(usage, spent)
+		used.tokens += max(spent.TotalTokens, spent.PromptTokens+spent.CompletionTokens)
+		used.cost += price
+		budget.addUsage(spent, price)
+	}
+	ownLimit := func() string {
+		return spec.Limits.Reached(used.tokens, used.cost, used.seconds+time.Since(begun).Seconds())
+	}
+	defer func() {
+		used.seconds += time.Since(begun).Seconds()
+		budget.setUsedBy(run.Agent, used)
+	}()
 	var traces []model.ToolTrace
 	var parsed map[string]any // stays nil until the agent replies without tool calls
-	for turns < policy.MaxTurnsPerSpecialist {
+	for turns < maxTurns {
+		if reached := ownLimit(); reached != "" {
+			run.Status, run.Detail = "budget_exhausted", reached
+			break
+		}
 		if _, _, _, exhausted, reason, _ := budget.snapshot(); exhausted || budget.hitWall() {
 			budget.mu.Lock()
 			budget.exhausted = true
@@ -726,7 +782,7 @@ func (r *Runner) runSpecialist(c model.Case, d model.Domain, req providers.Reque
 			break
 		}
 		turns++
-		if turns == policy.MaxTurnsPerSpecialist && len(traces) > 0 {
+		if turns == maxTurns && len(traces) > 0 {
 			// The last turn is for the report. Without it an agent can spend every
 			// turn on tools and hand the team nothing.
 			specialistReq.Tools = nil
@@ -735,8 +791,7 @@ func (r *Runner) runSpecialist(c model.Case, d model.Domain, req providers.Reque
 		turnCtx, endTurn := specialistTurn(call.context(), run.Role, turns)
 		resp, err := worker.Complete(turnCtx, specialistReq)
 		r.host.RecordModelCall(d.ID, "specialist", worker, resp)
-		usage = addProviderUsage(usage, resp.Usage)
-		budget.addUsage(resp.Usage, r.host.UsageCostFor(d, resp.Usage, 0, worker))
+		charge(resp.Usage, worker)
 		if err != nil || resp.Failed {
 			run.Status = "failed"
 			run.Detail = first(resp.FailureReason, "specialist model failed")
@@ -748,10 +803,11 @@ func (r *Runner) runSpecialist(c model.Case, d model.Domain, req providers.Reque
 			if parsed == nil {
 				parsed = providers.ExtractJSONObject(resp.Text)
 			}
-			if !reported(spec, parsed) {
-				var used providers.Usage
-				parsed, used = r.AskForReport(turnCtx, d, worker, specialistReq, budget)
-				usage = addProviderUsage(usage, used)
+			if !reported(spec, parsed) && ownLimit() == "" {
+				var asked providers.Usage
+				parsed, asked = r.AskForReport(turnCtx, d, worker, specialistReq, budget)
+				usage = addProviderUsage(usage, asked)
+				used.tokens, used.cost = used.tokens+asked.TotalTokens, used.cost+r.host.UsageCostFor(d, asked, 0, worker)
 			}
 			if !reported(spec, parsed) {
 				run.Status, run.Detail = "failed", "the agent left no report"
@@ -769,9 +825,7 @@ func (r *Runner) runSpecialist(c model.Case, d model.Domain, req providers.Reque
 			r.refuseDeferred(c, &trace)
 			traces = append(traces, trace)
 			if trace.Usage != nil {
-				spent := toProviderUsage(*trace.Usage)
-				usage = addProviderUsage(usage, spent)
-				budget.addUsage(spent, r.host.UsageCostFor(d, spent, 0, r.host.WorkerProvider()))
+				charge(toProviderUsage(*trace.Usage), r.host.WorkerProvider())
 			}
 		}
 		endTurn("tool_calls")
@@ -780,7 +834,7 @@ func (r *Runner) runSpecialist(c model.Case, d model.Domain, req providers.Reque
 			specialistReq.Messages = append(specialistReq.Messages, providers.Message{Role: "tool", Name: trace.ToolName, ToolCallID: trace.ToolCallID, Content: ToolResultText(promptResult(trace))})
 		}
 	}
-	if turns >= policy.MaxTurnsPerSpecialist && parsed == nil && run.Status == "completed" {
+	if turns >= maxTurns && parsed == nil && run.Status == "completed" {
 		run.Status = "budget_exhausted"
 		run.Detail = "max_turns_per_specialist"
 	}

@@ -53,9 +53,13 @@ func lagTests(columns [][]float64, maxLag int) []lagTest {
 		all[i] = i
 	}
 	full := rows-1-len(all) >= minFreeRows
-	var inverse [][]float64
+	var factor [][]float64
+	units := make([][]float64, len(past))
 	if full {
-		inverse = invertGram(gram, all)
+		factor = factorGram(gram, all)
+		for i := range units {
+			units[i] = forwardUnit(factor, i)
+		}
 	}
 	for t := range columns {
 		withNow := make([]float64, len(past))
@@ -63,24 +67,32 @@ func lagTests(columns [][]float64, maxLag int) []lagTest {
 			withNow[i] = dot(past[i], now[t])
 		}
 		nowNow := dot(now[t], now[t])
+		var solvedNow []float64
+		if full {
+			solvedNow = forwardSolve(factor, withNow)
+		}
 		for s := range columns {
 			if s == t {
 				continue
 			}
 			for lag := 1; lag <= maxLag; lag++ {
-				used, inv := all, inverse
+				source, target, held := units[s*maxLag+lag-1], solvedNow, len(all)
 				if !full {
-					used = nil
+					var used []int
+					var usedNow []float64
 					for other := range columns {
 						for l := 1; l <= maxLag; l++ {
 							if other == t || other == s || l == lag {
 								used = append(used, other*maxLag+l-1)
+								usedNow = append(usedNow, withNow[other*maxLag+l-1])
 							}
 						}
 					}
-					inv = invertGram(gram, used)
+					short := factorGram(gram, used)
+					source = forwardUnit(short, slices.Index(used, s*maxLag+lag-1))
+					target, held = forwardSolve(short, usedNow), len(used)
 				}
-				corr, p := partialCorr(inv, withNow, nowNow, used, slices.Index(used, s*maxLag+lag-1), rows-1-len(used))
+				corr, p := partialCorr(source, target, nowNow, rows-1-held)
 				out = append(out, lagTest{source: s, target: t, lag: lag, corr: corr, p: p})
 			}
 		}
@@ -99,19 +111,14 @@ func lagTests(columns [][]float64, maxLag int) []lagTest {
 
 // partialCorr is the correlation left between one used column and the target
 // once the other used columns are held constant, with its Student-t p-value.
-func partialCorr(inverse [][]float64, withNow []float64, nowNow float64, used []int, at, dof int) (float64, float64) {
-	own := 1 / inverse[at][at] // the share of the column the others do not explain
+// source and target are that column and the target solved against the factor.
+func partialCorr(source, target []float64, nowNow float64, dof int) (float64, float64) {
+	own := 1 / dot(source, source) // the share of the column the others do not explain
 	if dof < 1 || own <= 1e-10 {
 		return 0, 1
 	}
-	beta, residual := 0.0, nowNow
-	for i, col := range used {
-		beta += inverse[at][i] * withNow[col]
-		for j, other := range used {
-			residual -= withNow[col] * inverse[i][j] * withNow[other]
-		}
-	}
-	residual = math.Max(residual, 0)
+	beta := dot(source, target)
+	residual := math.Max(nowNow-dot(target, target), 0)
 	without := residual + beta*beta*own
 	if without <= 1e-10*nowNow || nowNow == 0 {
 		return 0, 1
@@ -123,38 +130,39 @@ func partialCorr(inverse [][]float64, withNow []float64, nowNow float64, used []
 	return corr, learning.StudentTTwoSided(corr*math.Sqrt(float64(dof)/(1-corr*corr)), float64(dof))
 }
 
-// invertGram inverts the products of the used columns. The columns have length
-// one, and the tiny addition keeps repeated columns from failing: they end up
-// with nothing of their own.
-func invertGram(gram [][]float64, used []int) [][]float64 {
-	n := len(used)
-	m := make([][]float64, n)
+// factorGram returns the lower triangle L with L times its transpose equal to
+// the products of the used columns. The columns have length one, and the tiny
+// addition keeps repeated columns from failing: they end up with nothing of
+// their own.
+func factorGram(gram [][]float64, used []int) [][]float64 {
+	l := make([][]float64, len(used))
 	for i, a := range used {
-		m[i] = make([]float64, 2*n)
-		for j, b := range used {
-			m[i][j] = gram[a][b]
+		l[i] = make([]float64, i+1)
+		for j := range i {
+			l[i][j] = (gram[a][used[j]] - dot(l[i][:j], l[j][:j])) / l[j][j]
 		}
-		m[i][i] += 1e-11
-		m[i][n+i] = 1
+		l[i][i] = math.Sqrt(math.Max(gram[a][a]+1e-11-dot(l[i][:i], l[i][:i]), 1e-12))
 	}
-	// The matrix is positive definite, so no row exchange is needed.
-	for i := range m {
-		div := m[i][i]
-		for c := i; c < 2*n; c++ {
-			m[i][c] /= div
-		}
-		for r := range m {
-			if f := m[r][i]; r != i && f != 0 {
-				for c := i; c < 2*n; c++ {
-					m[r][c] -= f * m[i][c]
-				}
-			}
-		}
+	return l
+}
+
+// forwardSolve returns x with L times x equal to b. For two such solutions x
+// and y, x times y is b times the inverse of the products times the other
+// right-hand side, so the inverse itself is never needed.
+func forwardSolve(l [][]float64, b []float64) []float64 {
+	x := make([]float64, len(b))
+	for i := range b {
+		x[i] = (b[i] - dot(l[i][:i], x[:i])) / l[i][i]
 	}
-	for i := range m {
-		m[i] = m[i][n:]
-	}
-	return m
+	return x
+}
+
+// forwardUnit solves for the right-hand side that is one at a position and zero
+// elsewhere.
+func forwardUnit(l [][]float64, at int) []float64 {
+	b := make([]float64, len(l))
+	b[at] = 1
+	return forwardSolve(l, b)
 }
 
 // unit centers a column and scales it to length one. A constant column is zero.

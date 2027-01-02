@@ -168,6 +168,7 @@ authorities:
 spending_limit: 50
 h_max: 0.1
 expert_time_limit: 10
+governance_mode: hybrid
 `
 	if err := os.WriteFile(filepath.Join(dir, "domain.yaml"), []byte(body), 0o644); err != nil {
 		t.Fatal(err)

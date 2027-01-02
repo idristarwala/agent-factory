@@ -21,7 +21,6 @@ import (
 
 const (
 	buildShards     = 8
-	teamReplies     = 2
 	maxCaseTokens   = 2_000_000
 	maxCaseSeconds  = 3600
 	defaultMinSkill = 0.10
@@ -60,15 +59,13 @@ func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, an
 		Authorities: map[string][]string{"owner": {"decide", "policy"}},
 		Risk:        "low", HMax: 0.05, SpendingLimit: in.SpendingLimit, UnlimitedSpending: in.UnlimitedSpending, ExpertTimeLimit: 40,
 		ExecutionMode: model.ModePractice, GovernanceMode: in.Governance, TeamMode: model.TeamSingle, Specialists: draft.Agents,
-		SpecialistPolicy: model.SpecialistPolicy{
-			MaxSpecialists: in.MaxAgents, MaxTotalTokens: 60000, MaxCostUSD: 2, MaxWallTimeSeconds: 180, RequireBaselineGate: &optional,
-			MaxRounds: 2,
-		},
+		SpecialistPolicy: in.Team.StartingPolicy(in.MaxAgents),
 	}
+	def.SpecialistPolicy.RequireBaselineGate = &optional
 	def.WebSearch.Enabled = in.AllowsWebSearch(draft)
 	policy := &def.SpecialistPolicy
 	if len(draft.Agents) > 1 {
-		def.SwarmPolicy.MaxReplies = teamReplies
+		def.SwarmPolicy.MaxReplies = in.Team.MaxReplies()
 	}
 	if len(draft.Tools) > 0 {
 		if calculate := grantable(draft.Tools, calculatingGrants()); len(calculate) > 0 {
@@ -85,11 +82,16 @@ func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, an
 			def.CodeMode.Enabled = true
 		}
 		// Every tool call is another turn that rereads the case.
-		policy.MaxTotalTokens, policy.MaxTurnsPerSpecialist = 200000, 6
+		policy.MaxTotalTokens = 200000
+		if policy.MaxTurnsPerSpecialist == 0 {
+			policy.MaxTurnsPerSpecialist = 6
+		}
 	}
 	if in.Investigation() {
 		def.PatternVocab.Tasks = appendUnique(def.PatternVocab.Tasks, investigate.TaskName)
 		def.CaseDefinition = first(draft.CaseDefinition, "dataset")
+		def.Specialists = in.Team.ForInvestigation(draft.Agents)
+		def.SwarmPolicy.MaxDiscoveryCostUSD = in.Team.CostUSD
 		def.CodeMode.Enabled = true
 		if draft.MaxToolSteps > 0 {
 			def.MaxToolSteps = draft.MaxToolSteps
@@ -102,10 +104,15 @@ func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, an
 		}
 	}
 	// Every agent reads the whole case, so a long case needs higher limits.
-	if need := caseRoom(in.Cases, len(draft.Agents), policy.MaxTurnsPerSpecialist); need > policy.MaxTotalTokens {
+	turns := policy.MaxTurnsPerSpecialist
+	for _, agent := range draft.Agents {
+		turns = max(turns, agent.Limits.Turns(0))
+	}
+	if need := caseRoom(in.Cases, len(draft.Agents), turns); need > policy.MaxTotalTokens {
 		policy.MaxWallTimeSeconds = min(policy.MaxWallTimeSeconds*float64(need)/float64(policy.MaxTotalTokens), maxCaseSeconds)
 		policy.MaxTotalTokens = need
 	}
+	in.Team.Fit(policy, draft.Agents)
 	return def, domains.ValidateDefinition(def)
 }
 
@@ -157,7 +164,7 @@ func (f *Factory) stewardScratch(ctx context.Context, def *domains.Domain, team 
 	scratch.Roles = providers.RoleSet{
 		Default: budget.Charge(f.Roles.Default, teamCalls), Worker: budget.Charge(f.Roles.Worker, teamCalls),
 		Steward: budget.Charge(f.Roles.Steward, teamCalls), Judge: budget.Charge(f.Roles.Judge, teamCalls),
-		Verifier: budget.Charge(f.Roles.Verifier, teamCalls),
+		Arbiter: budget.Charge(f.Roles.Arbiter, teamCalls), Verifier: budget.Charge(f.Roles.Verifier, teamCalls),
 	}
 	copied := *def
 	// The steward learns from the mistakes made here, and the web may hold the answers.

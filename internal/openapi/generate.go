@@ -68,6 +68,17 @@ func Generate(routes []Route) ([]byte, error) {
 		"answer_column": schemaDoc{"type": "string"}, "rules": schemaDoc{"type": "array", "items": schemaDoc{"type": "string"}},
 		"answers":    schemaDoc{"type": "object", "additionalProperties": schemaDoc{"type": "string"}},
 		"max_rounds": schemaDoc{"type": "integer"}, "max_agents": schemaDoc{"type": "integer"},
+		"team_limits": schemaDoc{"type": "object", "additionalProperties": false, "description": "Limits for the team this build makes. Each one left out comes from AGENT_FACTORY_TEAM_LIMITS, or keeps its default.", "properties": schemaDoc{
+			"designs":     teamLimit("integer", 20, "Designs the steward may try, unless max_rounds is given."),
+			"agents":      teamLimit("integer", 32, "Most agents on the team, unless max_agents is given."),
+			"rounds":      teamLimit("integer", 10, "Rounds on one case. Above 1 the coordinator can add agents."),
+			"replies":     teamLimit("integer", 10, "Times agents may answer each other on one case."),
+			"turns":       teamLimit("integer", 50, "Most turns one agent takes on a case."),
+			"tokens":      teamLimit("integer", 2000000, "Tokens for the whole team on one case."),
+			"cost_usd":    teamLimit("number", 1000, "USD for the whole team on one case."),
+			"seconds":     teamLimit("number", 3600, "Seconds for the whole team on one case."),
+			"model_tiers": schemaDoc{"type": "array", "description": "Model roles the agents may use.", "items": schemaDoc{"type": "string", "enum": []any{"worker", "steward", "judge", "arbiter", "verifier", "critic"}}},
+		}},
 		"governance_mode":    schemaDoc{"type": "string"},
 		"min_skill":          schemaDoc{"type": "number", "description": "How much lower a numeric design's error must be than repeating today's value. Default 0.10."},
 		"time_field":         schemaDoc{"type": "string", "description": "Field that says when a past case happened. Practice is then the past, and the newest cases are held back. Omitted tries the usual names, such as timestamp and date."},
@@ -403,4 +414,8 @@ func isPublic(route Route) bool {
 		return true
 	}
 	return strings.Contains(route.Path, "/triggers/webhook/")
+}
+
+func teamLimit(kind string, most int, about string) schemaDoc {
+	return schemaDoc{"type": kind, "minimum": 0, "maximum": most, "description": about}
 }
