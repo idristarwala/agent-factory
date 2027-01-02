@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs/obstest"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
@@ -285,5 +286,28 @@ func TestDebatersAreToldWhatTheEngineMeasured(t *testing.T) {
 	}
 	if plain := measuredByEngine(Pattern{Support: 12}); plain["rows_in_slice"] != 12 || plain["before"] != nil {
 		t.Fatalf("%v", plain)
+	}
+}
+
+func TestADebateIsInTheTraceWithoutItsReasons(t *testing.T) {
+	recorder := obstest.Record(t)
+	tree, findings, _, _ := twoFindings()
+	in, _, _, arbiter := debateInput(tree, findings)
+	arbiter.reply = ruleAll("hold")
+	if _, err := (&Loop{Host: &fakeHost{}}).Debate(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	debates := recorder.Named("discovery.debate")
+	if len(debates) != 1 || obstest.Attr(debates[0], "agent_factory.debate.rulings") != int64(2) || len(debates[0].Events) != 2 {
+		t.Fatalf("debate spans %v", debates)
+	}
+	if text := fmt.Sprint(debates[0].Events, debates[0].Attributes); strings.Contains(text, "because") || !strings.Contains(text, "hold") {
+		t.Fatalf("events %s", text)
+	}
+	for _, role := range []string{ActorCritic, ActorFalsifier, ActorArbiter} {
+		calls := recorder.Named("invoke_agent " + role)
+		if len(calls) != 1 || calls[0].Parent.SpanID() != debates[0].SpanContext.SpanID() {
+			t.Fatalf("%s spans %v", role, calls)
+		}
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
@@ -142,7 +143,7 @@ type debate struct {
 // tries to disprove each one with queries of its own. The arbiter promotes, rejects,
 // or holds what is left. A finding without a ruling is not promoted, so an error
 // leaves it waiting.
-func (l *Loop) Debate(ctx context.Context, in DebateInput) (DebateResult, error) {
+func (l *Loop) Debate(ctx context.Context, in DebateInput) (result DebateResult, err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -151,6 +152,8 @@ func (l *Loop) Debate(ctx context.Context, in DebateInput) (DebateResult, error)
 	if len(waiting) == 0 && in.Stalled == "" {
 		return d.result, nil
 	}
+	ctx, span := obs.Start(ctx, "discovery.debate", obs.WithAttrs("agent_factory.round", in.Round, "agent_factory.findings.count", len(waiting)))
+	defer func() { traceDebate(span, in, result, err) }()
 	errs := []error{}
 	if !in.NoCritic {
 		if err := d.criticize(ctx, waiting); err != nil {
@@ -451,7 +454,10 @@ func (d *debate) ask(ctx context.Context, provider providers.Provider, purpose, 
 	for _, check := range checks {
 		call.Checks = append(call.Checks, check.view(2000))
 	}
+	ctx, span := obs.Start(ctx, "invoke_agent "+role, obs.WithAttrs("gen_ai.operation.name", "invoke_agent", "gen_ai.agent.name", role))
 	answer, tokens, err := d.complete(ctx, provider, purpose, instructions, batch, checks)
+	span.FailErr(err)
+	span.End()
 	call.PromptTokens, call.Answer = tokens, answer
 	if err != nil {
 		call.Error = redactDiscoveryError(err)
