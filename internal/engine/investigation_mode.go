@@ -51,8 +51,20 @@ func (f *Factory) namedInvestigationTools(d model.Domain, names []string) []regi
 	return out
 }
 
+func isActiveDetectorTool(d model.Domain, name string) bool {
+	if !strings.HasPrefix(name, stewardDetectorToolPrefix) {
+		return false
+	}
+	for _, det := range d.PatternVocab.Detectors {
+		if det.ID != "" && (det.Kind == "sql" || det.Kind == "starlark") && DetectorToolName(det.ID) == name {
+			return true
+		}
+	}
+	return false
+}
+
 func (f *Factory) handleInvestigationTool(ctx context.Context, c model.Case, d model.Domain, name string, args map[string]any) (any, bool, error) {
-	isDetector := strings.HasPrefix(name, stewardDetectorToolPrefix)
+	isDetector := isActiveDetectorTool(d, name)
 	// Other domains offer some of the same names as pattern tools.
 	if !isDetector && (!investigate.IsTool(name) || len(f.investigationBuiltinTools(d)) == 0) {
 		return nil, false, nil
@@ -64,9 +76,6 @@ func (f *Factory) handleInvestigationTool(ctx context.Context, c model.Case, d m
 	got, err := session.Call(ctx, name, args)
 	if err != nil {
 		return nil, true, err
-	}
-	if isDetector {
-		return got, true, nil
 	}
 	return investigate.PromptResult(got), true, nil
 }

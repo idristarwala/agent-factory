@@ -71,6 +71,8 @@
 | POST | `/api/addons/{name}/review` `/pin` `/remove` | Review, pin, or remove an add-on |
 | DELETE | `/api/addons/{name}/remove` | Remove an add-on. Same owner or policy gate as POST |
 | GET/POST | `/api/domains/{id}/addons` | List or pin/unpin add-ons for one domain |
+| GET | `/api/domains/{id}/detectors` | List active steward-written detectors and immutable version history |
+| POST | `/api/domains/{id}/detectors/{detectorId}/retire` `/restore` | Retire an active detector or restore an immutable historical version (owner or policy authority) |
 | DELETE | `/api/domains/{id}/pins/{pin}` | Release a pin in one domain |
 
 ## Cases and evidence

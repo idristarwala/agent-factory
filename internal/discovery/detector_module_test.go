@@ -290,6 +290,187 @@ func TestDetectorSelectivityRealBaselineAndQuietPeriod(t *testing.T) {
 	}
 }
 
+func TestDetectorRound2NumericLeakageRealRowFaithfulnessCombinedLiftAndReeval(t *testing.T) {
+	ctx := context.Background()
+	d := model.Domain{ID: "retail", PatternVocab: model.PatternVocab{SliceKeys: []string{"store_id"}, TimeFields: []string{"ts"}}}
+
+	// 1. Numeric ID and 1-char grouping key anti-leakage.
+	numRows := []map[string]any{
+		{"ts": "2026-01-01", "store_id": 777, "zone": "A", "sales": 0.0},
+		{"ts": "2026-01-02", "store_id": 778, "zone": "B", "sales": 20.0},
+	}
+	numDet := model.PatternDetector{
+		Kind: "sql", Mechanism: "zero_run", Metric: "sales", GroupBy: []string{"store_id"},
+		Code: `SELECT store_id, COUNT(*) AS support FROM records WHERE store_id<>777 AND sales <= 0.5 GROUP BY store_id`,
+	}
+	if err := CheckDetectorLeakage(ctx, numDet, d, numRows); err == nil {
+		t.Fatalf("expected numeric id store_id<>777 to fail anti-leakage")
+	}
+	oneCharDet := model.PatternDetector{
+		Kind: "sql", Mechanism: "zero_run", Metric: "sales", GroupBy: []string{"zone"},
+		Code: `SELECT zone, COUNT(*) AS support FROM records WHERE zone = 'A' AND sales <= 0.5 GROUP BY zone`,
+	}
+	if err := CheckDetectorLeakage(ctx, oneCharDet, d, numRows); err == nil {
+		t.Fatalf("expected 1-char grouping id zone='A' to fail anti-leakage")
+	}
+
+	// 2. Plain threshold `WHERE sales > 50` claiming regime_shift MUST be rejected.
+	plainThresh := model.PatternDetector{
+		ID: "plain_thresh", Kind: "sql", Mechanism: "regime_shift", Metric: "sales", GroupBy: []string{"store_id"},
+		Code: `SELECT store_id, COUNT(*) AS support FROM records WHERE sales > 50 GROUP BY store_id HAVING COUNT(*) >= 2`,
+	}
+	if err := CheckDetectorFaithfulness(ctx, plainThresh, d); err == nil {
+		t.Fatalf("expected plain threshold WHERE sales > 50 to fail regime_shift faithfulness")
+	}
+
+	// 3. Real-row faithfulness preserves custom column names (stock_on_hand, channel='web') and named table (FROM daily).
+	var realRows []map[string]any
+	for day := 1; day <= 12; day++ {
+		ts := fmt.Sprintf("2026-01-%02d", day)
+		realRows = append(realRows,
+			map[string]any{"table": "daily", "ts": ts, "store_id": "S1", "channel": "web", "sales": 0.0, "stock_on_hand": 50.0},
+			map[string]any{"table": "daily", "ts": ts, "store_id": "S2", "channel": "web", "sales": 20.0, "stock_on_hand": 50.0},
+			map[string]any{"table": "daily", "ts": ts, "store_id": "S3", "channel": "store", "sales": 20.0, "stock_on_hand": 50.0},
+		)
+	}
+	customColDet := model.PatternDetector{
+		ID: "phantom_custom_cols", Kind: "sql", Mechanism: "phantom_inventory", Metric: "sales", GroupBy: []string{"store_id"},
+		Code: `SELECT store_id, COUNT(*) AS support FROM daily WHERE channel = 'web' AND stock_on_hand > 0 AND sales <= 0.5 GROUP BY store_id HAVING COUNT(*) >= 2`,
+	}
+	if err := CheckDetectorFaithfulness(ctx, customColDet, d, realRows); err != nil {
+		t.Fatalf("expected real-row faithfulness with stock_on_hand, channel='web', and FROM daily to pass, got %v", err)
+	}
+
+	// 4. Combined-set baseline lift: stockout detector (S1) + shift detector (S2) BOTH kept!
+	var twoPatRows []map[string]any
+	for day := 1; day <= 20; day++ {
+		ts := fmt.Sprintf("2026-01-%02d", day)
+		s2Sales := 20.0
+		if (day >= 8 && day <= 14) || day >= 18 {
+			s2Sales = 80.0
+		}
+		twoPatRows = append(twoPatRows,
+			map[string]any{"ts": ts, "store_id": "S1", "sales": 0.0, "on_hand": 15.0},
+			map[string]any{"ts": ts, "store_id": "S2", "sales": s2Sales, "on_hand": 15.0},
+			map[string]any{"ts": ts, "store_id": "S3", "sales": 20.0, "on_hand": 15.0},
+		)
+	}
+	stockoutDet := model.PatternDetector{
+		ID: "det_stockout", Kind: "sql", Mechanism: "phantom_inventory", Metric: "sales", GroupBy: []string{"store_id"}, Code: validPhantomSQL,
+	}
+	shiftStar := `
+by_st = {}
+for r in records:
+    st = r["store_id"]
+    by_st.setdefault(st, []).append(r["sales"])
+out = []
+for st, xs in by_st.items():
+    if len(xs) >= 4:
+        mid = len(xs) // 2
+        m1 = sum(xs[:mid]) / len(xs[:mid])
+        m2 = sum(xs[mid:]) / len(xs[mid:])
+        if abs(m2 - m1) >= 25:
+            out.append({"mechanism": "regime_shift", "slice": {"store_id": st}, "measure": "sales", "support": len(xs), "effect": abs(m2 - m1)})
+result = out
+`
+	shiftDet := model.PatternDetector{
+		ID: "det_shift", Kind: "starlark", Mechanism: "regime_shift", Metric: "sales", GroupBy: []string{"store_id"}, Code: shiftStar,
+	}
+	dTwo := d
+	dTwo.PatternVocab.Detectors = []model.PatternDetector{stockoutDet}
+	shiftRes, err := BacktestDetectorModule(ctx, shiftDet, dTwo, twoPatRows, 0.0, "2027-01-02T00:00:00Z")
+	if err != nil {
+		t.Fatalf("BacktestDetectorModule complementary shift: %v", err)
+	}
+	if !shiftRes.Kept {
+		t.Fatalf("expected complementary shift detector on S2 to be kept alongside stockout detector on S1, got %+v", shiftRes)
+	}
+
+	// Copy of a built-in rule detector is rejected (no lift over DetectDeclared).
+	dBuiltin := d
+	dBuiltin.PatternVocab.Detectors = []model.PatternDetector{
+		{ID: "builtin_zero", Rule: "zero_run", Mechanism: "zero_run", GroupBy: []string{"store_id"}, Metric: "sales", MinRun: 3},
+	}
+	builtinRows := phantomRecordsChronological()
+	// Give S1 one non-zero day at the start of both train (day 1) and holdout (day 15) so built-in zero_run fires.
+	for _, r := range builtinRows {
+		if r["store_id"] == "S1" && (r["ts"] == "2026-01-01" || r["ts"] == "2026-01-15") {
+			r["sales"] = 20.0
+		}
+	}
+	dupZeroSQL := model.PatternDetector{
+		ID: "copy_builtin", Kind: "sql", Mechanism: "zero_run", Metric: "sales", GroupBy: []string{"store_id"},
+		Code: `SELECT store_id, COUNT(*) AS support FROM records WHERE sales <= 0.5 GROUP BY store_id HAVING COUNT(*) >= 2`,
+	}
+	dupRes, err := BacktestDetectorModule(ctx, dupZeroSQL, dBuiltin, builtinRows, 0.0, "2027-01-02T00:00:00Z")
+	if err != nil {
+		t.Fatalf("BacktestDetectorModule copy of builtin: %v", err)
+	}
+	if dupRes.Kept {
+		t.Fatalf("expected copy of built-in zero_run detector to be rejected, got %+v", dupRes)
+	}
+
+	// 5. Restoring a pack detector named "Stock-Out" preserves its exact ID (not renamed to "stock_out").
+	vocabPack := &model.PatternVocab{
+		SliceKeys: []string{"store_id"},
+		DetectorVersions: []model.PatternDetector{
+			{ID: "Stock-Out", Version: 1, Kind: "sql", Mechanism: "zero_run", Metric: "sales", Code: validPhantomSQL, Status: DetectorStatusActive},
+		},
+	}
+	restoredPack, err := RestoreDetectorVersion(vocabPack, "Stock-Out", 1, "2027-01-02T00:00:00Z")
+	if err != nil {
+		t.Fatalf("RestoreDetectorVersion Stock-Out: %v", err)
+	}
+	if restoredPack.ID != "Stock-Out" || restoredPack.Version != 2 {
+		t.Fatalf("expected Stock-Out v2 preserving ID, got id=%q v=%d", restoredPack.ID, restoredPack.Version)
+	}
+
+	// 6. ReevaluateActiveDetectors safety: all 4 cases must NOT retire healthy detectors!
+	// 6a. Another dataset without store_id -> skipped.
+	otherDS := []map[string]any{
+		{"ts": "2026-01-01", "warehouse": "W1", "temp": 4.0},
+		{"ts": "2026-01-02", "warehouse": "W1", "temp": 5.0},
+		{"ts": "2026-01-03", "warehouse": "W2", "temp": 4.5},
+		{"ts": "2026-01-04", "warehouse": "W2", "temp": 4.2},
+		{"ts": "2026-01-05", "warehouse": "W1", "temp": 4.1},
+		{"ts": "2026-01-06", "warehouse": "W2", "temp": 4.3},
+	}
+	v6a := model.PatternVocab{SliceKeys: []string{"store_id"}, TimeFields: []string{"ts"}, Detectors: []model.PatternDetector{stockoutDet}}
+	if ret, _ := ReevaluateActiveDetectors(ctx, &v6a, d, otherDS, 0, "2027-01-03T00:00:00Z"); len(ret) != 0 {
+		t.Fatalf("6a: dataset missing store_id must skip, not retire: %v", ret)
+	}
+	// 6b. Problem that ended (outage in first 8 days, quiet holdout) -> quiet, not retired.
+	var endedRows []map[string]any
+	for day := 1; day <= 20; day++ {
+		ts := fmt.Sprintf("2026-01-%02d", day)
+		s1 := 15.0
+		if day <= 8 {
+			s1 = 0.0
+		}
+		endedRows = append(endedRows,
+			map[string]any{"ts": ts, "store_id": "S1", "sales": s1, "on_hand": 15.0},
+			map[string]any{"ts": ts, "store_id": "S2", "sales": 15.0, "on_hand": 15.0},
+		)
+	}
+	v6b := model.PatternVocab{SliceKeys: []string{"store_id"}, TimeFields: []string{"ts"}, Detectors: []model.PatternDetector{stockoutDet}}
+	if ret, _ := ReevaluateActiveDetectors(ctx, &v6b, d, endedRows, 0, "2027-01-03T00:00:00Z"); len(ret) != 0 {
+		t.Fatalf("6b: ended problem with quiet holdout must not retire: %v", ret)
+	}
+	// 6c. Two good detectors (stockout + shift on different stores) -> neither retired.
+	v6c := model.PatternVocab{SliceKeys: []string{"store_id"}, TimeFields: []string{"ts"}, Detectors: []model.PatternDetector{stockoutDet, shiftDet}}
+	if ret, _ := ReevaluateActiveDetectors(ctx, &v6c, d, twoPatRows, 0, "2027-01-03T00:00:00Z"); len(ret) != 0 {
+		t.Fatalf("6c: complementary stockout + shift detectors must not retire each other: %v", ret)
+	}
+	// 6d. Pack detector with mechanism: late_delivery -> not retired (no faithfulness check on active detectors).
+	packDet := model.PatternDetector{
+		ID: "pack_late", Kind: "sql", Mechanism: "late_delivery", Metric: "sales", GroupBy: []string{"store_id"}, Code: validPhantomSQL, Author: "pack",
+	}
+	v6d := model.PatternVocab{SliceKeys: []string{"store_id"}, TimeFields: []string{"ts"}, Detectors: []model.PatternDetector{packDet}}
+	if ret, _ := ReevaluateActiveDetectors(ctx, &v6d, d, phantomRecordsChronological(), 0, "2027-01-03T00:00:00Z"); len(ret) != 0 {
+		t.Fatalf("6d: active pack detector with late_delivery must not be retired: %v", ret)
+	}
+}
+
 func TestDetectorModuleBacktestChronologicalAndEntityHoldout(t *testing.T) {
 	d := model.Domain{ID: "retail", PatternVocab: model.PatternVocab{SliceKeys: []string{"store_id"}, TimeFields: []string{"ts"}}}
 

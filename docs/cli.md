@@ -64,6 +64,7 @@ Run `agent-factory --help` for the full list. A command that takes flags prints 
 | Command | Purpose |
 | --- | --- |
 | `investigate --domain ID --question TEXT --records FILE` | Look for patterns across a dataset |
+| `detectors --domain ID [--retire ID --reason TEXT \| --restore ID --version N] [--json]` | List, retire, or restore versioned steward detectors |
 | `investigation --id ID [--results]` | Show an investigation's status or results |
 | `investigation-cancel --id ID` | Cancel an investigation |
 | `pattern score-anomalies\|detect-changepoints\|score-subsequences\|localize-rca\|causal-graph\|causal-effect\|vus\|eval --input FILE` | Run one analysis tool |

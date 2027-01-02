@@ -205,7 +205,22 @@ func (t *investigationDetectorTools) Call(ctx context.Context, name string, _ ma
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"findings": found, "count": len(found)}, nil
+	rows := make([]any, 0, len(found))
+	for _, f := range found {
+		sliceMap := map[string]any{}
+		for k, v := range f.Slice {
+			sliceMap[k] = v
+		}
+		rows = append(rows, map[string]any{
+			"mechanism": f.Mechanism,
+			"slice":     sliceMap,
+			"measure":   f.Measure,
+			"support":   f.Support,
+			"effect":    f.Effect,
+			"path":      f.Path,
+		})
+	}
+	return map[string]any{"findings": rows, "count": len(rows)}, nil
 }
 
 func (f *Factory) investigationDetectorTools(d model.Domain, datasets map[string][]map[string]any, hidden []string) investigate.LocalTools {

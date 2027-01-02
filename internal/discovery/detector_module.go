@@ -43,54 +43,17 @@ const (
 
 	DetectorSplitChronological = "chronological"
 	DetectorSplitEntityBlock   = "entity_block"
-
-	// MaxDetectorIDLen leaves room for the "detector_" tool prefix within the 64-char provider limit.
-	MaxDetectorIDLen = 55
 )
 
-// ValidDetectorID reports whether id is a valid detector slug safe to use with the detector_ tool prefix.
-func ValidDetectorID(id string) bool {
-	if len(id) == 0 || len(id) > MaxDetectorIDLen {
-		return false
-	}
-	for i := 0; i < len(id); i++ {
-		c := id[i]
-		alnum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-		if i == 0 && !alnum {
-			return false
-		}
-		if !alnum && c != '_' && c != '-' {
-			return false
-		}
-	}
-	return true
-}
+// ReevalOutcome classifies what live re-evaluation decided for one active detector.
+type ReevalOutcome string
 
-// SanitizeDetectorID turns an arbitrary detector id into a valid tool-safe slug.
-func SanitizeDetectorID(raw string) string {
-	raw = strings.ToLower(strings.TrimSpace(raw))
-	var b strings.Builder
-	prevSep := false
-	for i := 0; i < len(raw); i++ {
-		c := raw[i]
-		alnum := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
-		if alnum {
-			b.WriteByte(c)
-			prevSep = false
-		} else if (c == '_' || c == '-' || c == ' ' || c == '.') && b.Len() > 0 && !prevSep {
-			b.WriteByte('_')
-			prevSep = true
-		}
-		if b.Len() >= MaxDetectorIDLen {
-			break
-		}
-	}
-	out := strings.Trim(b.String(), "_-")
-	if len(out) > MaxDetectorIDLen {
-		out = strings.TrimRight(out[:MaxDetectorIDLen], "_-")
-	}
-	return out
-}
+const (
+	ReevalKeep   ReevalOutcome = "keep"
+	ReevalSkip   ReevalOutcome = "skip"
+	ReevalQuiet  ReevalOutcome = "quiet"
+	ReevalRetire ReevalOutcome = "retire"
+)
 
 // StripHiddenColumns returns a shallow copy of records with all hidden columns removed.
 func StripHiddenColumns(records []map[string]any, hidden []string) []map[string]any {
@@ -302,7 +265,10 @@ var forbiddenLeakageTokens = []string{
 	"is_anomaly_gt",
 }
 
-var quotedLiteralRe = regexp.MustCompile(`'([^'\\]*)'|"([^"\\]*)"`)
+var (
+	quotedLiteralRe = regexp.MustCompile(`'([^'\\]*)'|"([^"\\]*)"`)
+	numTokenRe      = regexp.MustCompile(`-?\d+(?:\.\d+)?`)
+)
 
 func extractQuotedLiterals(code string) map[string]bool {
 	out := map[string]bool{}
@@ -313,6 +279,22 @@ func extractQuotedLiterals(code string) map[string]bool {
 		}
 		if s := strings.TrimSpace(lit); s != "" {
 			out[s] = true
+		}
+	}
+	return out
+}
+
+// extractNumericComparisonsForColumn finds numeric literals compared against col
+// in SQL or Starlark (e.g. store_id = 777, store_id <> 777, store_id IN (777, 888),
+// r["store_id"] == 777).
+func extractNumericComparisonsForColumn(code, col string) map[string]bool {
+	out := map[string]bool{}
+	escaped := regexp.QuoteMeta(col)
+	// Match col followed by =, ==, !=, <>, <, <=, >, >= or IN (...) or Starlark bracket/get comparison.
+	cmpRe := regexp.MustCompile(`(?i)(?:\b` + escaped + `\b|['"]` + escaped + `['"]\s*[\]\)])\s*(?:==|!=|<>|<=|>=|=|<|>|\bnot\s+in\b|\bin\b)\s*(\([^)]*\)|-?\d+(?:\.\d+)?)`)
+	for _, m := range cmpRe.FindAllStringSubmatch(code, -1) {
+		for _, num := range numTokenRe.FindAllString(m[1], -1) {
+			out[strings.TrimSpace(num)] = true
 		}
 	}
 	return out
@@ -335,7 +317,8 @@ func isIDLikeColumn(col string) bool {
 }
 
 // CheckDetectorLeakage rejects detectors that ignore records, hardcode answers,
-// reference benchmark/oracle label columns, or embed specific record/entity IDs.
+// reference benchmark/oracle label columns, or embed specific record/entity IDs
+// (quoted or numeric, including 1-character grouping keys).
 func CheckDetectorLeakage(ctx context.Context, det model.PatternDetector, d model.Domain, records []map[string]any) error {
 	lower := strings.ToLower(det.Code)
 	for _, tok := range forbiddenLeakageTokens {
@@ -346,14 +329,17 @@ func CheckDetectorLeakage(ctx context.Context, det model.PatternDetector, d mode
 
 	// Collect all slice keys, group_by columns, and ID-like columns from the dataset.
 	checkedCols := map[string]bool{}
+	groupingCols := map[string]bool{}
 	for _, k := range d.PatternVocab.SliceKeys {
 		if k = strings.TrimSpace(k); k != "" {
 			checkedCols[k] = true
+			groupingCols[k] = true
 		}
 	}
 	for _, k := range det.GroupBy {
 		if k = strings.TrimSpace(k); k != "" {
 			checkedCols[k] = true
+			groupingCols[k] = true
 		}
 	}
 	for _, rec := range records {
@@ -364,18 +350,37 @@ func CheckDetectorLeakage(ctx context.Context, det model.PatternDetector, d mode
 		}
 	}
 
-	// Reject detectors that embed specific entity/record/slice IDs from the dataset as literals.
+	// Reject detectors that embed specific entity/record/slice IDs (quoted or numeric) as literals.
 	literals := extractQuotedLiterals(det.Code)
-	if len(literals) > 0 {
-		for _, rec := range records {
-			for col := range checkedCols {
-				raw, ok := rec[col]
-				if !ok {
-					continue
-				}
-				s := strings.TrimSpace(asString(raw))
-				if len(s) >= 2 && literals[s] {
-					return fmt.Errorf("anti-leakage check failed: detector embeds specific %s value %q", col, s)
+	numByCol := map[string]map[string]bool{}
+	for col := range checkedCols {
+		if nums := extractNumericComparisonsForColumn(det.Code, col); len(nums) > 0 {
+			numByCol[col] = nums
+		}
+	}
+	for _, rec := range records {
+		for col := range checkedCols {
+			raw, ok := rec[col]
+			if !ok {
+				continue
+			}
+			s := strings.TrimSpace(asString(raw))
+			if s == "" {
+				continue
+			}
+			minLen := 2
+			if groupingCols[col] || isIDLikeColumn(col) {
+				minLen = 1
+			}
+			if len(s) >= minLen && literals[s] {
+				return fmt.Errorf("anti-leakage check failed: detector embeds specific %s value %q", col, s)
+			}
+			if nums := numByCol[col]; len(nums) > 0 {
+				if f, isNum := asFloat(raw); isNum {
+					// Check both exact string representation and integer form (e.g. "777").
+					if nums[s] || nums[fmt.Sprintf("%g", f)] || (f == math.Trunc(f) && nums[fmt.Sprintf("%.0f", f)]) {
+						return fmt.Errorf("anti-leakage check failed: detector embeds numeric %s value %s", col, s)
+					}
 				}
 			}
 		}
@@ -434,9 +439,12 @@ func samePatternSlices(a, b []Pattern) bool {
 var sqlFromRe = regexp.MustCompile(`(?i)\bfrom\s+[a-z0-9_"` + "`" + `]+`)
 
 // CheckDetectorFaithfulness verifies behaviorally that the SQL or Starlark
-// detector actually reads the dataset and fires on synthetic data containing its
-// stated mechanism while staying silent on negative control data without it.
-func CheckDetectorFaithfulness(ctx context.Context, det model.PatternDetector, d model.Domain) error {
+// detector actually reads the dataset and fires on data containing its stated
+// mechanism while staying silent on negative control data without it. When
+// trainRows is non-empty, the positive and negative test datasets are derived
+// directly from the real training rows (preserving their tables, columns, and
+// categories) so detectors using real column names or named tables work cleanly.
+func CheckDetectorFaithfulness(ctx context.Context, det model.PatternDetector, d model.Domain, trainRows ...[]map[string]any) error {
 	code := strings.TrimSpace(det.Code)
 	lower := strings.ToLower(code)
 	kind := strings.TrimSpace(det.Kind)
@@ -451,7 +459,11 @@ func CheckDetectorFaithfulness(ctx context.Context, det model.PatternDetector, d
 		}
 	}
 
-	posRows, negRows, ok := syntheticMechanismPair(det, d)
+	var baseRows []map[string]any
+	if len(trainRows) > 0 {
+		baseRows = trainRows[0]
+	}
+	posRows, negRows, ok := mechanismVerificationPair(det, d, baseRows)
 	if !ok {
 		return fmt.Errorf("faithfulness check failed: mechanism %q has no behavioral verification suite", det.Mechanism)
 	}
@@ -467,6 +479,233 @@ func CheckDetectorFaithfulness(ctx context.Context, det model.PatternDetector, d
 		return fmt.Errorf("faithfulness check failed: %s detector emitted %d false-positive finding(s) on negative control data", det.Mechanism, len(negFound))
 	}
 	return nil
+}
+
+func cloneRows(rows []map[string]any) []map[string]any {
+	out := make([]map[string]any, len(rows))
+	for i, r := range rows {
+		cp := make(map[string]any, len(r))
+		for k, v := range r {
+			cp[k] = v
+		}
+		out[i] = cp
+	}
+	return out
+}
+
+func resolveMappedColumn(rows []map[string]any, mappings map[string]string, logical string, aliases ...string) string {
+	if mappings != nil {
+		if mapped := strings.TrimSpace(mappings[logical]); mapped != "" {
+			return mapped
+		}
+	}
+	colSet := map[string]string{}
+	for _, r := range rows {
+		for k := range r {
+			colSet[strings.ToLower(k)] = k
+		}
+	}
+	for _, a := range aliases {
+		if orig, ok := colSet[strings.ToLower(a)]; ok {
+			return orig
+		}
+	}
+	// Substring fallback (e.g. stock_on_hand matches "on_hand" or "stock").
+	for low, orig := range colSet {
+		for _, a := range aliases {
+			if strings.Contains(low, strings.ToLower(a)) {
+				return orig
+			}
+		}
+	}
+	if len(aliases) > 0 {
+		return aliases[0]
+	}
+	return logical
+}
+
+func mechanismVerificationPair(det model.PatternDetector, d model.Domain, baseRows []map[string]any) (pos []map[string]any, neg []map[string]any, ok bool) {
+	if len(baseRows) >= 6 {
+		if p, n, built := realRowsMechanismPair(det, d, baseRows); built {
+			return p, n, true
+		}
+	}
+	return syntheticMechanismPair(det, d)
+}
+
+// realRowsMechanismPair clones the real training rows (preserving their exact
+// tables, column names, and categories) and modifies only the metric and
+// mechanism-relevant columns (e.g. stock/promo) to create positive and negative
+// behavioral test cases.
+func realRowsMechanismPair(det model.PatternDetector, d model.Domain, baseRows []map[string]any) (pos []map[string]any, neg []map[string]any, ok bool) {
+	mech := strings.ToLower(strings.TrimSpace(det.Mechanism))
+	metric := strings.TrimSpace(det.Metric)
+	if metric == "" {
+		metric = resolveMappedColumn(baseRows, d.PatternVocab.DataMappings, "sales", "sales", "units", "value", "amount")
+	}
+	stockCol := resolveMappedColumn(baseRows, d.PatternVocab.DataMappings, "on_hand", "on_hand", "stock_on_hand", "inventory", "stock")
+	promoCol := resolveMappedColumn(baseRows, d.PatternVocab.DataMappings, "promo", "promo", "is_promo", "promotion")
+
+	groupCol := ""
+	if len(det.GroupBy) > 0 && strings.TrimSpace(det.GroupBy[0]) != "" {
+		groupCol = strings.TrimSpace(det.GroupBy[0])
+	} else if len(d.PatternVocab.SliceKeys) > 0 && strings.TrimSpace(d.PatternVocab.SliceKeys[0]) != "" {
+		groupCol = strings.TrimSpace(d.PatternVocab.SliceKeys[0])
+	}
+	if groupCol == "" {
+		return nil, nil, false
+	}
+
+	// Collect distinct group values in deterministic order.
+	var entities []string
+	seen := map[string]bool{}
+	for _, r := range baseRows {
+		if v, exists := r[groupCol]; exists {
+			s := strings.TrimSpace(asString(v))
+			if s != "" && !seen[s] {
+				seen[s] = true
+				entities = append(entities, s)
+			}
+		}
+	}
+	if len(entities) < 2 {
+		return nil, nil, false
+	}
+	target := entities[0]
+	ctrlHigh := entities[1]
+	ctrlSpike := entities[len(entities)-1]
+
+	// Helper to count rows per entity so we know first half vs second half.
+	entityIndices := map[string][]int{}
+	for i, r := range baseRows {
+		s := strings.TrimSpace(asString(r[groupCol]))
+		entityIndices[s] = append(entityIndices[s], i)
+	}
+	if len(entityIndices[target]) < 2 {
+		return nil, nil, false
+	}
+
+	pos = cloneRows(baseRows)
+	neg = cloneRows(baseRows)
+
+	switch {
+	case strings.Contains(mech, "phantom_inventory"):
+		for _, r := range pos {
+			r[metric] = 20.0
+			r[stockCol] = 50.0
+			if strings.TrimSpace(asString(r[groupCol])) == target {
+				r[metric] = 0.0
+			}
+		}
+		for _, r := range neg {
+			r[metric] = 20.0
+			r[stockCol] = 50.0
+			// Control: real stockout (stock=0, sales=0) must NOT trigger phantom_inventory.
+			if strings.TrimSpace(asString(r[groupCol])) == target {
+				r[metric] = 0.0
+				r[stockCol] = 0.0
+			}
+		}
+		return pos, neg, true
+
+	case strings.Contains(mech, "zero_run") || strings.Contains(mech, "stockout"):
+		for _, r := range pos {
+			r[metric] = 20.0
+			if strings.TrimSpace(asString(r[groupCol])) == target {
+				r[metric] = 0.0
+				if _, has := r[stockCol]; has {
+					r[stockCol] = 0.0
+				}
+			}
+		}
+		for _, r := range neg {
+			r[metric] = 20.0
+			if _, has := r[stockCol]; has {
+				r[stockCol] = 40.0
+			}
+		}
+		return pos, neg, true
+
+	case strings.Contains(mech, "regime_shift") || strings.Contains(mech, "level_shift") || strings.Contains(mech, "mean_shift") || strings.Contains(mech, "trend_shift") || strings.Contains(mech, "drift") || strings.Contains(mech, "changepoint"):
+		// Positive: target shifts cleanly from 20 -> 80 in second half; others stay at 20.
+		for _, r := range pos {
+			r[metric] = 20.0
+		}
+		idxs := entityIndices[target]
+		mid := len(idxs) / 2
+		for k := mid; k < len(idxs); k++ {
+			pos[idxs[k]][metric] = 80.0
+		}
+		// Negative: no shift! Include one entity that is ALWAYS high (80) so plain
+		// threshold detectors like `WHERE sales > 50` fire and are rejected, plus
+		// one entity with a single-day spike (80 on 1 row only).
+		for _, r := range neg {
+			s := strings.TrimSpace(asString(r[groupCol]))
+			if s == ctrlHigh {
+				r[metric] = 80.0
+			} else {
+				r[metric] = 20.0
+			}
+		}
+		if spikeIdxs := entityIndices[ctrlSpike]; len(spikeIdxs) >= 3 && ctrlSpike != ctrlHigh {
+			neg[spikeIdxs[len(spikeIdxs)/2]][metric] = 80.0
+		}
+		return pos, neg, true
+
+	case strings.Contains(mech, "promo_cannibalization") || strings.Contains(mech, "cannibalization"):
+		for _, r := range pos {
+			r[metric] = 20.0
+			r[promoCol] = 0
+		}
+		idxs := entityIndices[target]
+		mid := len(idxs) / 2
+		for k := mid; k < len(idxs); k++ {
+			pos[idxs[k]][promoCol] = 1
+			pos[idxs[k]][metric] = 60.0
+		}
+		sibIdxs := entityIndices[ctrlHigh]
+		sibMid := len(sibIdxs) / 2
+		for k := sibMid; k < len(sibIdxs); k++ {
+			pos[sibIdxs[k]][metric] = 6.0
+		}
+		for _, r := range neg {
+			r[metric] = 20.0
+			r[promoCol] = 0
+		}
+		for k := mid; k < len(idxs); k++ {
+			neg[idxs[k]][promoCol] = 1
+		}
+		return pos, neg, true
+
+	case strings.Contains(mech, "seasonality"):
+		for _, r := range pos {
+			r[metric] = 20.0
+		}
+		for k, idx := range entityIndices[target] {
+			if k%2 == 1 {
+				pos[idx][metric] = 70.0
+			}
+		}
+		for _, r := range neg {
+			r[metric] = 20.0
+		}
+		return pos, neg, true
+
+	case strings.Contains(mech, "margin") || strings.Contains(mech, "price") || strings.Contains(mech, "supplier") || strings.Contains(mech, "anomaly"):
+		for _, r := range pos {
+			r[metric] = 20.0
+		}
+		idxs := entityIndices[target]
+		mid := len(idxs) / 2
+		for k := mid; k < len(idxs); k++ {
+			pos[idxs[k]][metric] = 90.0
+		}
+		for _, r := range neg {
+			r[metric] = 20.0
+		}
+		return pos, neg, true
+	}
+	return nil, nil, false
 }
 
 // syntheticMechanismPair builds small positive (pattern present) and negative
@@ -579,10 +818,16 @@ func syntheticMechanismPair(det model.PatternDetector, d model.Domain) (pos []ma
 
 			nA := makeRow(day, "SYN_A", 20, 50, 10, 0.3, 3, 0, "cat1")
 			nA[metric] = 20.0
-			nB := makeRow(day, "SYN_B", 20, 50, 10, 0.3, 3, 0, "cat1")
-			nB[metric] = 20.0
-			nC := makeRow(day, "SYN_C", 20, 50, 10, 0.3, 3, 0, "cat1")
-			nC[metric] = 20.0
+			// Always-high control catches plain threshold detectors like `WHERE sales > 50`.
+			nB := makeRow(day, "SYN_B", 80, 50, 10, 0.3, 3, 0, "cat1")
+			nB[metric] = 80.0
+			// Single-spike control catches one-row threshold spikes.
+			spike := 20.0
+			if day == 6 {
+				spike = 80.0
+			}
+			nC := makeRow(day, "SYN_C", spike, 50, 10, 0.3, 3, 0, "cat1")
+			nC[metric] = spike
 			neg = append(neg, nA, nB, nC)
 		}
 		return pos, neg, true
@@ -677,8 +922,8 @@ func BacktestDetectorModule(ctx context.Context, det model.PatternDetector, d mo
 		}, nil
 	}
 
-	// 3. Behavioral implementation faithfulness check.
-	if err := CheckDetectorFaithfulness(ctx, det, d); err != nil {
+	// 3. Behavioral implementation faithfulness check derived from real training rows.
+	if err := CheckDetectorFaithfulness(ctx, det, d, trainRows); err != nil {
 		return DetectorBacktestResult{
 			Detector: det,
 			Score:    model.DetectorScore{Version: det.Version, BaselineScore: baselineScore, HoldoutSplit: splitKind, EvaluatedAt: now, Kept: false, Reason: err.Error()},
@@ -697,7 +942,7 @@ func BacktestDetectorModule(ctx context.Context, det model.PatternDetector, d mo
 		}, nil
 	}
 
-	// 5. Execute on training and holdout splits and score verified lift over current definition.
+	// 5. Execute on training and holdout splits and score combined-set lift over current definition.
 	trainFindings, err := ExecuteDetectorModule(ctx, det, d, trainRows)
 	if err != nil {
 		return DetectorBacktestResult{
@@ -718,18 +963,25 @@ func BacktestDetectorModule(ctx context.Context, det model.PatternDetector, d mo
 	}
 
 	measure := first(strings.TrimSpace(det.Metric), inferMeasure(Request{}, records, d.PatternVocab))
-	existingScore, existingSlices := ScoreBaselineDetectors(ctx, d, holdoutRows, measure, det.ID)
-	effectiveBaseline := math.Max(baselineScore, existingScore)
+	existingFindings := currentDetectorFindings(ctx, d, holdoutRows, det.ID)
+	combinedBefore := scoreCombinedFindings(existingFindings, holdoutRows, measure)
+	combinedAfter := scoreCombinedFindings(append(append([]Pattern{}, existingFindings...), holdoutFindings...), holdoutRows, measure)
 
 	trainScore := scoreDetectorFindings(trainFindings, trainRows, measure)
 	holdoutScore := scoreDetectorFindings(holdoutFindings, holdoutRows, measure)
-	novel := hasNovelFindings(holdoutFindings, existingSlices)
-	lift := holdoutScore - effectiveBaseline
-	kept := holdoutScore > 0 && lift > 1e-6 && (len(existingSlices) == 0 || novel)
+	effectiveBaseline := baselineScore
+	if combinedBefore > 0 {
+		effectiveBaseline = combinedBefore
+	}
+	lift := combinedAfter - combinedBefore
+	if baselineScore > 0 && combinedBefore == 0 {
+		lift = holdoutScore - baselineScore
+	}
+	kept := holdoutScore > 0 && lift > 1e-6 && (baselineScore <= 0 || combinedBefore > 0 || holdoutScore > baselineScore+1e-6)
 	reason := "holdout lift confirmed"
 	if !kept {
-		if len(existingSlices) > 0 && !novel && holdoutScore > 0 {
-			reason = "no novel holdout findings beyond existing active detectors"
+		if holdoutScore > 0 && len(existingFindings) > 0 && lift <= 1e-6 {
+			reason = "no holdout lift beyond existing active and built-in detectors"
 		} else if holdoutScore == 0 && len(holdoutFindings) > 0 {
 			reason = "findings were not selective or lacked holdout effect size"
 		} else {
@@ -759,12 +1011,23 @@ func BacktestDetectorModule(ctx context.Context, det model.PatternDetector, d mo
 	}, nil
 }
 
-// ScoreBaselineDetectors evaluates the domain's existing active detectors
-// (excluding excludeID) on the same holdout records to establish a real
-// baseline score and the set of slice keys already discovered.
-func ScoreBaselineDetectors(ctx context.Context, d model.Domain, holdoutRows []map[string]any, measure, excludeID string) (float64, map[string]bool) {
-	seenSlices := map[string]bool{}
-	best := 0.0
+// currentDetectorFindings runs the domain's built-in rule detectors (via
+// DetectDeclared) and all active SQL/Starlark detectors (excluding excludeID)
+// on holdoutRows.
+func currentDetectorFindings(ctx context.Context, d model.Domain, holdoutRows []map[string]any, excludeID string) []Pattern {
+	var all []Pattern
+	// 1. Built-in rule detectors declared in PatternVocab.
+	ruleVocab := d.PatternVocab
+	ruleVocab.Detectors = nil
+	for _, det := range d.PatternVocab.Detectors {
+		if det.Kind == "" && strings.TrimSpace(det.Rule) != "" {
+			ruleVocab.Detectors = append(ruleVocab.Detectors, det)
+		}
+	}
+	if len(ruleVocab.Detectors) > 0 {
+		all = append(all, DetectDeclared(holdoutRows, ruleVocab)...)
+	}
+	// 2. Active SQL/Starlark detectors (excluding excludeID).
 	for _, existing := range d.PatternVocab.Detectors {
 		if existing.ID != "" && existing.ID == excludeID {
 			continue
@@ -776,14 +1039,61 @@ func ScoreBaselineDetectors(ctx context.Context, d model.Domain, holdoutRows []m
 		if err != nil || len(found) == 0 {
 			continue
 		}
-		for _, f := range found {
-			seenSlices[patternSliceKey(f)] = true
+		all = append(all, found...)
+	}
+	return all
+}
+
+// scoreCombinedFindings scores a union of findings across distinct slices,
+// keeping the highest valid effect score per slice and summing across slices
+// so complementary detectors on different slices add positive combined lift.
+func scoreCombinedFindings(findings []Pattern, records []map[string]any, measure string) float64 {
+	if len(findings) == 0 || len(records) == 0 || coversAllGroups(findings, records) {
+		return 0
+	}
+	bestBySlice := map[string]float64{}
+	for _, f := range findings {
+		s := scoreSingleFinding(f, records, measure)
+		if s <= 0 {
+			continue
 		}
-		if s := scoreDetectorFindings(found, holdoutRows, measure); s > best {
-			best = s
+		key := patternSliceKey(f)
+		if s > bestBySlice[key] {
+			bestBySlice[key] = s
 		}
 	}
-	return best, seenSlices
+	total := 0.0
+	for _, s := range bestBySlice {
+		total += s
+	}
+	return total
+}
+
+func scoreSingleFinding(f Pattern, records []map[string]any, measure string) float64 {
+	m := first(strings.TrimSpace(f.Measure), measure)
+	in, rest := splitMeasure(f, records, m)
+	if len(in) == 0 {
+		return 0
+	}
+	if len(rest) > 0 {
+		inMean, restMean := mean(in), mean(rest)
+		pooled := math.Sqrt((sliceVariance(in)+sliceVariance(rest))/2.0 + 1e-9)
+		eff := math.Abs(inMean-restMean) / pooled
+		if eff > 0.5 {
+			return math.Min(1.0, eff/3.0)
+		}
+		return 0
+	}
+	if len(in) >= 2 {
+		mid := len(in) / 2
+		firstM, secondM := mean(in[:mid]), mean(in[mid:])
+		sd := math.Sqrt(sliceVariance(in) + 1e-9)
+		eff := math.Abs(secondM-firstM) / sd
+		if eff > 0.5 {
+			return math.Min(1.0, eff/3.0)
+		}
+	}
+	return 0
 }
 
 func patternSliceKey(p Pattern) string {
@@ -946,9 +1256,12 @@ func PromoteDetectorVersion(vocab *model.PatternVocab, cand model.PatternDetecto
 		}
 	}
 
-	cand.ID = SanitizeDetectorID(cand.ID)
-	if !ValidDetectorID(cand.ID) {
-		cand.ID = SanitizeDetectorID(ids.New("det"))
+	cand.ID = strings.TrimSpace(cand.ID)
+	if !model.ValidDetectorID(cand.ID) {
+		cand.ID = model.SanitizeDetectorID(cand.ID)
+		if !model.ValidDetectorID(cand.ID) {
+			cand.ID = model.SanitizeDetectorID(ids.New("det"))
+		}
 	}
 	maxVer := 0
 	for _, v := range vocab.DetectorVersions {
@@ -1059,10 +1372,49 @@ func RestoreDetectorVersion(vocab *model.PatternVocab, id string, version int, n
 	return PromoteDetectorVersion(vocab, *found, restoreScore, now)
 }
 
-// ReevaluateActiveDetectors backtests every active steward-written detector
-// module on fresh records and retires any that lose holdout lift or emit
-// unsupported findings. Quiet periods (where the detector runs cleanly and
-// finds nothing on both train and holdout) do not retire a healthy detector.
+// EvaluateActiveDetector classifies how one already-active detector performs
+// on a new dataset without running candidate-only faithfulness checks.
+//   - ReevalSkip: dataset does not match this detector's tables/columns or cannot be split.
+//   - ReevalQuiet: holdout has no findings (quiet period or problem already ended).
+//   - ReevalKeep: holdout findings add positive combined lift over other active/built-in detectors.
+//   - ReevalRetire: holdout findings are unsupported by the data or redundant with other detectors.
+func EvaluateActiveDetector(ctx context.Context, det model.PatternDetector, d model.Domain, records []map[string]any, baselineScore float64) (ReevalOutcome, string) {
+	if len(records) < 6 {
+		return ReevalSkip, "too few records for re-evaluation"
+	}
+	split, _, err := strictDetectorHoldoutSplit(records, d)
+	if err != nil {
+		return ReevalSkip, err.Error()
+	}
+	holdoutRows := recordsToMaps(split.Holdout)
+	holdoutFindings, err := ExecuteDetectorModule(ctx, det, d, holdoutRows)
+	if err != nil {
+		// Dataset lacks this detector's table or column: skip rather than retiring.
+		return ReevalSkip, err.Error()
+	}
+	// Quiet holdout: whatever the training split showed (e.g. a problem that ended),
+	// emitting zero findings on a quiet holdout never means the detector got worse.
+	if len(holdoutFindings) == 0 {
+		return ReevalQuiet, "quiet holdout period"
+	}
+	measure := first(strings.TrimSpace(det.Metric), inferMeasure(Request{}, records, d.PatternVocab))
+	holdoutScore := scoreDetectorFindings(holdoutFindings, holdoutRows, measure)
+	if holdoutScore <= 0 {
+		return ReevalRetire, "holdout findings are unsupported or unselective"
+	}
+	existingFindings := currentDetectorFindings(ctx, d, holdoutRows, det.ID)
+	combinedBefore := scoreCombinedFindings(existingFindings, holdoutRows, measure)
+	combinedAfter := scoreCombinedFindings(append(append([]Pattern{}, existingFindings...), holdoutFindings...), holdoutRows, measure)
+	lift := combinedAfter - combinedBefore
+	if lift <= 1e-6 || (baselineScore > 0 && combinedBefore == 0 && holdoutScore <= baselineScore+1e-6) {
+		return ReevalRetire, "holdout findings add no lift beyond other active detectors"
+	}
+	return ReevalKeep, "holdout lift confirmed"
+}
+
+// ReevaluateActiveDetectors checks every active steward-written detector module
+// on fresh records using EvaluateActiveDetector and retires only those that
+// produce unsupported or redundant findings on the new holdout.
 func ReevaluateActiveDetectors(ctx context.Context, vocab *model.PatternVocab, d model.Domain, records []map[string]any, baselineScore float64, now string, skip ...map[string]bool) ([]string, error) {
 	if vocab == nil {
 		return nil, nil
@@ -1080,23 +1432,13 @@ func ReevaluateActiveDetectors(ctx context.Context, vocab *model.PatternVocab, d
 		if skipSet != nil && skipSet[det.ID] {
 			continue
 		}
-		res, err := BacktestDetectorModule(ctx, det, d, records, baselineScore, now)
-		if err != nil {
-			return retired, err
-		}
-		if res.Kept {
+		evalDomain := d
+		evalDomain.PatternVocab = *vocab
+		outcome, reason := EvaluateActiveDetector(ctx, det, evalDomain, records, baselineScore)
+		if outcome != ReevalRetire {
 			continue
 		}
-		// Quiet period: detector passed sandbox, faithfulness, and anti-leakage checks
-		// and simply found nothing on either split (e.g. no stockouts occurred).
-		if len(res.TrainFindings) == 0 && len(res.HoldoutFindings) == 0 &&
-			!strings.Contains(res.Reason, "faithfulness") &&
-			!strings.Contains(res.Reason, "anti-leakage") &&
-			!strings.Contains(res.Reason, "failed") &&
-			!strings.Contains(res.Reason, "refused") {
-			continue
-		}
-		if err := RetireDetector(vocab, det.ID, res.Reason); err != nil {
+		if err := RetireDetector(vocab, det.ID, reason); err != nil {
 			return retired, err
 		}
 		retired = append(retired, det.ID)

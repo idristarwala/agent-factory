@@ -49,21 +49,17 @@ func stewardRetailRecords(withOutage bool) []map[string]any {
 	return rows
 }
 
-// stewardRetailOverfitRecords has phantom inventory ONLY in the training half
-// (days 1..12) and normal sales in the holdout half (days 13..20), so an active
-// detector fires on train and fails on holdout (degraded -> retired).
-func stewardRetailOverfitRecords() []map[string]any {
+// stewardRetailUnsupportedRecords has S1, S2, S3 all at sales=0 on holdout
+// (no selectivity / zero holdout effect size) so a detector that flags every
+// store emits unsupported findings on holdout and is retired.
+func stewardRetailUnsupportedRecords() []map[string]any {
 	var rows []map[string]any
 	for day := 1; day <= 20; day++ {
 		ts := fmt.Sprintf("2026-01-%02d", day)
-		s1Sales := 12.0 + float64(day%2)
-		if day <= 14 {
-			s1Sales = 0.0
-		}
 		rows = append(rows,
-			map[string]any{"ts": ts, "store_id": "S1", "sales": s1Sales, "on_hand": 15.0},
-			map[string]any{"ts": ts, "store_id": "S2", "sales": 12.0 + float64(day%3), "on_hand": 15.0},
-			map[string]any{"ts": ts, "store_id": "S3", "sales": 11.0 + float64(day%2), "on_hand": 14.0},
+			map[string]any{"ts": ts, "store_id": "S1", "sales": 0.0, "on_hand": 15.0},
+			map[string]any{"ts": ts, "store_id": "S2", "sales": 0.0, "on_hand": 15.0},
+			map[string]any{"ts": ts, "store_id": "S3", "sales": 0.0, "on_hand": 14.0},
 		)
 	}
 	return rows
@@ -197,8 +193,8 @@ func TestStewardWritesBacktestsVersionsRetiresAndRestoresDetectors(t *testing.T)
 		t.Fatalf("expected quiet period not to retire detector, got %v", quietRetired)
 	}
 
-	// 5. Degraded / overfit data (fires in train, fails in holdout) retires detector.
-	_, retired, err := f.BacktestAndPromoteDetectors(context.Background(), built.DomainID, nil, stewardRetailOverfitRecords(), 0.0)
+	// 5. Unsupported/unselective holdout findings retire the detector.
+	_, retired, err := f.BacktestAndPromoteDetectors(context.Background(), built.DomainID, nil, stewardRetailUnsupportedRecords(), 0.0)
 	if err != nil {
 		t.Fatalf("BacktestAndPromoteDetectors retire pass: %v", err)
 	}
@@ -253,7 +249,8 @@ func TestDetectorToolRespectsHiddenColumnsAndSessionBudget(t *testing.T) {
 					Kind:      "sql",
 					Mechanism: "zero_run",
 					Metric:    "sales",
-					Code:      "SELECT store_id, COUNT(*) AS support FROM records WHERE sales <= 0.5 GROUP BY store_id",
+					GroupBy:   []string{"store_id", "email"},
+					Code:      "SELECT store_id, email, COUNT(*) AS support FROM records WHERE sales <= 0.5 GROUP BY store_id, email",
 				},
 			},
 		},
@@ -261,10 +258,10 @@ func TestDetectorToolRespectsHiddenColumnsAndSessionBudget(t *testing.T) {
 	if _, _, err := f.LoadDomainDefinitionFromAPI("", def, nil); err != nil {
 		t.Fatalf("LoadDomainDefinitionFromAPI: %v", err)
 	}
-	// Start an open investigation with hidden_columns=["secret_answer"] to store the dataset & hidden columns.
+	// Start an open investigation with hidden_columns=["secret_answer"] and PII in a visible column.
 	rows := []map[string]any{
-		{"ts": "2026-01-01", "store_id": "S1", "sales": 0.0, "secret_answer": "ORACLE_SECRET_42"},
-		{"ts": "2026-01-02", "store_id": "S2", "sales": 20.0, "secret_answer": "ORACLE_SECRET_99"},
+		{"ts": "2026-01-01", "store_id": "S1", "email": "alice@example.com", "sales": 0.0, "secret_answer": "ORACLE_SECRET_42"},
+		{"ts": "2026-01-02", "store_id": "S2", "email": "bob@example.com", "sales": 20.0, "secret_answer": "ORACLE_SECRET_99"},
 	}
 	_, _ = f.StartInvestigationContext(context.Background(), engine.InvestigationRequest{
 		DomainID:      "hidden-det",
@@ -287,7 +284,17 @@ func TestDetectorToolRespectsHiddenColumnsAndSessionBudget(t *testing.T) {
 		t.Fatalf("expected detector referencing hidden column secret_answer to fail")
 	}
 
-	// 2. Budget is enforced across detector calls (max 32 calls; 1 already charged above -> 31 more succeed, 33rd fails).
+	// 2. Personal data (email) returned by a detector MUST be masked by PromptResult.
+	gotMask, err := f.InvokeInvestigationToolForTest(context.Background(), c, d, "detector_safe_zero", nil)
+	if err != nil {
+		t.Fatalf("detector_safe_zero: %v", err)
+	}
+	encoded, _ := json.Marshal(gotMask)
+	if strings.Contains(string(encoded), "alice@example.com") {
+		t.Fatalf("expected PromptResult to mask personal email in detector output, got %s", string(encoded))
+	}
+
+	// 3. Budget is enforced across detector calls (max 32 calls).
 	hitBudget := false
 	for i := 0; i < 40; i++ {
 		if _, err := f.InvokeInvestigationToolForTest(context.Background(), c, d, "detector_safe_zero", nil); err != nil {

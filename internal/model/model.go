@@ -3,6 +3,7 @@ package model
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/checks"
 )
@@ -416,6 +417,53 @@ type DetectorScore struct {
 	EvaluatedAt   string  `json:"evaluated_at" yaml:"evaluated_at"`
 	Kept          bool    `json:"kept" yaml:"kept"`
 	Reason        string  `json:"reason,omitempty" yaml:"reason,omitempty"`
+}
+
+// MaxDetectorIDLen leaves room for the "detector_" tool prefix within the 64-char provider limit.
+const MaxDetectorIDLen = 55
+
+// ValidDetectorID reports whether id is a valid detector slug safe for tool names.
+func ValidDetectorID(id string) bool {
+	if len(id) == 0 || len(id) > MaxDetectorIDLen {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		alnum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if i == 0 && !alnum {
+			return false
+		}
+		if !alnum && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// SanitizeDetectorID turns an arbitrary detector id into a valid tool-safe slug.
+func SanitizeDetectorID(raw string) string {
+	raw = strings.ToLower(strings.TrimSpace(raw))
+	var b strings.Builder
+	prevSep := false
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		alnum := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+		if alnum {
+			b.WriteByte(c)
+			prevSep = false
+		} else if (c == '_' || c == '-' || c == ' ' || c == '.') && b.Len() > 0 && !prevSep {
+			b.WriteByte('_')
+			prevSep = true
+		}
+		if b.Len() >= MaxDetectorIDLen {
+			break
+		}
+	}
+	out := strings.Trim(b.String(), "_-")
+	if len(out) > MaxDetectorIDLen {
+		out = strings.TrimRight(out[:MaxDetectorIDLen], "_-")
+	}
+	return out
 }
 
 // PatternDetector is a domain-independent rule or versioned SQL/Starlark module

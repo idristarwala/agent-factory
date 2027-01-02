@@ -176,3 +176,31 @@ func (offlineProvider) Name() string { return "offline" }
 func (offlineProvider) Complete(context.Context, providers.Request) (providers.Response, error) {
 	return providers.Response{}, nil
 }
+
+func TestStewardSchemaStrictRequired(t *testing.T) {
+	var check func(path string, node map[string]any)
+	check = func(path string, node map[string]any) {
+		if node["type"] == "object" {
+			props, _ := node["properties"].(map[string]any)
+			reqSlice, _ := node["required"].([]any)
+			req := map[string]bool{}
+			for _, item := range reqSlice {
+				if s, ok := item.(string); ok {
+					req[s] = true
+				}
+			}
+			for key, child := range props {
+				if !req[key] {
+					t.Errorf("%s: property %q missing from required (strict mode requires all properties)", path, key)
+				}
+				if m, ok := child.(map[string]any); ok {
+					check(path+"."+key, m)
+				}
+			}
+		}
+		if items, ok := node["items"].(map[string]any); ok {
+			check(path+"[]", items)
+		}
+	}
+	check("root", stewardSchema())
+}
