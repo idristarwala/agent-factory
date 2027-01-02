@@ -14,6 +14,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/source"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
@@ -145,6 +146,17 @@ func (f *Factory) StartInvestigation(req InvestigationRequest) (model.Investigat
 }
 
 func (f *Factory) runInvestigation(ctx context.Context, id string, req InvestigationRequest) (model.InvestigationRun, error) {
+	finished := obs.InvestigationStarted()
+	run, err := f.investigate(ctx, id, req)
+	status := run.Status
+	if err != nil {
+		status = model.InvestigationFailed
+	}
+	finished(status, first(run.StopReason, "max_wall_time"))
+	return run, err
+}
+
+func (f *Factory) investigate(ctx context.Context, id string, req InvestigationRequest) (model.InvestigationRun, error) {
 	run, err := f.getInvestigation(id)
 	if err != nil {
 		return run, err

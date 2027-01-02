@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -12,6 +13,8 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
+
+	"github.com/idristarwala/agent-factory/internal/obs"
 )
 
 const (
@@ -178,7 +181,7 @@ func (o SQLReadOptions) withDefaults() SQLReadOptions {
 }
 
 // QuerySQL reads a consistent snapshot, auto-paging until MaxRows or completion.
-func QuerySQL(ctx context.Context, db *sql.DB, query string, args []any, opt SQLReadOptions) (SQLPage, error) {
+func QuerySQL(ctx context.Context, db *sql.DB, query string, args []any, opt SQLReadOptions) (page SQLPage, err error) {
 	opt = opt.withDefaults()
 	if err := ReadOnlySQL(query); err != nil {
 		return SQLPage{}, err
@@ -188,6 +191,11 @@ func QuerySQL(ctx context.Context, db *sql.DB, query string, args []any, opt SQL
 	}
 	ctx, cancel := context.WithTimeout(ctx, opt.Timeout)
 	defer cancel()
+	defer func() {
+		if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			obs.IncSandboxLimit(obs.SandboxSQL, obs.SandboxTimeout)
+		}
+	}()
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return SQLPage{}, err
@@ -224,6 +232,7 @@ func QuerySQL(ctx context.Context, db *sql.DB, query string, args []any, opt SQL
 			if bytes+len(raw) > opt.MaxBytes && len(out) > 0 {
 				truncated = true
 				warning = fmt.Sprintf("SQL source truncated at max_bytes=%d", opt.MaxBytes)
+				obs.IncSandboxLimit(obs.SandboxSQL, obs.SandboxMemory)
 				next = cursor
 				more = true
 				break
