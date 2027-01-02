@@ -239,6 +239,9 @@ func (h *fakeHost) GrantsFor(in BuildSwarmInput) []string {
 	return []string{"forecast_series"}
 }
 func (h *fakeHost) StewardTools([]string) []map[string]any { return nil }
+func (h *fakeHost) PackTools(context.Context, model.Domain) ([]map[string]any, error) {
+	return nil, nil
+}
 func (h *fakeHost) StewardDomain(in BuildSwarmInput, draft Draft, answers []string, fields []model.AnswerField) (*domains.Domain, error) {
 	if draft.Skill == "" {
 		return nil, fmt.Errorf("the design has no skill")

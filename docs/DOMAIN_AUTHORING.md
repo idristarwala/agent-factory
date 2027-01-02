@@ -155,7 +155,7 @@ Decide whether listings in one case are versions of the same product.
 
 ## Required limits
 
-`h_max`, `spending_limit` (B), and `expert_time_limit` (T) must be positive. To have no spending limit, leave out `spending_limit` and set `unlimited_spending: true`. A pack that extends one with a limit also sets `spending_limit: 0`. A missing or zero limit alone is an error. A domain needs either `allowed_answers` or `answer_fields`. `id`, `goal`, and `case_definition` must be present.
+`h_max`, `spending_limit` (B), and `expert_time_limit` (T) must be positive. To have no spending limit, leave out `spending_limit` and set `unlimited_spending: true`. A pack that extends one with a limit also sets `spending_limit: 0`. A missing or zero limit alone is an error. A domain needs either `allowed_answers` or `answer_fields`. `id`, `goal`, and `case_definition` must be present. A pack with `mode: investigation` needs only `id`, `goal`, a spending limit, and `SKILL.md`; see [Pattern-finding domains](#pattern-finding-domains).
 
 ## Load and validation flow
 
@@ -163,7 +163,7 @@ Decide whether listings in one case are versions of the same product.
 flowchart TB
   Dir["Domain folder"] --> Manifest["Read domain.yaml yml or json"]
   Manifest --> Extends["Resolve extends bases if declared"]
-  Extends --> Required["Require id goal case_definition and allowed_answers or answer_fields"]
+  Extends --> Required["Require id goal case_definition and allowed_answers or answer_fields, unless mode is investigation"]
   Required --> Limits["Require positive h_max spending_limit expert_time_limit"]
   Limits --> Skill["Read SKILL.md"]
   Skill --> Schema["Optional schema.json"]
@@ -728,6 +728,34 @@ Package shared checks and read-only HTTP/MCP tools in `addon.yaml` with `name`, 
 ## Pattern-finding domains
 
 A domain that looks for patterns across a dataset declares `pattern_vocab`, with its `slice_keys`, `mechanisms`, `time_fields`, `data_mappings`, `tasks`, `tools`, and generic `detectors`. The available detectors are `mean_shift`, `zero_run`, `threshold_cross`, `cluster_count`, `residual_bias`, `pelt_level`, `pelt_slope`, `pelt_seasonality`, `pelt_variance`, and `pelt_intermittency`. The task `forecasting` gives the agents the forecasting tools, and `tools` limits them to the ones it names. The task `investigation` marks a discovery domain. It may omit `allowed_answers`, `case_definition`, `h_max`, and `expert_time_limit`, and `tools` may name investigation tools such as `query_sql`, `run_script`, `compare_records`, `score_anomalies`, `detect_changepoints`, `discover_causal_graph`, `estimate_causal_effect`, `localize_multidim_rca`, `estimate_impact`, and the others listed in [Patterns and forecasting](patterns-and-forecasting.md#analysis-tools).
+
+A pack that only looks for patterns can be this short. `mode: investigation` does the same as the `investigation` task:
+
+```yaml
+id: grocery-discovery
+goal: Find what costs the stores money
+mode: investigation
+spending_limit: 25
+mcp:
+  - name: erp
+    transport: http
+    url: https://erp.example.com/mcp
+    read_only_tools: [stock_levels, open_orders]
+```
+
+Its `SKILL.md` reaches every discovery agent, up to 16,000 bytes. Use it to say what matters in this field of work.
+
+Discovery agents may call the MCP tools that you list as `read_only_tools`. When the pack names no agents, its single investigator gets all of them. Otherwise each agent gets the ones in its own `tools`. Any other MCP tool is refused during discovery, because it could change a live system. Changes go through [approved actions](CUSTOMIZING.md#connect-an-action-target). A tool on the `never` trust tier is not offered. A tool with the same name as a built-in one is shown as `server__tool`.
+
+To let the steward design the agents, load the pack and build on its id:
+
+```bash
+./agent-factory load-domain ./grocery-discovery
+./agent-factory build --domain grocery-discovery --mode investigation \
+  --goal "Find lost sales" --datasets tables.json
+```
+
+The steward can give the agents the pack's read-only MCP tools. The pack keeps its own goal, `SKILL.md`, limits, and governance, and it keeps the agents when you load it again.
 
 These domains receive the [analysis tools](patterns-and-forecasting.md#analysis-tools). In a forecasting domain, tell the agent in `SKILL.md` to call `forecast_series` and related tools for numbers. Examples are in [`benchmarks/phase13/domains`](../benchmarks/phase13/domains).
 

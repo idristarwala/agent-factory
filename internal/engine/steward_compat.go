@@ -209,6 +209,9 @@ func (h factoryStewardHost) ScoreDefinition(ctx context.Context, def *domains.Do
 	span.Set("agent_factory.cases.errors", score.Errors)
 	return score
 }
+func (h factoryStewardHost) PackTools(ctx context.Context, d model.Domain) ([]map[string]any, error) {
+	return h.f.packTools(ctx, d)
+}
 func (h factoryStewardHost) AdoptDefinition(in steward.BuildSwarmInput, def *domains.Domain, build model.SwarmBuild) (model.Domain, error) {
 	return h.f.adoptDefinition(in, def, build)
 }

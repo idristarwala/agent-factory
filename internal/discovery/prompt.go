@@ -317,7 +317,7 @@ How to find a cause:
 
 Return JSON with these keys. Leave out what you do not need.
 - "explore": up to %d queries, as [{"sql": "..."}] or [{"starlark": "..."}]. You see up to %d rows of each on the next turn.
-- "causes": as [{"id", "statement", "query"}]. id is the finding. statement replaces its text: one or two sentences on what is wrong, where, since when, and what causes it, with the numbers. query is the query you ran that shows the cause, exactly as you ran it. Give a cause only when the data shows it. When nothing in the data explains a finding, leave it as it is.
+- "causes": as [{"id", "cause", "query"}]. id is the finding. cause is one or two sentences on why it happens, with the numbers. It is added to the text of the finding, which stays as it is. query is the query you ran that shows the cause, exactly as you ran it. Give a cause only when the data shows it. When nothing in the data explains a finding, leave it as it is.
 - "findings": the problem the cause itself is, when it lies in another slice or another value than the finding, as [{"mechanism", "slice", "measure", "statement", "compare_with", "values"}]. The engine tests it like every other. compare_with is "past" or "others". values is {"sql": "..."} with one row for each slice value and day (or record), for every slice and not only yours, with the slice's columns, the date, and the value in a column named like measure.
 - "notes": what you know so far about the causes.
 

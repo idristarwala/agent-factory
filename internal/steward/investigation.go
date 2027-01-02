@@ -61,12 +61,37 @@ func (r *run) createInvestigation(ctx context.Context) error {
 	return nil
 }
 
+// cannotStaff says why a build may not design agents for a domain that exists. It
+// returns nothing when it may.
+func cannotStaff(d model.Domain, in BuildSwarmInput) string {
+	investigation := false
+	for _, task := range d.PatternVocab.Tasks {
+		investigation = investigation || strings.EqualFold(strings.TrimSpace(task), "investigation") || strings.EqualFold(strings.TrimSpace(task), "discovery")
+	}
+	if !in.Investigation() || !investigation {
+		return "domain " + d.ID + " already exists"
+	}
+	for _, agent := range d.Specialists {
+		if agent.CreatedBy != "steward" {
+			return "domain " + d.ID + " already exists and names its own agents"
+		}
+	}
+	if in.Governance != "" || in.UnlimitedSpending {
+		return "domain " + d.ID + " already exists and keeps its own governance and limits; change them on the domain"
+	}
+	return ""
+}
+
 func (r *run) adoptInvestigation() error {
 	d, err := r.host.AdoptDefinition(r.in, r.best, r.build)
 	if err != nil {
 		return err
 	}
 	r.build.DomainID, r.build.Status = d.ID, model.SwarmBuildReady
+	if r.pack != nil {
+		r.build.Reason = "agents designed for the investigation pack from the goal and the datasets, with no labeled cases"
+		return nil
+	}
 	r.build.Reason = "investigation domain built from the goal and the datasets, with no labeled cases"
 	return nil
 }

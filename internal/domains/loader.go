@@ -21,9 +21,12 @@ import (
 )
 
 type Domain struct {
-	ID                        string                      `json:"id" yaml:"id"`
-	Version                   string                      `json:"version" yaml:"version"`
-	Goal                      string                      `json:"goal" yaml:"goal"`
+	ID      string `json:"id" yaml:"id"`
+	Version string `json:"version" yaml:"version"`
+	Goal    string `json:"goal" yaml:"goal"`
+	// Mode is "investigation" for a pack whose agents explore datasets instead of
+	// answering cases. Such a pack needs no case_definition or answers.
+	Mode                      string                      `json:"mode,omitempty" yaml:"mode"`
 	CaseDefinition            string                      `json:"case_definition" yaml:"case_definition"`
 	AllowedAnswers            []string                    `json:"allowed_answers" yaml:"allowed_answers"`
 	AnswerFields              []model.AnswerField         `json:"answer_fields" yaml:"answer_fields"`
@@ -188,6 +191,9 @@ func (s MCPServer) Argv() []string {
 func ValidateDefinition(d *Domain) error {
 	if d == nil {
 		return fmt.Errorf("domain definition is required")
+	}
+	if err := validateMode(d); err != nil {
+		return err
 	}
 	if err := validateAnswerFields(d.AnswerFields); err != nil {
 		return err
@@ -513,6 +519,9 @@ func loadStandalone(pack *packFiles) (*Domain, error) {
 // validateLoaded is the one check every domain folder passes, with or without
 // extends. Call it after policies are applied.
 func validateLoaded(d *Domain) error {
+	if err := validateMode(d); err != nil {
+		return err
+	}
 	if d.ID == "" || d.Goal == "" || d.CaseDefinition == "" {
 		return fmt.Errorf("domain manifest is missing id, goal, or case_definition")
 	}

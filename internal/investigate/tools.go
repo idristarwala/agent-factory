@@ -108,6 +108,10 @@ type Session struct {
 	// Temperature and Seed fix the sampling, for runs that must be repeatable.
 	Temperature *float64
 	Seed        int64
+	// Guidance is the SKILL.md of the domain pack.
+	Guidance string
+	// Outside holds the MCP tools this agent may use. It is nil when there are none.
+	Outside OutsideTools
 }
 
 // Spend reserves cost before a model call and records the actual cost after.
@@ -128,14 +132,24 @@ func (s *Session) Call(ctx context.Context, name string, args map[string]any) (a
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := s.allow(name); err != nil {
-		return nil, err
+	outside := s.Outside != nil && !IsTool(name)
+	if !outside {
+		if err := s.allow(name); err != nil {
+			return nil, err
+		}
 	}
 	if err := s.Budget.Charge(); err != nil {
 		return nil, err
 	}
 	if args == nil {
 		args = map[string]any{}
+	}
+	if outside {
+		got, err := s.callOutside(ctx, name, args)
+		if err != nil {
+			return nil, err
+		}
+		return got, nil
 	}
 	lim := s.Limits.withDefaults()
 	var (

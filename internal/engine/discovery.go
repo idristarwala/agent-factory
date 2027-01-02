@@ -213,7 +213,8 @@ func (f *Factory) investigate(ctx context.Context, id string, req InvestigationR
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(req.MaxWallMS)*time.Millisecond)
 	defer cancel()
-	loop := &discovery.Loop{Host: factoryDiscoveryHost{f: f}, RetainCatalogs: true}
+	outside := f.loopOutsideTools(ctx, id, req)
+	loop := &discovery.Loop{Host: factoryDiscoveryHost{f: f, outside: outside}, RetainCatalogs: true}
 	ctx = context.WithValue(ctx, discoveryLoopKey{}, loop)
 	f.investMu.Lock()
 	if f.investLoops == nil {
@@ -255,6 +256,12 @@ func (f *Factory) investigate(ctx context.Context, id string, req InvestigationR
 	run.Warning = snap.Warning
 	if snap.Truncated {
 		run.Warning = strings.TrimSpace(snap.Warning + " pattern validation cannot treat truncated data as complete")
+	}
+
+	if outside != nil && !req.OpenEnded && (wantsSwarm(req) || run.Swarm) {
+		if err := outside.problem(); err != nil {
+			run.Warning = strings.TrimSpace(run.Warning + " MCP tools were unavailable: " + err.Error())
+		}
 	}
 
 	var timeFields []string

@@ -4645,6 +4645,7 @@
             "type": "object"
           },
           "domain_id": {
+            "description": "Name for the new domain. In an investigation build it may name a loaded investigation pack, which then gets the agents.",
             "type": "string"
           },
           "goal": {
