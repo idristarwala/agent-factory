@@ -7,8 +7,10 @@ Agent Factory assumes that models, evidence, and tool results can be wrong or ho
 - The server listens on `127.0.0.1:8765` unless you pass another `--addr`.
 - API callers send `Authorization: Bearer <token>`. Browsers sign in with `POST /api/auth/login` and receive a session cookie that lasts 12 hours and is `HttpOnly` and `SameSite=Strict`. It is also `Secure` over TLS.
 - Tokens and sessions are stored as SHA-256 hashes. Named tokens can be scoped, can expire, and can be revoked. A scoped token cannot create a broader one.
+- `POST /api/auth/login` binds the session to the token's tenant and scopes. A session cannot gain authority the token did not have, and it stays in that token's tenant. An empty credential is refused.
+- Named-token sign-in loads the actor and records last use in the token's tenant.
 - The server ignores any `actor_id` a caller claims and uses the signed-in identity.
-- Single sign-on through OIDC is optional. Groups must be mapped to roles explicitly, and an unmapped group never becomes `owner` or `policy`.
+- Single sign-on through OIDC is optional. Groups must be mapped to roles explicitly, and an unmapped group never becomes `owner` or `policy`. Each login replaces the IdP-mapped roles. A revoked group loses that role. Authorities granted outside the IdP stay.
 
 ## Roles and permissions
 
@@ -56,7 +58,8 @@ Files that HTTP callers load must be inside `AGENT_FACTORY_ALLOWED_ROOT`. When i
 ## Browser and webhook requests
 
 - Requests that change data are refused when they come from another site, unless its origin is in `AGENT_FACTORY_ALLOWED_ORIGINS`.
-- Webhooks must carry an HMAC-SHA256 signature and, by default, a signed timestamp. A repeated idempotency key returns the first run.
+- Webhooks must carry an HMAC-SHA256 signature and, by default, a signed timestamp. A repeated idempotency key returns the first run. The trigger id selects the tenant before the webhook is accepted.
+- `GET /metrics` requires operator authentication when credentials exist, and an owner-scoped token or full-authority session. The numbers cover the whole process, including every tenant.
 - Sign-in, webhooks, and routes that call models are rate limited.
 
 ## Secrets

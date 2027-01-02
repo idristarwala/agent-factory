@@ -3299,6 +3299,15 @@
           "name": {
             "type": "string"
           },
+          "oidc_authorities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "oidc_roles_recorded": {
+            "type": "boolean"
+          },
           "oidc_subject": {
             "type": "string"
           },
@@ -3312,7 +3321,8 @@
         "required": [
           "id",
           "name",
-          "authorities"
+          "authorities",
+          "oidc_roles_recorded"
         ],
         "type": "object"
       },

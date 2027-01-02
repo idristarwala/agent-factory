@@ -312,6 +312,9 @@ func (f *Factory) WithTenant(ctx context.Context) *Factory {
 	if f.Store != nil {
 		clone.Store = f.Store.For(ctx)
 	}
+	if local, ok := f.Streams.(*streams.Local); ok {
+		clone.Streams = local.For(ctx)
+	}
 	return &clone
 }
 
@@ -653,7 +656,7 @@ func (f *Factory) getLesson(id string) (model.Lesson, error) {
 
 func (f *Factory) RegisterPerson(p model.Person) error {
 	f.mu.Lock()
-	f.People[p.ID] = p
+	f.People[f.mapKey(p.ID)] = p
 	f.mu.Unlock()
 	return f.save("person", p.ID, p)
 }
@@ -663,20 +666,22 @@ func (f *Factory) RegisterSource(domainID string, src source.Source) {
 	if f.CustomSources == nil {
 		f.CustomSources = map[string]source.Source{}
 	}
-	f.CustomSources[domainID] = src
-	f.Sources[domainID] = source.Bind(src, f.Declaratives[domainID])
+	key := f.mapKey(domainID)
+	f.CustomSources[key] = src
+	f.Sources[key] = source.Bind(src, f.Declaratives[key])
 	f.mu.Unlock()
 }
 func (f *Factory) RegisterTarget(name string, t target.Target) {
 	f.mu.Lock()
-	f.Targets[name] = t
+	f.Targets[f.mapKey(name)] = t
 	f.mu.Unlock()
 }
 
 func (f *Factory) UnregisterTarget(name string) {
 	f.mu.Lock()
-	item := f.Targets[name]
-	delete(f.Targets, name)
+	key := f.mapKey(name)
+	item := f.Targets[key]
+	delete(f.Targets, key)
 	f.mu.Unlock()
 	closeTarget(item)
 }
@@ -685,7 +690,11 @@ func (f *Factory) ListTargetNames() []string {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	names := make([]string, 0, len(f.Targets))
-	for name := range f.Targets {
+	for key := range f.Targets {
+		if !f.ownsMapKey(key) {
+			continue
+		}
+		_, name := splitTenantMapKey(key)
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -695,24 +704,24 @@ func (f *Factory) ListTargetNames() []string {
 func (f *Factory) sourceFor(domainID string) source.Source {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
-	return f.Sources[domainID]
+	return f.Sources[f.mapKey(domainID)]
 }
 
 func (f *Factory) targetFor(name string) target.Target {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
-	return f.Targets[name]
+	return f.Targets[f.mapKey(name)]
 }
 
 func (f *Factory) loadedDomain(id string) LoadedDomain {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
-	return f.Domains[id]
+	return f.Domains[f.mapKey(id)]
 }
 
 func (f *Factory) person(id string) (model.Person, error) {
 	f.mu.RLock()
-	if p, ok := f.People[id]; ok {
+	if p, ok := f.People[f.mapKey(id)]; ok {
 		f.mu.RUnlock()
 		return p, nil
 	}
@@ -724,7 +733,7 @@ func (f *Factory) person(id string) (model.Person, error) {
 	p, err := decode[model.Person](raw)
 	if err == nil {
 		f.mu.Lock()
-		f.People[id] = p
+		f.People[f.mapKey(id)] = p
 		f.mu.Unlock()
 	}
 	return p, err
@@ -1304,7 +1313,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		return d, cfg, err
 	}
 	f.mu.Lock()
-	f.Domains[d.ID] = LoadedDomain{
+	f.Domains[f.mapKey(d.ID)] = LoadedDomain{
 		ID: loaded.ID, Version: loaded.Version, Hash: loaded.Hash, Skill: loaded.Skill, Rules: loaded.OfflineRules,
 		MCP: loaded.MCP, Dir: loaded.Dir, MaxToolSteps: loaded.MaxToolSteps, MaxTurns: loaded.MaxTurns,
 		MCPReadOnly: loaded.MCPReadOnly, MutatingTools: loaded.MutatingTools, ReadOnlyTools: loaded.ReadOnlyTools,

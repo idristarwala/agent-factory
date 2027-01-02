@@ -230,11 +230,11 @@ func (f *Factory) refreshDomainRuntime(d model.Domain) error {
 		return err
 	}
 	f.mcpMu.Lock()
-	if sess := f.mcpSess[d.ID]; sess != nil {
+	if sess := f.mcpSess[f.mapKey(d.ID)]; sess != nil {
 		for _, client := range sess.clients {
 			_ = client.Close()
 		}
-		delete(f.mcpSess, d.ID)
+		delete(f.mcpSess, f.mapKey(d.ID))
 	}
 	f.mcpMu.Unlock()
 	return f.connectDomainMCP(runtime)

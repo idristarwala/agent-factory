@@ -6,7 +6,7 @@ func generatedRouteDescriptors() []RouteDescriptor {
 	return []RouteDescriptor{
 		{Method: "GET", Path: "/healthz", ReadScope: "", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: true, Webhook: false},
 		{Method: "GET", Path: "/readyz", ReadScope: "", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: true, Webhook: false},
-		{Method: "GET", Path: "/metrics", ReadScope: "", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
+		{Method: "GET", Path: "/metrics", ReadScope: "owner", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "GET", Path: "/api/openapi.json", ReadScope: "", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: true, Webhook: false},
 		{Method: "GET", Path: "/api/v1/openapi.json", ReadScope: "", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: true, Webhook: false},
 		{Method: "POST", Path: "/api/auth/login", ReadScope: "", WriteScope: "", MinAuthority: "", RateLimitBucket: "login", ConfinedPathFields: nil, Public: true, Webhook: false},

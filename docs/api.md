@@ -13,10 +13,10 @@
 | --- | --- | --- |
 | GET | `/healthz` | Liveness |
 | GET | `/readyz` | Deep readiness: database, schema version, MCP health |
-| GET | `/metrics` | Prometheus scrape (`text/plain; version=0.0.4`); operator auth when credentials exist |
+| GET | `/metrics` | Prometheus scrape (`text/plain; version=0.0.4`); operator auth when credentials exist, and owner scope |
 | GET | `/api/v1/openapi.json` | Embedded OpenAPI 3.1 document covering every registered HTTP route |
 | GET | `/api/auth/oidc` | Public OIDC SSO configuration without secrets |
-| POST | `/api/auth/login` | Exchange an API token for an `HttpOnly` `SameSite=Strict` session cookie |
+| POST | `/api/auth/login` | Exchange an API token for an `HttpOnly` `SameSite=Strict` session cookie bound to that token's tenant and scopes |
 | GET | `/api/auth/me` | Authenticated principal and role |
 | POST | `/api/auth/logout` | End the session |
 | GET | `/api/auth/oidc/login` `/api/auth/oidc/callback` | Optional OIDC/SSO browser login mapped onto domain authorities |
