@@ -62,11 +62,11 @@ func (s *Session) Run(ctx context.Context, provider providers.Provider, question
 	turns := 0
 	var traced obs.Series
 	defer traced.End()
-	turns, begun, reached := maxInvestigationTurns, time.Now(), ""
+	maxTurns, begun, reached := maxInvestigationTurns, time.Now(), ""
 	if s.Own.Turns > 0 {
-		turns = s.Own.Turns
+		maxTurns = s.Own.Turns
 	}
-	for turn := 0; turn < turns; turn++ {
+	for turn := 0; turn < maxTurns; turn++ {
 		if err := ctx.Err(); err != nil {
 			return Result{Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, CostUSD: cost}, err
 		}
@@ -74,11 +74,6 @@ func (s *Session) Run(ctx context.Context, provider providers.Provider, question
 			if reached = s.Own.Reached(tokens, cost, time.Since(begun).Seconds()); reached != "" {
 				break
 			}
-		}
-		if s.Own.Turns > 0 && turn == turns-1 && turn > 0 {
-			// The last turn is for the report, or the agent's work would be lost.
-			tools = nil
-			messages = append(messages, providers.Message{Role: "user", Content: "This is your last turn. Do not call tools. Return JSON with the findings you have."})
 		}
 		ctx := traced.Next(ctx, "investigation.turn", obs.WithAttrs("agent_factory.turn", turn+1))
 		if s.Budget.WouldExceedTokens(2000) {
@@ -89,7 +84,11 @@ func (s *Session) Run(ctx context.Context, provider providers.Provider, question
 				return Result{Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, CostUSD: cost, Findings: findings}, err
 			}
 		}
-		if turn == maxInvestigationTurns-1 {
+		if turn == maxTurns-1 && turn > 0 {
+			// The last turn is for the report, or the agent's work would be lost.
+			if s.Own.Turns > 0 {
+				tools = nil
+			}
 			messages = append(messages, providers.Message{Role: "user", Content: lastTurnNotice})
 		}
 		resp, err := provider.Complete(ctx, providers.Request{
