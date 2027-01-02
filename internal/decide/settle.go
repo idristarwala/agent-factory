@@ -55,15 +55,13 @@ func (s *Service) SettleAnswer(caseID string) (model.Case, error) {
 			return c, err
 		}
 		reason := "the answer did not pass its checks"
+		var receipt model.ArbiterReceipt
 		if passed {
-			receipt, err := s.Host.ArbitrateAnswer(c, d, prop)
+			receipt, err = s.Host.ArbitrateAnswer(c, d, prop)
 			if err != nil {
 				return c, err
 			}
-			if receipt.Approved {
-				return s.acceptForAgent(c, d, prop, receipt)
-			}
-			if !receipt.Decided {
+			if !receipt.Approved && !receipt.Decided {
 				if receipt.Source == "model" {
 					// Work is tried again later. Until then the answer stays open.
 					return c, fmt.Errorf("the arbiter could not decide: %s", receipt.Reason)
@@ -72,8 +70,18 @@ func (s *Service) SettleAnswer(caseID string) (model.Case, error) {
 			}
 			reason = "the arbiter refused the answer: " + receipt.Reason
 		}
+		// The arbiter takes a while. Someone may have asked for a person since.
 		if c, err = s.Host.GetCase(caseID); err != nil || c.ProposalID != prop.ID || !c.Condition.Open() {
 			return c, err
+		}
+		if d, err = s.Host.GetDomain(c.DomainID); err != nil || governance.DomainGovernanceMode(d) != model.GovernanceAutonomous {
+			return c, err
+		}
+		if held, err := s.heldForPerson(c, d, prop); err != nil || held {
+			return c, err
+		}
+		if receipt.Approved {
+			return s.acceptForAgent(c, d, prop, receipt)
 		}
 		retried, _, err := s.retryAfterChecks(c, d, []string{reason}, checks.MaxRetries)
 		if err != nil {

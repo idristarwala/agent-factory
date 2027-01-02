@@ -283,3 +283,19 @@ func TestAnAutonomousCaseWithoutAnAnswerFailsInsteadOfWaiting(t *testing.T) {
 		t.Fatalf("condition=%s err=%v", got.Condition, err)
 	}
 }
+
+func TestAReviewerWhoClaimsTheCaseKeepsIt(t *testing.T) {
+	f, _, c := settleFixture(t, nil, nil)
+	if _, err := f.AdvanceCase(c.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.ArbiterProvider = &duringArbiter{arbiterFake: approving(), act: func() {
+		if _, err := f.ClaimCase(c.ID, "owner-1", "tab-1"); err != nil {
+			t.Error(err)
+		}
+	}}
+	got, err := f.AdvanceCase(c.ID)
+	if err != nil || got.Condition != model.CaseWaitingForPerson || got.DecisionID != "" {
+		t.Fatalf("condition=%s decision=%q err=%v", got.Condition, got.DecisionID, err)
+	}
+}
