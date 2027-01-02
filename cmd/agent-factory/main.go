@@ -190,6 +190,7 @@ commands:
   eval                 score a domain against labeled past cases [--domain ID] [--cases FILE] [--live]
   lessons              list stored lessons
   build --goal TEXT [--cases FILE] [--min-skill N] [--spending-limit USD] [--max-tokens N] [--ask-me] let the steward build and test the agents a goal needs
+  build --resume BUILD_ID --spending-limit USD   continue a stopped build; money already spent counts toward the new limit
   run --domain ID --cases FILE     answer new cases with a built domain
   feedback --case ID --answer ANSWER --words TEXT  correct a result; the reason can become a rule
   spending --domain ID      show what a domain spent, change its limit or have none

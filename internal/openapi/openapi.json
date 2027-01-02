@@ -4063,6 +4063,9 @@
           "baseline_rate": {
             "type": "number"
           },
+          "can_resume": {
+            "type": "boolean"
+          },
           "cost_usd": {
             "type": "number"
           },
