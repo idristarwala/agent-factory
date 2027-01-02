@@ -3,6 +3,7 @@ package evaluator
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -101,5 +102,40 @@ func TestPathsAreCleanedAndTamperingIsNamed(t *testing.T) {
 	}
 	if got := TamperError([]string{"grader.py", "checks.yaml"}).Error(); got != Tampered+": grader.py, checks.yaml" {
 		t.Errorf("error=%q", got)
+	}
+}
+
+func TestManifestSeesDeletedAndAddedFiles(t *testing.T) {
+	dir := t.TempDir()
+	kept, other := filepath.Join(dir, "kept.yaml"), filepath.Join(dir, "other.yaml")
+	for _, path := range []string{kept, other} {
+		if err := os.WriteFile(path, []byte("a: 1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	build := func(paths ...string) Manifest {
+		t.Helper()
+		got, err := BuildManifest(paths)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	one, both := build(kept, " "), build(kept, other)
+	if got := Diff(one, both); len(got) != 1 || got[0] != NormalizePath(other) {
+		t.Fatalf("added file: %v", got)
+	}
+	if err := os.Remove(other); err != nil {
+		t.Fatal(err)
+	}
+	changed := Diff(both, build(kept, other))
+	if len(changed) != 1 || changed[0] != NormalizePath(other) {
+		t.Fatalf("deleted file: %v", changed)
+	}
+	if err := TamperError(changed); !strings.Contains(err.Error(), Tampered) || !strings.Contains(err.Error(), "other.yaml") {
+		t.Fatalf("error %v", err)
+	}
+	if _, err := BuildManifest([]string{dir}); err == nil {
+		t.Fatal("a path that cannot be read as a file must fail")
 	}
 }
