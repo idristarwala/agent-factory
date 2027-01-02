@@ -31,7 +31,7 @@ func (f *Factory) RunPointInTimeBacktest(req PointInTimeRequest) (model.PointInT
 		return model.PointInTimeBacktest{}, err
 	}
 	policy := first(req.UnknownAvailability, first(d.UnknownAvailability, unknownAvailabilityExclude))
-	ctx := WithAsOf(liveContext(), req.AsOf, policy)
+	ctx := WithAsOf(f.gradedContext(), req.AsOf, policy)
 
 	cfg, err := f.getConfig(d.CurrentConfigurationID)
 	if err != nil {
@@ -154,7 +154,7 @@ func (f *Factory) GetPointInTimeBacktest(id string) (model.PointInTimeBacktest, 
 
 // ProbeAsOfSource lets tests attempt a source read under an as-of cutoff.
 func (f *Factory) ProbeAsOfSource(domainID, caseID, fact, asOf string) (model.EvidenceStatus, []map[string]any) {
-	ctx := WithAsOf(liveContext(), asOf, unknownAvailabilityExclude)
+	ctx := WithAsOf(f.gradedContext(), asOf, unknownAvailabilityExclude)
 	c, err := f.getCase(caseID)
 	if err != nil {
 		return model.EvidenceUnknown, currentAsOf(ctx).Blocked

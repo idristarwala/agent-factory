@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"context"
 	"fmt"
 	"strings"
 
@@ -95,7 +94,7 @@ func (r *Runner) RunColdVerifier(c model.Case, d model.Domain, prop model.Propos
 	return prop, nil
 }
 
-func (r *Runner) InspectCold(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, round int, lessons []string) (coldVerifierResult, error) {
+func (r *Runner) inspectCold(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, round int, lessons []string) (coldVerifierResult, error) {
 	provider := r.ColdVerifierProvider(d)
 	if provider.Name() == "offline" {
 		verdict := "confirm"
@@ -466,7 +465,7 @@ func (r *Runner) ReviewProposal(caseID string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	facts, err := r.host.SnapshotFacts(context.Background(), c.SnapshotID)
+	facts, err := r.host.SnapshotFacts(r.live(c.ID), c.SnapshotID)
 	if err != nil {
 		return nil, err
 	}
@@ -486,7 +485,7 @@ func (r *Runner) ReviewProposal(caseID string) (map[string]any, error) {
 	}, nil
 }
 
-func (r *Runner) InspectProposal(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, round int) (verifierResult, error) {
+func (r *Runner) inspectProposal(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, round int) (verifierResult, error) {
 	cfg := d.AdversarialVerifier
 	provider := r.VerifierProvider(d)
 	if provider.Name() == "offline" {

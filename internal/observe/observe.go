@@ -10,11 +10,11 @@ import (
 )
 
 func (s *Service) Observe(caseID string, names []string) (model.Snapshot, error) {
-	return s.observe(liveContext(), caseID, names, nil)
+	return s.observe(s.caseContext(caseID), caseID, names, nil)
 }
 
 func (s *Service) ObserveRecords(caseID string, records []InlineEvidence) (model.Snapshot, error) {
-	return s.observe(liveContext(), caseID, nil, records)
+	return s.observe(s.caseContext(caseID), caseID, nil, records)
 }
 
 // ObserveCase records a snapshot for a case.
@@ -150,7 +150,7 @@ func (s *Service) MutateSnapshot(snapshotID string, evidenceIDs []string) error 
 }
 
 func (s *Service) SnapshotFacts(snapshotID string) ([]model.Evidence, error) {
-	return s.snapshotFacts(liveContext(), snapshotID)
+	return s.snapshotFacts(s.caseContext(""), snapshotID)
 }
 
 // SnapshotFactsCtx returns snapshot evidence under ctx.

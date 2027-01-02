@@ -7,9 +7,21 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
-
-	"github.com/idristarwala/agent-factory/internal/obs"
+	"sync/atomic"
 )
+
+var onRedaction atomic.Pointer[func()]
+
+// OnRedaction sets what runs each time a secret is removed. internal/obs counts
+// them with it. This package stays free of that import, because obs redacts its
+// own spans.
+func OnRedaction(fn func()) { onRedaction.Store(&fn) }
+
+func count() {
+	if fn := onRedaction.Load(); fn != nil {
+		(*fn)()
+	}
+}
 
 var secretKeys = []string{
 	"password", "secret", "token", "api_key", "apikey",
@@ -58,7 +70,7 @@ func Text(text string) string {
 	}
 	out = redactRegistered(out)
 	if out != text {
-		obs.IncRedaction()
+		count()
 	}
 	return out
 }
@@ -207,7 +219,7 @@ func redactValue(v any) any {
 		for k, item := range t {
 			if looksSecretKey(k) && !emptyValue(item) {
 				if item != any("[redacted]") {
-					obs.IncRedaction()
+					count()
 				}
 				out[k] = "[redacted]"
 			} else {

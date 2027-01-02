@@ -26,6 +26,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/lessons"
 	"github.com/idristarwala/agent-factory/internal/mcp"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/observe"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/redact"
@@ -111,6 +112,11 @@ type Factory struct {
 	escalateMu         *sync.Mutex
 	caseEscalation     map[string]*EscalatingModel
 	webhooks           *webhookQueue
+	// traceCtx is the trace of the request or job that holds this copy.
+	traceCtx context.Context
+	// throwaway marks a copy with a store of its own, made to test a design or
+	// to score past cases. Its work belongs to the tenant that asked for it.
+	throwaway bool
 }
 
 const (
@@ -329,6 +335,9 @@ func (f *Factory) WithTenant(ctx context.Context) *Factory {
 	clone := *f
 	if f.Store != nil {
 		clone.Store = f.Store.For(ctx)
+	}
+	if obs.Traceparent(ctx) != "" {
+		clone.traceCtx = obs.Detach(ctx)
 	}
 	switch backend := f.Streams.(type) {
 	case *streams.Local:

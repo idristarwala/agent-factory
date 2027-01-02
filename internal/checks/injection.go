@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/idristarwala/agent-factory/internal/obs"
 )
 
 const (
@@ -100,7 +102,19 @@ func ScanInjection(text string) []InjectionHit {
 }
 
 // ApplyToolResultGuardrail runs Stage 1 and optional Stage 2 on a tool result.
+// A hit is an event on the span of the tool call.
 func ApplyToolResultGuardrail(ctx context.Context, cfg InjectionConfig, toolName, text string, judge InjectionJudge) InjectionVerdict {
+	verdict := applyToolResultGuardrail(ctx, cfg, toolName, text, judge)
+	if verdict.Triggered {
+		obs.SpanFrom(ctx).Event("guardrail.injection",
+			"agent_factory.guardrail.action", verdict.Action,
+			"agent_factory.guardrail.hits", len(verdict.Hits),
+			"agent_factory.guardrail.judge_enabled", cfg.Judge)
+	}
+	return verdict
+}
+
+func applyToolResultGuardrail(ctx context.Context, cfg InjectionConfig, toolName, text string, judge InjectionJudge) InjectionVerdict {
 	cfg = normalizeInjection(cfg)
 	verdict := InjectionVerdict{Action: cfg.Action, Output: text}
 	if !cfg.Enabled {

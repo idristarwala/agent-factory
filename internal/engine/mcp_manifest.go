@@ -272,7 +272,7 @@ func (f *Factory) TargetTools(name string) (publictarget.ManifestStatus, error) 
 	if err != nil {
 		return publictarget.ManifestStatus{}, err
 	}
-	return item.ToolManifest(context.Background())
+	return item.ToolManifest(f.baseContext())
 }
 
 // ApproveTargetTools approves the current tools of an MCP action target.
@@ -284,5 +284,5 @@ func (f *Factory) ApproveTargetTools(actorID, name, digest string) error {
 	if err != nil {
 		return err
 	}
-	return item.ApproveTools(context.Background(), actorID, digest)
+	return item.ApproveTools(f.baseContext(), actorID, digest)
 }

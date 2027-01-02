@@ -7,6 +7,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/investigate"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
@@ -213,7 +214,11 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 		}
 		spend.provider = provider
 		question := strings.TrimSpace(agent.Prompt + "\n" + first(req.Question, run.Question))
-		got, runErr := session.Run(ctx, provider, question, granted)
+		agentCtx, span := obs.Start(ctx, "invoke_agent "+agent.ID, obs.WithAttrs(
+			"gen_ai.operation.name", "invoke_agent", "gen_ai.agent.name", agent.ID))
+		got, runErr := session.Run(agentCtx, provider, question, granted)
+		span.Set("agent_factory.findings.count", len(got.Findings))
+		endStep(span, runErr)
 		transcript = append(transcript, transcriptMaps(got.Transcript)...)
 		tokens += got.Tokens
 		cost += got.CostUSD

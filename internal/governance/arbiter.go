@@ -137,17 +137,12 @@ func (s *Service) settleArbiterCall(d model.Domain, provider providers.Provider,
 	return s.store().SettleBudget(reservation, &cost)
 }
 
-func (s *Service) ArbitrateDestructive(ctx context.Context, c model.Case, d model.Domain, proposal destructiveProposal) error {
-	_, err := s.arbitrate(ctx, c, d, proposal)
-	return err
-}
-
 // ArbitrateDeferred asks the arbiter to answer a tool call that is paused for a
 // person. args are the arguments of the paused call, or nil when they could not
 // be loaded. Anything but a clear approval is a refusal, and every outcome leaves
 // a receipt.
 func (s *Service) ArbitrateDeferred(ctx context.Context, c model.Case, d model.Domain, pause model.DeferredToolRequest, args map[string]any) model.ArbiterReceipt {
-	receipt, err := s.arbitrate(ctx, c, d, destructiveProposal{
+	receipt, err := s.tracedArbitrate(ctx, c, d, destructiveProposal{
 		Subject: pause.ToolName, Kind: "deferred_approval", Target: pause.ToolName, Params: args, Pause: &pause,
 	})
 	if err != nil {
@@ -442,6 +437,7 @@ func (s *Service) finishArbiterReceipt(d model.Domain, receipt model.ArbiterRece
 	if receipt.CreatedAt == "" {
 		receipt.CreatedAt = s.clock().NowISO()
 	}
+	traceReceipt(s.arbiterSpan, receipt)
 	if err := s.save("arbiter_receipt", receipt.ID, receipt); err != nil {
 		receipt.Approved = false
 		receipt.Verdict = model.ArbiterVerdictReject

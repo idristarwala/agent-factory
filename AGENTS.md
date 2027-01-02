@@ -68,6 +68,7 @@ Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Nobody
 - Name Go files after the topic they implement. Do not name files after build waves or product versions. `scripts/check_agent_docs.py` enforces this.
 - Name pure-Go forecasting fallbacks `go-fallback`. Never report them as statsforecast, LightGBM, Chronos, or TimesFM.
 - Run `python3 scripts/check_agent_docs.py` after editing instruction files, and update `docs/agents/commands.md` when commands change.
+- Give every new agent step a trace span, and pass the caller's context to every call. `docs/agents/tracing.md` says how, and a test fails on a dropped context. Use OpenTelemetry only, with no vendor SDK.
 - Keep Mermaid diagrams in `docs/ARCHITECTURE.md` aligned with `internal/store/schema.go`, `internal/model/model.go`, and `internal/learning/learning.go`.
 - Open pull requests from branches in this repository. Merged branches are deleted automatically, and stale ones are swept weekly. `CONTRIBUTING.md` has the exact rules.
 
@@ -133,5 +134,6 @@ Hashed UI bundles are not committed. Git keeps `internal/webui/dist/placeholder.
 | Pattern discovery and findings | `docs/agents/discovery.md` |
 | Scoring, Prove It, forecasting, benchmarks | `docs/agents/evaluation.md` |
 | Workers, storage, streams, metrics | `docs/agents/operations.md` |
+| Traces, spans, scores on traces | `docs/agents/tracing.md` |
 
 Diagrams are in `docs/ARCHITECTURE.md`. Reasons behind design choices are in `DESIGN.md`. Release history is in `CHANGELOG.md`.

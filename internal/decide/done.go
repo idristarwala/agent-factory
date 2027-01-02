@@ -11,6 +11,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/done"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 )
 
 func (s *Service) resolveCaseCriteria(c model.Case, d model.Domain) *model.DoneCriteria {
@@ -211,7 +212,7 @@ func (s *Service) reopenCaseWork(c model.Case) error {
 		if err := s.Host.Store().PutTx(tx, "case", c.ID, c); err != nil {
 			return err
 		}
-		work := model.WorkItem{ID: ids.New("work"), CaseID: c.ID, Kind: "advance", Status: "ready", NextAttemptAt: now, CreatedAt: now}
+		work := model.WorkItem{ID: ids.New("work"), CaseID: c.ID, Kind: "advance", Status: "ready", NextAttemptAt: now, CreatedAt: now, Trace: obs.Traceparent(obs.CaseContext(c.ID))}
 		return s.Host.Store().EnqueueWork(tx, work)
 	})
 }

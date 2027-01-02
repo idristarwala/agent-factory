@@ -500,7 +500,7 @@ func (f *Factory) syncSettledMemory(d model.Domain) error {
 	cfgID := d.CurrentConfigurationID
 	if cfgID != "" {
 		if cfg, err := f.getConfig(cfgID); err == nil {
-			for _, lesson := range f.applicableLessons(liveContext(), cfg, "", nil) {
+			for _, lesson := range f.applicableLessons(f.domainContext(d.ID), cfg, "", nil) {
 				body := lesson.Statement
 				if lesson.Scope != nil {
 					body += "\nscope: " + fmt.Sprint(lesson.Scope)

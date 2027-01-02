@@ -42,7 +42,7 @@ func callLookup(t *testing.T, host *boundaryHost, args string) model.ToolTrace {
 	d := model.Domain{ID: "dom"}
 	host.seedCase(t, d, model.Case{ID: "c1", DomainID: "dom"})
 	tools := []RegisteredTool{{Name: "lookup", OriginalName: "lookup", ReadOnly: true}}
-	return New(host).ExecuteToolCall(liveContext(), model.Case{ID: "c1", DomainID: "dom"}, d, tools, providers.ToolCall{
+	return New(host).ExecuteToolCall(context.Background(), model.Case{ID: "c1", DomainID: "dom"}, d, tools, providers.ToolCall{
 		ID: "t1", Function: providers.ToolCallFunction{Name: "lookup", Arguments: args},
 	}, 1, nil, nil)
 }

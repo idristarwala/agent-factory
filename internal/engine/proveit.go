@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -88,6 +87,12 @@ type FDRTrial struct {
 	Errors           int     `json:"errors"`
 	HypothesesTried  int     `json:"hypotheses_tried"`
 	FDP              float64 `json:"false_discovery_proportion"`
+	// CaseIDs and InvestigationID name the work behind the trial. Its scores are
+	// written to the traces of that work.
+	CaseIDs         []string `json:"case_ids,omitempty"`
+	InvestigationID string   `json:"investigation_id,omitempty"`
+	TraceID         string   `json:"trace_id,omitempty"`
+	CostUSD         float64  `json:"cost_usd,omitempty"`
 }
 
 // FDRGateReport is the release-blocking false-discovery result.
@@ -214,7 +219,7 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 		zero := 0.0
 		req.Temperature = &zero
 	}
-	ctx, closeCatalogs := f.retainDiscoveryCatalogs(context.Background())
+	ctx, closeCatalogs := f.retainDiscoveryCatalogs(f.gradedContext())
 	defer closeCatalogs()
 	plan, candidates, err := f.RunDiscoverySpecialist(ctx, d, req, discovery, "all")
 	if err != nil {
@@ -706,7 +711,11 @@ func FrozenConfigHash(parts map[string]any) string {
 
 // RecordBaselineRun persists a baseline comparison.
 func (f *Factory) RecordBaselineRun(body map[string]any) (store.ProveItRun, error) {
-	return f.putProveIt(ProveItKindBaseline, asString(body["domain_id"]), asString(body["status"]), body)
+	run, err := f.putProveIt(ProveItKindBaseline, asString(body["domain_id"]), asString(body["status"]), body)
+	if err == nil {
+		f.traceBaseline(run)
+	}
+	return run, err
 }
 
 // ListBaselineRuns returns stored baseline comparisons.
@@ -906,6 +915,9 @@ func (f *Factory) RecordFDRGate(trials []FDRTrial) (FDRGateReport, store.ProveIt
 	}
 	body := map[string]any{"report": report, "trials": trials}
 	run, err := f.putProveIt(ProveItKindFDR, "", status, body)
+	if err == nil {
+		f.traceTrials(run, report, trials)
+	}
 	return report, run, err
 }
 

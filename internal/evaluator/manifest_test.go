@@ -86,3 +86,20 @@ func TestProtectedPathInEveryForm(t *testing.T) {
 		}
 	}
 }
+
+func TestPathsAreCleanedAndTamperingIsNamed(t *testing.T) {
+	for in, want := range map[string]string{"": "", "./a/b": "a/b", `a\b`: "a/b", "a/../b": "b"} {
+		if got := NormalizePath(in); got != want {
+			t.Errorf("NormalizePath(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if ProtectedPath("") || !ProtectedPath("score.py") {
+		t.Error("only evaluator files are protected")
+	}
+	if _, err := HashFile(t.TempDir() + "/missing"); err == nil {
+		t.Error("a missing file was hashed")
+	}
+	if got := TamperError([]string{"grader.py", "checks.yaml"}).Error(); got != Tampered+": grader.py, checks.yaml" {
+		t.Errorf("error=%q", got)
+	}
+}

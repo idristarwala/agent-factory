@@ -11,6 +11,9 @@ type Refused struct {
 
 func (e *Refused) Error() string { return e.Reason }
 
+// ErrorType names the error on a trace.
+func (e *Refused) ErrorType() string { return "refused" }
+
 func Refuse(reason string) error { return &Refused{Reason: reason} }
 
 func IsRefused(err error) bool {
@@ -23,6 +26,9 @@ type Conflict struct {
 }
 
 func (e *Conflict) Error() string { return e.Reason }
+
+// ErrorType names the error on a trace.
+func (e *Conflict) ErrorType() string { return "conflict" }
 
 func NewConflict(reason string) error { return &Conflict{Reason: reason} }
 
@@ -37,6 +43,9 @@ type Forbidden struct {
 
 func (e *Forbidden) Error() string { return e.Reason }
 
+// ErrorType names the error on a trace.
+func (e *Forbidden) ErrorType() string { return "forbidden" }
+
 func NewForbidden(reason string) error { return &Forbidden{Reason: reason} }
 
 func IsForbidden(err error) bool {
@@ -50,6 +59,9 @@ type NotFound struct {
 
 func (e *NotFound) Error() string { return e.Reason }
 
+// ErrorType names the error on a trace.
+func (e *NotFound) ErrorType() string { return "not_found" }
+
 func NewNotFound(reason string) error { return &NotFound{Reason: reason} }
 
 func IsNotFound(err error) bool {
@@ -62,6 +74,9 @@ type RateLimited struct {
 }
 
 func (e *RateLimited) Error() string { return e.Reason }
+
+// ErrorType names the error on a trace.
+func (e *RateLimited) ErrorType() string { return "rate_limit" }
 
 func NewRateLimited(reason string) error { return &RateLimited{Reason: reason} }
 

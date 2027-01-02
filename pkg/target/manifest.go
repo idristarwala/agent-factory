@@ -121,8 +121,8 @@ func (m *MCP) changedTools(current map[string]string) []string {
 }
 
 // checkTools refuses a change when a tool differs from what was approved.
-func (m *MCP) checkTools() error {
-	ctx, cancel := context.WithTimeout(context.Background(), clientTimeout(m.client))
+func (m *MCP) checkTools(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, clientTimeout(m.client))
 	defer cancel()
 	status, err := m.ToolManifest(ctx)
 	if err != nil {

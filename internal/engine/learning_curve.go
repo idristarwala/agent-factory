@@ -269,7 +269,7 @@ func (r *curveReplay) learnFrom(day int) ([]map[string]any, error) {
 	if (day+1)%curveMonthDays != 0 && day != r.holdEnd-1 {
 		return nil, nil
 	}
-	ctx := WithAsOf(liveContext(), c.factory.Clock.NowISO(), unknownAvailabilityExclude)
+	ctx := WithAsOf(c.factory.gradedContext(), c.factory.Clock.NowISO(), unknownAvailabilityExclude)
 	decisions := c.factory.applyLearningCurveApproval(ctx, c.domain.ID, "owner-1")
 	_, err = c.factory.MonitorConfirmedPatterns()
 	return decisions, err

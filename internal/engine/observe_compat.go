@@ -6,6 +6,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/observe"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/source"
@@ -48,6 +49,9 @@ func (h factoryObserveHost) GetInvestigation(id string) (model.InvestigationRun,
 	return h.f.getInvestigation(id)
 }
 func (h factoryObserveHost) SourceFor(domainID string) source.Source { return h.f.sourceFor(domainID) }
+func (h factoryObserveHost) CallContext(caseID string) context.Context {
+	return h.f.callContext(caseID)
+}
 func (h factoryObserveHost) LookupSourceAsOf(ctx context.Context, src source.Source, req source.Request) source.Lookup {
 	return h.f.lookupSourceAsOf(ctx, src, req)
 }
@@ -75,7 +79,7 @@ func (h factoryObserveHost) ResumeInvestigation(run model.InvestigationRun) {
 	req.Records = append([]map[string]any{}, run.IntakeRecords...)
 	req.Wait = true
 	go func() {
-		_, _ = h.f.runInvestigation(context.Background(), run.ID, req)
+		_, _ = h.f.runInvestigation(h.f.baseContext(), run.ID, req)
 	}()
 }
 
@@ -86,25 +90,29 @@ func (f *Factory) observeSvc() *observe.Service {
 }
 
 func (f *Factory) Admit(domainID, itemID string, related []string, kind string) (model.Case, error) {
-	return f.observeSvc().Admit(domainID, itemID, related, kind)
+	return f.AdmitCase(AdmitOptions{DomainID: domainID, ItemID: itemID, Related: related, Kind: kind})
 }
 func (f *Factory) AdmitCase(in AdmitOptions) (model.Case, error) {
-	return f.observeSvc().AdmitCase(in)
+	return f.admitCase(in)
 }
 func (f *Factory) Observe(caseID string, names []string) (model.Snapshot, error) {
-	return f.observeSvc().Observe(caseID, names)
+	return f.observe(f.live(caseID), caseID, names, nil)
 }
 func (f *Factory) ObserveRecords(caseID string, records []InlineEvidence) (model.Snapshot, error) {
-	return f.observeSvc().ObserveRecords(caseID, records)
+	return f.observe(f.live(caseID), caseID, nil, records)
 }
 func (f *Factory) observe(ctx context.Context, caseID string, names []string, records []InlineEvidence) (model.Snapshot, error) {
-	return f.observeSvc().ObserveCase(ctx, caseID, names, records)
+	return traced(f, caseID, "case.observe", func(span *obs.Span) (model.Snapshot, error) {
+		out, err := f.observeSvc().ObserveCase(obs.Rejoin(ctx, f.callContext(caseID)), caseID, names, records)
+		span.Set("agent_factory.evidence.count", len(out.EvidenceIDs))
+		return out, err
+	})
 }
 func (f *Factory) MutateSnapshot(snapshotID string, evidenceIDs []string) error {
 	return f.observeSvc().MutateSnapshot(snapshotID, evidenceIDs)
 }
 func (f *Factory) SnapshotFacts(snapshotID string) ([]model.Evidence, error) {
-	return f.observeSvc().SnapshotFacts(snapshotID)
+	return f.snapshotFacts(f.baseContext(), snapshotID)
 }
 func (f *Factory) snapshotFacts(ctx context.Context, snapshotID string) ([]model.Evidence, error) {
 	return f.observeSvc().SnapshotFactsCtx(ctx, snapshotID)
@@ -116,7 +124,9 @@ func (f *Factory) Cancel(caseID, reason string) (model.Case, error) {
 	return f.observeSvc().Cancel(caseID, reason)
 }
 func (f *Factory) Reopen(caseID, reason string) (model.Case, error) {
-	return f.observeSvc().Reopen(caseID, reason)
+	return traced(f, caseID, "case.reopen", func(span *obs.Span) (model.Case, error) {
+		return f.observeSvc().Reopen(caseID, reason)
+	})
 }
 func (f *Factory) ContradictWithEvidence(caseID, reason string) (model.Case, error) {
 	return f.observeSvc().ContradictWithEvidence(caseID, reason)
@@ -155,7 +165,9 @@ func (f *Factory) caseEvidenceMissing(ctx context.Context, c model.Case) (bool, 
 	return f.observeSvc().CaseEvidenceMissing(ctx, c)
 }
 func (f *Factory) RunTriage(req TriageRequest) (model.TriageRun, error) {
-	return f.observeSvc().RunTriage(req)
+	return traced(f, "", "triage.run", func(span *obs.Span) (model.TriageRun, error) {
+		return f.observeSvc().RunTriage(req)
+	})
 }
 func (f *Factory) GetTriageRun(id string) (model.TriageRun, error) {
 	return f.observeSvc().GetTriageRun(id)

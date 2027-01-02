@@ -78,7 +78,7 @@ func (h factoryLessonsHost) ListPatternReviews(domainID, status, since string, m
 	return out, nil
 }
 func (h factoryLessonsHost) ReplicateDiscoveryHoldout(plan discovery.DiscoveryQueryPlan, cand discovery.Pattern, holdout []map[string]any, d model.Domain, req lessons.InvestigationRequest) (bool, discovery.Pattern, error) {
-	return h.f.replicateDiscoveryHoldout(context.Background(), plan, cand, holdout, d, InvestigationRequest{GroupBy: req.GroupBy, Measures: req.Measures})
+	return h.f.replicateDiscoveryHoldout(h.f.gradedContext(), plan, cand, holdout, d, InvestigationRequest{GroupBy: req.GroupBy, Measures: req.Measures})
 }
 func (h factoryLessonsHost) ScoreRules(ctx context.Context, d model.Domain, rules []model.Lesson, cases []LabeledCase) model.SwarmScore {
 	return h.f.scoreRules(ctx, d, rules, cases)

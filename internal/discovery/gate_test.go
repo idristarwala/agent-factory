@@ -77,7 +77,7 @@ func TestDiscoveryClaimWithoutQueryIsTestedOnBothSplits(t *testing.T) {
 		t.Fatalf("the slice must carry measured statistics: %#v", hit)
 	}
 	replicate := func(cand Pattern, holdout []map[string]any) bool {
-		ok, _, err := f.ReplicateDiscoveryHoldout(CandidateQueryPlan(cand, []string{"store_id"}), cand, holdout, d, Request{})
+		ok, _, err := f.ReplicateDiscoveryHoldout(context.Background(), CandidateQueryPlan(cand, []string{"store_id"}), cand, holdout, d, Request{})
 		if err != nil {
 			t.Fatal(err)
 		}

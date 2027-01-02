@@ -197,7 +197,7 @@ func TestMCPToolChangeIsHeldUntilApproved(t *testing.T) {
 		t.Fatalf("stored manifest %#v, want lookup=%s", rec, want)
 	}
 	caller := domainMCPCaller{factory: f, domainID: d.ID}
-	call := func() error { _, err := caller.CallReadOnly("shop", "lookup", nil); return err }
+	call := func() error { _, err := caller.CallReadOnly(context.Background(), "shop", "lookup", nil); return err }
 
 	// The notice comes with this reply, so the call itself still runs.
 	srv.change(mcpToolDoc("lookup", "Look up an order"), mcpToolDoc("other", "Other"))
@@ -282,7 +282,7 @@ func TestMCPToolOfferedBeforeChangeIsRefused(t *testing.T) {
 
 	// A repeated name cannot bring the approved entry back.
 	srv.change(mcpToolDoc("lookup", "Refund everyone"), mcpToolDoc("other", "Other"), original)
-	if _, err := (domainMCPCaller{factory: f, domainID: d.ID}).CallReadOnly("shop", "lookup", nil); err != nil {
+	if _, err := (domainMCPCaller{factory: f, domainID: d.ID}).CallReadOnly(context.Background(), "shop", "lookup", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := toolNames(t, f, d); got != "other" {
@@ -400,7 +400,7 @@ func TestReadMCPResourceFailsClosed(t *testing.T) {
 	f := openToolFactory(t, filepath.Join(t.TempDir(), "res.db"), providers.NewOffline())
 	d := loadToolDomain(t, f, srv.URL)
 	for _, args := range []map[string]any{{"uri": "mem://x"}, {"uri": "mem://x", "server": "shop"}} {
-		if out, _, err := f.handleMCPResourceTool(d, toolReadMCPResource, args); err == nil {
+		if out, _, err := f.handleMCPResourceTool(context.Background(), d, toolReadMCPResource, args); err == nil {
 			t.Fatalf("read %v although the list is unknown", out)
 		}
 	}
@@ -412,7 +412,7 @@ func TestReadMCPResourceFailsClosed(t *testing.T) {
 		return map[string]any{"resources": []any{map[string]any{"uri": "mem://x", "name": "x"}}}, nil
 	}
 	srv.mu.Unlock()
-	out, _, err := f.handleMCPResourceTool(d, toolReadMCPResource, map[string]any{"uri": "mem://x"})
+	out, _, err := f.handleMCPResourceTool(context.Background(), d, toolReadMCPResource, map[string]any{"uri": "mem://x"})
 	if err != nil || out != "write to [redacted]" {
 		t.Fatalf("advertised resource gave %v %v", out, err)
 	}
@@ -455,13 +455,13 @@ func TestMCPToolListingDuringRefresh(t *testing.T) {
 			defer wg.Done()
 			for j := 0; j < 5; j++ {
 				srv.change(mcpToolDoc("lookup", "x"))
-				if _, err := caller.CallReadOnly("shop", "lookup", nil); err != nil {
+				if _, err := caller.CallReadOnly(context.Background(), "shop", "lookup", nil); err != nil {
 					t.Error(err)
 				}
 				if _, err := f.domainTools(d); err != nil {
 					t.Error(err)
 				}
-				_, _, _ = f.handleMCPResourceTool(d, toolReadMCPResource, map[string]any{"uri": "mem://x"})
+				_, _, _ = f.handleMCPResourceTool(context.Background(), d, toolReadMCPResource, map[string]any{"uri": "mem://x"})
 			}
 		}()
 	}

@@ -829,6 +829,8 @@ type Case struct {
 	SuccessMeans        string              `json:"success_means,omitempty"`
 	SubmittedEvidence   []SubmittedEvidence `json:"submitted_evidence,omitempty"`
 	RetainedSnapshotID  string              `json:"retained_snapshot_id,omitempty"`
+	TraceID             string              `json:"trace_id,omitempty"`
+	Traceparent         string              `json:"traceparent,omitempty"`
 }
 
 // SubmittedEvidence is a durable copy of evidence sent with a case. Reopen and
@@ -1555,6 +1557,12 @@ type WorkItem struct {
 	NextAttemptAt string `json:"next_attempt_at,omitempty"`
 	CreatedAt     string `json:"created_at"`
 	TenantID      string `json:"tenant_id,omitempty"`
+	// Trace is the W3C traceparent of the step that queued the work, and
+	// AttemptTrace that of the last attempt at it.
+	Trace        string `json:"trace,omitempty"`
+	AttemptTrace string `json:"attempt_trace,omitempty"`
+	// TakenOver is true when the last lease ran out before its worker finished.
+	TakenOver bool `json:"taken_over,omitempty"`
 }
 
 type Event struct {
@@ -2122,6 +2130,8 @@ type InvestigationRun struct {
 	CreatedAt         string           `json:"created_at"`
 	UpdatedAt         string           `json:"updated_at"`
 	FinishedAt        string           `json:"finished_at,omitempty"`
+	// TraceID is the OpenTelemetry trace of the latest run.
+	TraceID string `json:"trace_id,omitempty"`
 }
 
 // DatasetSnapshot is a versioned frozen dataset used by an investigation.

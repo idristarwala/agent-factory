@@ -109,6 +109,19 @@ export function CaseDetail({ detail, onClose, onTurn, onObserve, onOpenCase, que
       <p>
         Deep link: <a href={`/cases/${encodeURIComponent(caseId)}`}>{`/cases/${caseId}`}</a>
       </p>
+      {detail.trace_id ? (
+        <p>
+          Trace: <code>{String(detail.trace_id)}</code>
+          {detail.trace_url ? (
+            <>
+              {" "}
+              <a href={String(detail.trace_url)} target="_blank" rel="noreferrer">
+                Open trace
+              </a>
+            </>
+          ) : null}
+        </p>
+      ) : null}
       <ImageGallery images={detail.images as ImageEvidence[] | undefined} />
       <LineagePanel lineage={detail.lineage as LineageView | undefined} onOpenCase={onOpenCase} />
       {(detail.team_mode === "specialists" || (Array.isArray(detail.board) && detail.board.length > 0) || (Array.isArray(detail.roster) && detail.roster.length > 0)) && (

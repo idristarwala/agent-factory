@@ -12,6 +12,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/target"
 )
 
 const (
@@ -1094,7 +1095,7 @@ func (s *Service) CollectActionOutcomes(d model.Domain) (int, error) {
 		if tgt == nil {
 			continue
 		}
-		state, readErr := tgt.ReadState()
+		state, readErr := target.ReadState(s.Host.CallContext(action.CaseID), tgt)
 		if readErr != nil {
 			continue
 		}
@@ -1153,7 +1154,7 @@ func (s *Service) RecordActionBaseline(d model.Domain, action *model.Action) {
 	if tgt == nil {
 		return
 	}
-	state, err := tgt.ReadState()
+	state, err := target.ReadState(s.Host.CallContext(action.CaseID), tgt)
 	if err != nil {
 		return
 	}
