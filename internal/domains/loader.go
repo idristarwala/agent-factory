@@ -21,9 +21,12 @@ import (
 )
 
 type Domain struct {
-	ID                        string                      `json:"id" yaml:"id"`
-	Version                   string                      `json:"version" yaml:"version"`
-	Goal                      string                      `json:"goal" yaml:"goal"`
+	ID      string `json:"id" yaml:"id"`
+	Version string `json:"version" yaml:"version"`
+	Goal    string `json:"goal" yaml:"goal"`
+	// Mode is "investigation" for a pack whose agents explore datasets instead of
+	// answering cases. Such a pack needs no case_definition or answers.
+	Mode                      string                      `json:"mode,omitempty" yaml:"mode"`
 	CaseDefinition            string                      `json:"case_definition" yaml:"case_definition"`
 	AllowedAnswers            []string                    `json:"allowed_answers" yaml:"allowed_answers"`
 	AnswerFields              []model.AnswerField         `json:"answer_fields" yaml:"answer_fields"`
@@ -188,6 +191,9 @@ func ValidateDefinition(d *Domain) error {
 	if d == nil {
 		return fmt.Errorf("domain definition is required")
 	}
+	if err := validateMode(d); err != nil {
+		return err
+	}
 	if err := validateAnswerFields(d.AnswerFields); err != nil {
 		return err
 	}
@@ -253,6 +259,17 @@ func validateOutcomeAutonomy(d *Domain) error {
 		return nil
 	}
 	cfg := d.OutcomeAutonomy
+	if cfg.Enabled && cfg.Disabled {
+		return fmt.Errorf("outcome_autonomy cannot be both enabled and disabled")
+	}
+	for _, rail := range cfg.Guardrails {
+		if strings.TrimSpace(rail.Field) == "" || rail.HigherIsBetter == nil {
+			return fmt.Errorf("each outcome_autonomy guardrail needs a field and higher_is_better")
+		}
+		if rail.MaxDegrade < 0 {
+			return fmt.Errorf("outcome_autonomy guardrail max_degrade must be zero or positive")
+		}
+	}
 	if cfg.MinScoredOutcomes < 0 || cfg.DriftWindow < 0 || cfg.CanaryBlastRadius < 0 || cfg.ExpandedBlastRadius < 0 || cfg.CalibrationMinSamples < 0 {
 		return fmt.Errorf("outcome_autonomy counts must be zero or positive")
 	}
@@ -460,50 +477,10 @@ func loadStandalone(pack *packFiles) (*Domain, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Policies come first so that the limits they set are checked too.
+	applyPolicyLimits(manifest, pack.Policies)
 	FillInvestigationDefaults(manifest)
-	if manifest.ID == "" || manifest.Goal == "" || manifest.CaseDefinition == "" {
-		return nil, fmt.Errorf("domain manifest is missing id, goal, or case_definition")
-	}
-	if manifest.HMax <= 0 || manifest.ExpertTimeLimit <= 0 {
-		return nil, fmt.Errorf("harm limit h_max and expert time T must be positive")
-	}
-	if len(manifest.AllowedAnswers) == 0 && len(manifest.AnswerFields) == 0 && !investigationTask(manifest.PatternVocab.Tasks) {
-		return nil, fmt.Errorf("allowed_answers or answer_fields is required")
-	}
-	if err := validateAnswerFields(manifest.AnswerFields); err != nil {
-		return nil, err
-	}
-	if err := checks.ValidateAll(manifest.Checks); err != nil {
-		return nil, err
-	}
-	if err := validatePersonRequired(manifest.PersonRequired); err != nil {
-		return nil, err
-	}
-	if err := validatePersonRequiredFields(manifest.PersonRequired, manifest.AnswerFields); err != nil {
-		return nil, err
-	}
-	if err := validateSources(manifest.Sources); err != nil {
-		return nil, err
-	}
-	if err := validateMCPServers(manifest.MCP); err != nil {
-		return nil, err
-	}
-	if err := validateTaintPolicy(manifest); err != nil {
-		return nil, err
-	}
-	if err := validateWave2(manifest); err != nil {
-		return nil, err
-	}
-	if err := validateWave2Ops(manifest); err != nil {
-		return nil, err
-	}
-	if err := validatePipelineLinks(manifest); err != nil {
-		return nil, err
-	}
-	if err := validateCapabilities(manifest.Capabilities); err != nil {
-		return nil, err
-	}
-	if err := validateWaveV1(manifest); err != nil {
+	if err := validateLoaded(manifest); err != nil {
 		return nil, err
 	}
 	if !pack.HasSkill {
@@ -525,13 +502,6 @@ func loadStandalone(pack *packFiles) (*Domain, error) {
 	if pack.HasSchema {
 		manifest.Schema = pack.Schema
 	}
-	if pack.Policies != nil {
-		applyPolicyLimits(manifest, pack.Policies)
-	}
-	// policies.yaml may set the limit too.
-	if err := model.CheckSpending(manifest.SpendingLimit, manifest.UnlimitedSpending); err != nil {
-		return nil, err
-	}
 	if len(pack.Prompts) > 0 {
 		manifest.RolePrompts = pack.Prompts
 	}
@@ -542,8 +512,25 @@ func loadStandalone(pack *packFiles) (*Domain, error) {
 	return manifest, nil
 }
 
-func validateLoadedChecks(d *Domain) error {
-	return checks.ValidateAll(d.Checks)
+// validateLoaded is the one check every domain folder passes, with or without
+// extends. Call it after policies are applied.
+func validateLoaded(d *Domain) error {
+	if err := validateMode(d); err != nil {
+		return err
+	}
+	if d.ID == "" || d.Goal == "" || d.CaseDefinition == "" {
+		return fmt.Errorf("domain manifest is missing id, goal, or case_definition")
+	}
+	if !(d.HMax > 0) || !(d.ExpertTimeLimit > 0) {
+		return fmt.Errorf("harm limit h_max and expert time T must be positive")
+	}
+	if err := model.CheckSpending(d.SpendingLimit, d.UnlimitedSpending); err != nil {
+		return err
+	}
+	if len(d.AllowedAnswers) == 0 && len(d.AnswerFields) == 0 && !investigationTask(d.PatternVocab.Tasks) {
+		return fmt.Errorf("allowed_answers or answer_fields is required")
+	}
+	return ValidateDefinition(d)
 }
 
 func validateSources(raw []map[string]any) error {
@@ -849,11 +836,19 @@ func readManifest(dir string) (*Domain, error) {
 	return nil, fmt.Errorf("domain.yaml or domain.json is required in %s", dir)
 }
 
-func readOptional(dir string, names ...string) (map[string]any, error) {
-	for _, name := range names {
+// readPolicies reads every rules and policies file in a pack. Values in a
+// policies file win over the same value in a rules file, and offline rules from
+// both apply. A file that exists but cannot be used is an error, because a
+// dropped policy silently removes a limit.
+func readPolicies(dir string) (map[string]any, error) {
+	var merged map[string]any
+	for _, name := range []string{"rules.yaml", "rules.json", "policies.yaml", "policies.json"} {
 		raw, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
+		if os.IsNotExist(err) {
 			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 		var out map[string]any
 		if strings.HasSuffix(name, ".json") {
@@ -861,9 +856,52 @@ func readOptional(dir string, names ...string) (map[string]any, error) {
 		} else {
 			err = yaml.Unmarshal(raw, &out)
 		}
-		return out, err
+		if err == nil {
+			out = normalizeMap(out)
+			err = validatePolicies(out)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		if merged == nil {
+			merged = map[string]any{}
+		}
+		for key, value := range out {
+			if key == "offline_rules" {
+				value = append(asList(merged[key]), asList(value)...)
+			}
+			merged[key] = value
+		}
 	}
-	return nil, os.ErrNotExist
+	return merged, nil
+}
+
+// validatePolicies refuses a known policy whose value has the wrong type.
+func validatePolicies(policies map[string]any) error {
+	for _, key := range []string{"h_max", "spending_limit", "expert_time_limit"} {
+		if value, ok := policies[key]; ok {
+			if _, number := asFloat(value); !number {
+				return fmt.Errorf("%s must be a number", key)
+			}
+		}
+	}
+	if value, ok := policies["high_risk_requires_two_people"]; ok {
+		if _, flag := value.(bool); !flag {
+			return fmt.Errorf("high_risk_requires_two_people must be true or false")
+		}
+	}
+	if value, ok := policies["offline_rules"]; ok && value != nil {
+		rules, list := value.([]any)
+		if !list {
+			return fmt.Errorf("offline_rules must be a list")
+		}
+		for _, rule := range rules {
+			if _, object := rule.(map[string]any); !object {
+				return fmt.Errorf("offline_rules entries must be objects")
+			}
+		}
+	}
+	return nil
 }
 
 func hashDir(dir string) (string, error) {
@@ -974,7 +1012,8 @@ func validatePatternVocab(d *Domain) error {
 	}
 	for _, det := range d.PatternVocab.Detectors {
 		switch strings.TrimSpace(det.Rule) {
-		case "", "mean_shift", "zero_run", "threshold_cross", "cluster_count", "residual_bias":
+		case "", "mean_shift", "zero_run", "threshold_cross", "cluster_count", "residual_bias",
+			"pelt_level", "pelt_slope", "pelt_seasonality", "pelt_variance", "pelt_intermittency":
 		default:
 			return fmt.Errorf("pattern_vocab.detectors rule %s is not a generic detector", det.Rule)
 		}

@@ -58,15 +58,19 @@ func VerifyFinding(hit Pattern, records []map[string]any, plan DiscoveryQueryPla
 	} else {
 		add("faithfulness", true, "")
 	}
-	if ok, reason := confounderExplains(hit, records, measure, timeFields); !ok {
-		add("confounder", false, reason)
-	} else {
-		add("confounder", true, reason)
-	}
 	if ok, reason := dataQualityArtifact(hit, records, measure); !ok {
 		add("data_quality", false, reason)
 	} else {
 		add("data_quality", true, "")
+	}
+	if testedSeriesChange(hit) && changeKind(hit.Mechanism) == "swing" {
+		// The checks below compare averages, which a change in swings leaves alone.
+		return verdict
+	}
+	if ok, reason := confounderExplains(hit, records, measure, timeFields); !ok {
+		add("confounder", false, reason)
+	} else {
+		add("confounder", true, reason)
 	}
 	if ok, reason := outOfSampleStable(hit, records, measure, timeFields); !ok {
 		add("out_of_sample", false, reason)

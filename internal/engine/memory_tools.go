@@ -464,7 +464,7 @@ func (f *Factory) readMemoryFile(d model.Domain, p string) (string, *model.Memor
 				return "", nil, err
 			}
 		}
-		if page == nil {
+		if page == nil || page.DomainID != d.ID {
 			return "", nil, fmt.Errorf("memory path %s does not exist", p)
 		}
 		return page.Body, nil, nil
@@ -475,7 +475,7 @@ func (f *Factory) readMemoryFile(d model.Domain, p string) (string, *model.Memor
 		if err != nil {
 			return "", nil, err
 		}
-		if src == nil {
+		if src == nil || src.DomainID != d.ID {
 			return "", nil, fmt.Errorf("memory path %s does not exist", p)
 		}
 		return src.Content, nil, nil
@@ -500,7 +500,7 @@ func (f *Factory) syncSettledMemory(d model.Domain) error {
 	cfgID := d.CurrentConfigurationID
 	if cfgID != "" {
 		if cfg, err := f.getConfig(cfgID); err == nil {
-			for _, lesson := range f.applicableLessons(liveContext(), cfg, "", nil) {
+			for _, lesson := range f.applicableLessons(f.domainContext(d.ID), cfg, "", nil) {
 				body := lesson.Statement
 				if lesson.Scope != nil {
 					body += "\nscope: " + fmt.Sprint(lesson.Scope)
@@ -544,8 +544,9 @@ func (f *Factory) syncSettledMemory(d model.Domain) error {
 		}
 		antis, _ := f.Store.ListAntiPrecedents(d.ID)
 		var related []model.AntiPrecedent
+		antiHidden := f.memoryPathHidden(d.ID, antiPrecedentPath(c.ID))
 		for _, anti := range antis {
-			if anti.CaseID == c.ID {
+			if anti.CaseID == c.ID && !antiHidden {
 				related = append(related, anti)
 			}
 		}

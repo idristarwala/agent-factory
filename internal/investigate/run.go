@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/idristarwala/agent-factory/internal/discovery"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
@@ -37,10 +39,10 @@ func (s *Session) Run(ctx context.Context, provider providers.Provider, question
 		return Result{}, fmt.Errorf("question is required")
 	}
 	s.Granted = append([]string{}, granted...)
-	tools := grantedTools(granted)
+	tools := toolDefs(s.offeredTools())
 	var transcript []Call
 	messages := []providers.Message{
-		{Role: "system", Content: investigationSystemPrompt(schemaOf(s.Data))},
+		{Role: "system", Content: discovery.WithGuidance(investigationSystemPrompt(schemaOf(s.Data)), s.Guidance)},
 		{Role: "user", Content: question},
 	}
 	var findings []map[string]any
@@ -49,10 +51,13 @@ func (s *Session) Run(ctx context.Context, provider providers.Provider, question
 	answered := false
 	readable := false
 	retried := false
+	var traced obs.Series
+	defer traced.End()
 	for turn := 0; turn < maxInvestigationTurns; turn++ {
 		if err := ctx.Err(); err != nil {
 			return Result{Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, CostUSD: cost}, err
 		}
+		ctx := traced.Next(ctx, "investigation.turn", obs.WithAttrs("agent_factory.turn", turn+1))
 		if s.Budget.WouldExceedTokens(2000) {
 			return Result{Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, CostUSD: cost, Findings: findings}, fmt.Errorf("investigation token budget exhausted")
 		}
@@ -106,14 +111,19 @@ func (s *Session) Run(ctx context.Context, provider providers.Provider, question
 			if strings.TrimSpace(call.Function.Arguments) != "" {
 				_ = json.Unmarshal([]byte(call.Function.Arguments), &args)
 			}
-			raw, callErr := s.Call(ctx, call.Function.Name, args)
+			raw, callErr := s.tracedCall(ctx, call.Function.Name, args)
 			shown := PromptResult(raw)
 			entry := Call{Tool: call.Function.Name, Args: args, Result: shown}
 			if callErr != nil {
 				entry.Error = callErr.Error()
+			} else if got, outside := raw.(OutsideResult); outside {
+				entry.Result, entry.Untrusted = got.Text, true
+				if got.Failed {
+					entry.Result, entry.Error = nil, got.Text
+				}
 			}
 			transcript = append(transcript, entry)
-			payload, _ := json.Marshal(map[string]any{"result": shown, "error": entry.Error})
+			payload, _ := json.Marshal(forPrompt(raw, shown, entry.Error))
 			messages = append(messages, providers.Message{Role: "tool", Content: string(payload), ToolCallID: call.ID, Name: call.Function.Name})
 		}
 	}
@@ -137,16 +147,27 @@ func (s *Session) Run(ctx context.Context, provider providers.Provider, question
 	return result, nil
 }
 
-func grantedTools(granted []string) []providers.ToolDef {
+// offeredTools are the built-in tools the agent was granted, then its MCP tools.
+func (s *Session) offeredTools() []Tool {
 	allow := map[string]bool{ToolListTables: true}
-	for _, name := range granted {
+	for _, name := range s.Granted {
 		allow[name] = true
 	}
-	var out []providers.ToolDef
+	var out []Tool
 	for _, tool := range Tools() {
-		if !allow[tool.Name] {
-			continue
+		if allow[tool.Name] {
+			out = append(out, tool)
 		}
+	}
+	if s.Outside != nil {
+		out = append(out, s.Outside.Tools()...)
+	}
+	return out
+}
+
+func toolDefs(tools []Tool) []providers.ToolDef {
+	out := make([]providers.ToolDef, 0, len(tools))
+	for _, tool := range tools {
 		out = append(out, providers.ToolDef{Type: "function", Function: providers.ToolFunction{Name: tool.Name, Description: tool.Description, Parameters: tool.InputSchema}})
 	}
 	return out

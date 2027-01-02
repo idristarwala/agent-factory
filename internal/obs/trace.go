@@ -1,201 +1,263 @@
 package obs
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
+
+	"github.com/idristarwala/agent-factory/internal/redact"
 )
 
-const traceparentHeader = "traceparent"
+const (
+	traceparentHeader = "traceparent"
+	tracestateHeader  = "tracestate"
+	baggageHeader     = "baggage"
+	tracerName        = "github.com/idristarwala/agent-factory"
+)
 
-// Span is one in-process OpenTelemetry span.
+// Span kinds, so callers need no OpenTelemetry import.
+const (
+	KindInternal = trace.SpanKindInternal
+	KindServer   = trace.SpanKindServer
+	KindClient   = trace.SpanKindClient
+	KindProducer = trace.SpanKindProducer
+	KindConsumer = trace.SpanKindConsumer
+)
+
+// Span is one OpenTelemetry span. A nil Span is safe to use.
 type Span struct {
 	TraceID      string
 	SpanID       string
 	ParentSpanID string
-	Name         string
-	Kind         int
-	Start        time.Time
-	EndedAt      time.Time
-	Attrs        map[string]string
-	ended        bool
-	mu           sync.Mutex
+
+	name  string
+	otel  trace.Span
+	once  sync.Once
+	onEnd func()
 }
 
-type tracerConfig struct {
-	disabled bool
-	endpoint string
-	service  string
-	headers  map[string]string
-	maxQueue int
-	client   *http.Client
+type startConfig struct {
+	kind  trace.SpanKind
+	links []trace.Link
+	attrs []any
 }
 
-const defaultOTLPQueueSize = 2048
+// StartOption changes how a span starts.
+type StartOption func(*startConfig)
 
-var (
-	traceMu     sync.Mutex
-	traceCfg    tracerConfig
-	exportQueue []*Span
-	exportOnce  sync.Once
-	droppedSpan int
-)
-
-func init() {
-	ConfigureFromEnv()
+// WithKind sets the span kind. Spans are internal by default.
+func WithKind(kind trace.SpanKind) StartOption {
+	return func(c *startConfig) { c.kind = kind }
 }
 
-// ConfigureFromEnv reads OTEL_* settings. Tracing stays no-op unless an OTLP
-// endpoint is set and OTEL_SDK_DISABLED is not true. Spans and W3C headers
-// still propagate in no-op mode.
-func ConfigureFromEnv() {
-	traceMu.Lock()
-	defer traceMu.Unlock()
-	traceCfg.disabled = strings.EqualFold(strings.TrimSpace(os.Getenv("OTEL_SDK_DISABLED")), "true")
-	endpoint := strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"))
-	if endpoint == "" {
-		endpoint = strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"))
+// WithLink joins the span to other work that caused it, such as the request
+// that queued a job. It accepts a W3C traceparent, and ignores an invalid one.
+func WithLink(traceparent, reason string) StartOption {
+	return func(c *startConfig) {
+		sc := spanContextOf(traceparent, "")
+		if !sc.IsValid() {
+			return
+		}
+		c.links = append(c.links, trace.Link{SpanContext: sc, Attributes: []attribute.KeyValue{attribute.String("agent_factory.link.reason", reason)}})
 	}
-	if endpoint != "" && !strings.Contains(endpoint, "/v1/traces") {
-		endpoint = strings.TrimRight(endpoint, "/") + "/v1/traces"
+}
+
+// WithAttrs sets attributes at the start, as alternating keys and values.
+func WithAttrs(pairs ...any) StartOption {
+	return func(c *startConfig) { c.attrs = append(c.attrs, pairs...) }
+}
+
+// Start begins a span as a child of any span already in ctx.
+func Start(ctx context.Context, name string, opts ...StartOption) (context.Context, *Span) {
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	traceCfg.endpoint = endpoint
-	traceCfg.service = strings.TrimSpace(os.Getenv("OTEL_SERVICE_NAME"))
-	if traceCfg.service == "" {
-		traceCfg.service = "agent-factory"
+	cfg := startConfig{kind: trace.SpanKindInternal}
+	for _, opt := range opts {
+		opt(&cfg)
 	}
-	if traceCfg.client == nil {
-		traceCfg.client = &http.Client{Timeout: 5 * time.Second}
-	}
-	traceCfg.headers = parseOTLPHeaders(os.Getenv("OTEL_EXPORTER_OTLP_TRACES_HEADERS"))
-	if len(traceCfg.headers) == 0 {
-		traceCfg.headers = parseOTLPHeaders(os.Getenv("OTEL_EXPORTER_OTLP_HEADERS"))
-	}
-	traceCfg.maxQueue = defaultOTLPQueueSize
-	if raw := strings.TrimSpace(os.Getenv("OTEL_BSP_MAX_QUEUE_SIZE")); raw != "" {
-		if n, err := parsePositiveInt(raw); err == nil {
-			traceCfg.maxQueue = n
+	parent := trace.SpanContextFromContext(ctx)
+	attrs := contextAttributes(ctx)
+	for i := 0; i+1 < len(cfg.attrs); i += 2 {
+		if kv, ok := attributeOf(fmt.Sprint(cfg.attrs[i]), cfg.attrs[i+1]); ok {
+			attrs = append(attrs, kv)
 		}
 	}
+	ctx, started := currentTracer().Start(ctx, name, trace.WithSpanKind(cfg.kind), trace.WithLinks(cfg.links...), trace.WithAttributes(attrs...))
+	sc := started.SpanContext()
+	span := &Span{TraceID: sc.TraceID().String(), SpanID: sc.SpanID().String(), name: name, otel: started}
+	if parent.IsValid() {
+		span.ParentSpanID = parent.SpanID().String()
+	}
+	return context.WithValue(ctx, spanKey, span), span
 }
 
-func parsePositiveInt(raw string) (int, error) {
-	n := 0
-	for _, r := range raw {
-		if r < '0' || r > '9' {
-			return 0, fmt.Errorf("invalid integer")
-		}
-		n = n*10 + int(r-'0')
-	}
-	if n <= 0 {
-		return 0, fmt.Errorf("invalid integer")
-	}
-	return n, nil
-}
-
-func parseOTLPHeaders(raw string) map[string]string {
-	out := map[string]string{}
-	for _, part := range strings.Split(raw, ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		key, value, ok := strings.Cut(part, "=")
-		if !ok {
-			continue
-		}
-		key = strings.TrimSpace(key)
-		value = strings.TrimSpace(value)
-		if key != "" {
-			out[key] = value
+func contextAttributes(ctx context.Context) []attribute.KeyValue {
+	var out []attribute.KeyValue
+	for _, item := range []struct{ key, value string }{
+		{attrRequestID, RequestID(ctx)}, {attrCaseID, CaseID(ctx)}, {attrWorkID, WorkID(ctx)},
+		{attrTenant, Tenant(ctx)}, {attrDomain, Domain(ctx)},
+	} {
+		if item.value != "" {
+			out = append(out, attribute.String(item.key, item.value))
 		}
 	}
 	return out
 }
 
-// DroppedSpans reports how many spans were discarded because the ring buffer was full.
-func DroppedSpans() int {
-	traceMu.Lock()
-	defer traceMu.Unlock()
-	return droppedSpan
+func attributeOf(key string, value any) (attribute.KeyValue, bool) {
+	if key == "" || value == nil {
+		return attribute.KeyValue{}, false
+	}
+	switch v := value.(type) {
+	case string:
+		return attribute.String(key, v), true
+	case bool:
+		return attribute.Bool(key, v), true
+	case int:
+		return attribute.Int(key, v), true
+	case int64:
+		return attribute.Int64(key, v), true
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return attribute.KeyValue{}, false
+		}
+		return attribute.Float64(key, v), true
+	case []string:
+		return attribute.StringSlice(key, v), true
+	case time.Duration:
+		return attribute.Float64(key, v.Seconds()), true
+	default:
+		return attribute.String(key, fmt.Sprint(v)), true
+	}
 }
 
-func exporterEnabled() bool {
-	traceMu.Lock()
-	defer traceMu.Unlock()
-	return !traceCfg.disabled && traceCfg.endpoint != ""
-}
-
-// Start begins a span as a child of any span already in ctx.
-func Start(ctx context.Context, name string) (context.Context, *Span) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	parent := SpanFrom(ctx)
-	span := &Span{
-		TraceID: newTraceID(),
-		SpanID:  newSpanID(),
-		Name:    name,
-		Kind:    1,
-		Start:   time.Now().UTC(),
-		Attrs:   map[string]string{},
-	}
-	if parent != nil && parent.TraceID != "" {
-		span.TraceID = parent.TraceID
-		span.ParentSpanID = parent.SpanID
-	} else if extracted := extractedTrace(ctx); extracted.TraceID != "" {
-		span.TraceID = extracted.TraceID
-		span.ParentSpanID = extracted.SpanID
-	}
-	if id := RequestID(ctx); id != "" {
-		span.Attrs["request_id"] = id
-	}
-	if id := CaseID(ctx); id != "" {
-		span.Attrs["case_id"] = id
-	}
-	if id := WorkID(ctx); id != "" {
-		span.Attrs["work_id"] = id
-	}
-	return context.WithValue(ctx, spanKey, span), span
-}
-
-func (s *Span) Set(key, value string) {
-	if s == nil || key == "" {
+// Set records an attribute. Numbers and booleans keep their type.
+func (s *Span) Set(key string, value any) {
+	if s == nil || s.otel == nil {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.Attrs == nil {
-		s.Attrs = map[string]string{}
+	if kv, ok := attributeOf(key, value); ok {
+		s.otel.SetAttributes(kv)
 	}
-	s.Attrs[key] = value
 }
 
-func (s *Span) End() {
+// Name is the span's name.
+func (s *Span) Name() string {
 	if s == nil {
-		return
+		return ""
 	}
-	s.mu.Lock()
-	if s.ended {
-		s.mu.Unlock()
-		return
-	}
-	s.ended = true
-	s.EndedAt = time.Now().UTC()
-	s.mu.Unlock()
-	if exporterEnabled() {
-		enqueue(s)
+	return s.name
+}
+
+// SetName renames the span.
+func (s *Span) SetName(name string) {
+	if s != nil && s.otel != nil && name != "" {
+		s.name = name
+		s.otel.SetName(name)
 	}
 }
 
+// Event records something that happened during the span, with alternating
+// keys and values.
+func (s *Span) Event(name string, pairs ...any) {
+	if s == nil || s.otel == nil {
+		return
+	}
+	var attrs []attribute.KeyValue
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if kv, ok := attributeOf(fmt.Sprint(pairs[i]), pairs[i+1]); ok {
+			attrs = append(attrs, kv)
+		}
+	}
+	s.otel.AddEvent(name, trace.WithAttributes(attrs...))
+}
+
+// Link joins a running span to other work by its W3C traceparent.
+func (s *Span) Link(traceparent, reason string) {
+	if s == nil || s.otel == nil {
+		return
+	}
+	if sc := spanContextOf(traceparent, ""); sc.IsValid() {
+		s.otel.AddLink(trace.Link{SpanContext: sc, Attributes: []attribute.KeyValue{attribute.String("agent_factory.link.reason", reason)}})
+	}
+}
+
+// Fail marks the span as an error. errorType is a short, fixed word such as
+// "timeout", and message may hold detail. Both are redacted before export.
+func (s *Span) Fail(errorType, message string) {
+	if s == nil || s.otel == nil {
+		return
+	}
+	if errorType == "" {
+		errorType = "_OTHER"
+	}
+	s.otel.SetAttributes(attribute.String("error.type", errorType))
+	s.otel.SetStatus(codes.Error, message)
+}
+
+// FailErr marks the span as an error when err is not nil.
+func (s *Span) FailErr(err error) {
+	if err == nil {
+		return
+	}
+	kind := "_OTHER"
+	var typed interface{ ErrorType() string }
+	switch {
+	case errors.As(err, &typed):
+		kind = typed.ErrorType()
+	case errors.Is(err, context.DeadlineExceeded):
+		kind = "timeout"
+	case errors.Is(err, context.Canceled):
+		kind = "cancelled"
+	}
+	s.Fail(kind, err.Error())
+}
+
+// End finishes the span. Later calls do nothing.
+func (s *Span) End() {
+	if s == nil || s.otel == nil {
+		return
+	}
+	s.once.Do(func() {
+		if s.onEnd != nil {
+			s.onEnd()
+		}
+		s.otel.End()
+	})
+}
+
+// Trace returns the trace ID of the span, or "" for no span.
+func (s *Span) Trace() string {
+	if s == nil {
+		return ""
+	}
+	return s.TraceID
+}
+
+// Traceparent is the span's W3C traceparent, with its real sampling flag.
+func (s *Span) Traceparent() string {
+	if s == nil || s.otel == nil {
+		return ""
+	}
+	return traceparentOf(s.otel.SpanContext())
+}
+
+// SpanFrom returns the span in ctx, or nil.
 func SpanFrom(ctx context.Context) *Span {
 	if ctx == nil {
 		return nil
@@ -204,22 +266,29 @@ func SpanFrom(ctx context.Context) *Span {
 	return span
 }
 
-type extracted struct {
-	TraceID string
-	SpanID  string
-}
-
-type extractedKey struct{}
-
-func extractedTrace(ctx context.Context) extracted {
+// Traceparent is the W3C traceparent of the span or extracted parent in ctx.
+func Traceparent(ctx context.Context) string {
 	if ctx == nil {
-		return extracted{}
+		return ""
 	}
-	got, _ := ctx.Value(extractedKey{}).(extracted)
-	return got
+	return traceparentOf(trace.SpanContextFromContext(ctx))
 }
 
-// Extract reads a W3C traceparent header into ctx.
+func traceparentOf(sc trace.SpanContext) string {
+	if !sc.IsValid() {
+		return ""
+	}
+	return "00-" + sc.TraceID().String() + "-" + sc.SpanID().String() + "-" + (sc.TraceFlags() & trace.FlagsSampled).String()
+}
+
+func spanContextOf(traceparent, tracestate string) trace.SpanContext {
+	carrier := propagation.MapCarrier{traceparentHeader: strings.TrimSpace(traceparent), tracestateHeader: tracestate}
+	return trace.SpanContextFromContext(propagation.TraceContext{}.Extract(context.Background(), carrier))
+}
+
+// Extract reads the W3C traceparent and tracestate headers into ctx. Incoming
+// baggage is ignored: a caller must not be able to choose the tenant that its
+// spans are filed under.
 func Extract(ctx context.Context, header http.Header) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
@@ -227,53 +296,66 @@ func Extract(ctx context.Context, header http.Header) context.Context {
 	if header == nil {
 		return ctx
 	}
-	traceID, spanID, ok := ParseTraceparent(header.Get(traceparentHeader))
-	if !ok {
+	return withRemoteParent(ctx, spanContextOf(header.Get(traceparentHeader), header.Get(tracestateHeader)))
+}
+
+// ExtractTraceparent continues the trace of a stored traceparent.
+func ExtractTraceparent(ctx context.Context, traceparent string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return withRemoteParent(ctx, spanContextOf(traceparent, ""))
+}
+
+func withRemoteParent(ctx context.Context, sc trace.SpanContext) context.Context {
+	if !sc.IsValid() {
 		return ctx
 	}
-	return context.WithValue(ctx, extractedKey{}, extracted{TraceID: traceID, SpanID: spanID})
+	// The span of the surrounding work must not outrank the extracted parent.
+	ctx = context.WithValue(ctx, spanKey, (*Span)(nil))
+	return trace.ContextWithRemoteSpanContext(ctx, sc)
 }
 
-// Inject writes the current span as a W3C traceparent header.
+// Rejoin carries the trace, tenant, domain and case of from into ctx. Use it
+// when work must outlive from, so that only its cancellation is left behind.
+func Rejoin(ctx, from context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if from == nil {
+		return ctx
+	}
+	if sc := trace.SpanContextFromContext(from); sc.IsValid() {
+		ctx = trace.ContextWithSpan(ctx, trace.SpanFromContext(from))
+		ctx = context.WithValue(ctx, spanKey, SpanFrom(from))
+	}
+	ctx = WithRequestID(ctx, RequestID(from))
+	ctx = WithWork(ctx, WorkID(from), CaseID(from))
+	if tenant := Tenant(from); tenant != "" {
+		ctx = WithTenant(ctx, tenant)
+	}
+	ctx = WithDomain(ctx, Domain(from))
+	if contentForbidden(from) {
+		ctx = WithoutContent(ctx)
+	}
+	if branched(from) {
+		ctx = Branch(ctx)
+	}
+	if id, ok := from.Value(traceSeedKey{}).(trace.TraceID); ok {
+		ctx = context.WithValue(ctx, traceSeedKey{}, id)
+	}
+	return ctx
+}
+
+// Inject writes the current W3C traceparent and tracestate.
 func Inject(ctx context.Context, header http.Header) {
-	if header == nil {
+	if header == nil || ctx == nil {
 		return
 	}
-	span := SpanFrom(ctx)
-	if span == nil || span.TraceID == "" || span.SpanID == "" {
-		got := extractedTrace(ctx)
-		if got.TraceID == "" {
-			return
-		}
-		header.Set(traceparentHeader, FormatTraceparent(got.TraceID, got.SpanID))
-		return
-	}
-	header.Set(traceparentHeader, FormatTraceparent(span.TraceID, span.SpanID))
+	propagation.TraceContext{}.Inject(ctx, propagation.HeaderCarrier(header))
 }
 
-// ParseTraceparent parses version 00 W3C traceparent.
-func ParseTraceparent(raw string) (traceID, spanID string, ok bool) {
-	raw = strings.TrimSpace(raw)
-	parts := strings.Split(raw, "-")
-	if len(parts) != 4 || parts[0] != "00" {
-		return "", "", false
-	}
-	if len(parts[1]) != 32 || len(parts[2]) != 16 || len(parts[3]) != 2 {
-		return "", "", false
-	}
-	if _, err := hex.DecodeString(parts[1] + parts[2] + parts[3]); err != nil {
-		return "", "", false
-	}
-	if parts[1] == strings.Repeat("0", 32) || parts[2] == strings.Repeat("0", 16) {
-		return "", "", false
-	}
-	return parts[1], parts[2], true
-}
-
-func FormatTraceparent(traceID, spanID string) string {
-	return "00-" + traceID + "-" + spanID + "-01"
-}
-
+// InjectRequest writes the trace context of a request's own context.
 func InjectRequest(req *http.Request) {
 	if req == nil {
 		return
@@ -281,119 +363,118 @@ func InjectRequest(req *http.Request) {
 	Inject(req.Context(), req.Header)
 }
 
-func newTraceID() string {
-	var buf [16]byte
-	_, _ = rand.Read(buf[:])
-	return hex.EncodeToString(buf[:])
-}
-
-func newSpanID() string {
-	var buf [8]byte
-	_, _ = rand.Read(buf[:])
-	return hex.EncodeToString(buf[:])
-}
-
-func enqueue(span *Span) {
-	exportOnce.Do(func() {
-		go exportLoop()
-	})
-	traceMu.Lock()
-	maxQueue := traceCfg.maxQueue
-	if maxQueue <= 0 {
-		maxQueue = defaultOTLPQueueSize
-	}
-	if len(exportQueue) >= maxQueue {
-		exportQueue = exportQueue[1:]
-		droppedSpan++
-	}
-	exportQueue = append(exportQueue, span)
-	traceMu.Unlock()
-}
-
-func exportLoop() {
-	ticker := time.NewTicker(500 * time.Millisecond)
-	defer ticker.Stop()
-	for range ticker.C {
-		flushExport()
-	}
-}
-
-func flushExport() {
-	traceMu.Lock()
-	batch := exportQueue
-	exportQueue = nil
-	endpoint := traceCfg.endpoint
-	service := traceCfg.service
-	client := traceCfg.client
-	disabled := traceCfg.disabled
-	headers := traceCfg.headers
-	traceMu.Unlock()
-	if disabled || endpoint == "" || len(batch) == 0 || client == nil {
+// InjectRequestBaggage also sends the tenant, domain and case as W3C baggage.
+// Use it for MCP servers and targets that the operator configured, and never
+// for model providers.
+func InjectRequestBaggage(req *http.Request) {
+	if req == nil {
 		return
 	}
-	payload := otlpPayload(service, batch)
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return
-	}
-	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(raw))
-	if err != nil {
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	for key, value := range headers {
+	for key, value := range Carrier(req.Context()) {
 		req.Header.Set(key, value)
 	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return
-	}
-	_ = resp.Body.Close()
 }
 
-func otlpPayload(service string, spans []*Span) map[string]any {
-	out := make([]map[string]any, 0, len(spans))
-	for _, span := range spans {
-		if span == nil {
+// Carrier returns the trace context of ctx as W3C fields, for messages that
+// have no HTTP headers.
+func Carrier(ctx context.Context) map[string]string {
+	out := propagation.MapCarrier{}
+	if ctx == nil {
+		return out
+	}
+	propagation.TraceContext{}.Inject(ctx, out)
+	if value := baggageOf(ctx); value != "" && len(out) > 0 {
+		out[baggageHeader] = value
+	}
+	return out
+}
+
+// ParseTraceparent parses version 00 W3C traceparent.
+func ParseTraceparent(raw string) (traceID, spanID string, ok bool) {
+	sc := spanContextOf(raw, "")
+	if !sc.IsValid() || !strings.HasPrefix(strings.TrimSpace(raw), "00-") {
+		return "", "", false
+	}
+	return sc.TraceID().String(), sc.SpanID().String(), true
+}
+
+// FormatTraceparent builds a sampled traceparent.
+func FormatTraceparent(traceID, spanID string) string {
+	return "00-" + traceID + "-" + spanID + "-01"
+}
+
+type traceSeedKey struct{}
+
+// WithTraceID makes a span started in ctx begin the given trace when it has no
+// parent, so work on one case shares a trace even when nobody sent a parent.
+func WithTraceID(ctx context.Context, traceID string) context.Context {
+	id, err := trace.TraceIDFromHex(traceID)
+	if err != nil {
+		return ctx
+	}
+	return context.WithValue(ctx, traceSeedKey{}, id)
+}
+
+// ValidTraceID reports whether id is a W3C trace ID.
+func ValidTraceID(id string) bool {
+	parsed, err := trace.TraceIDFromHex(id)
+	return err == nil && parsed.IsValid()
+}
+
+// CaseTraceID is the trace ID of a case: the one in its stored traceparent, or
+// one derived from the tenant and case ID.
+func CaseTraceID(tenant, caseID, traceparent string) string {
+	if id, _, ok := ParseTraceparent(traceparent); ok {
+		return id
+	}
+	if caseID == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("agent-factory/case\x00" + tenant + "\x00" + caseID))
+	return hex.EncodeToString(sum[:16])
+}
+
+type idGenerator struct{}
+
+func (idGenerator) NewIDs(ctx context.Context) (trace.TraceID, trace.SpanID) {
+	id, ok := ctx.Value(traceSeedKey{}).(trace.TraceID)
+	if !ok || !id.IsValid() {
+		_, _ = rand.Read(id[:])
+	}
+	return id, idGenerator{}.NewSpanID(ctx, id)
+}
+
+func (idGenerator) NewSpanID(context.Context, trace.TraceID) trace.SpanID {
+	var id trace.SpanID
+	_, _ = rand.Read(id[:])
+	return id
+}
+
+var _ sdktrace.IDGenerator = idGenerator{}
+
+func baggageOf(ctx context.Context) string {
+	var parts []string
+	for _, item := range []struct{ key, value string }{
+		{attrTenant, Tenant(ctx)}, {attrDomain, Domain(ctx)}, {attrCaseID, CaseID(ctx)},
+	} {
+		// A value that looks like a secret or personal data is left out.
+		if item.value == "" || len(item.value) > 256 || redact.Text(item.value) != item.value || scrubPersonal(item.value) != item.value {
 			continue
 		}
-		attrs := []map[string]any{}
-		span.mu.Lock()
-		for k, v := range span.Attrs {
-			attrs = append(attrs, map[string]any{"key": k, "value": map[string]any{"stringValue": v}})
-		}
-		item := map[string]any{
-			"traceId":           span.TraceID,
-			"spanId":            span.SpanID,
-			"name":              span.Name,
-			"kind":              span.Kind,
-			"startTimeUnixNano": fmt.Sprintf("%d", span.Start.UnixNano()),
-			"endTimeUnixNano":   fmt.Sprintf("%d", span.EndedAt.UnixNano()),
-			"attributes":        attrs,
-		}
-		if span.ParentSpanID != "" {
-			item["parentSpanId"] = span.ParentSpanID
-		}
-		span.mu.Unlock()
-		out = append(out, item)
+		parts = append(parts, item.key+"="+escapeBaggage(item.value))
 	}
-	return map[string]any{
-		"resourceSpans": []map[string]any{{
-			"resource": map[string]any{
-				"attributes": []map[string]any{{
-					"key": "service.name", "value": map[string]any{"stringValue": service},
-				}},
-			},
-			"scopeSpans": []map[string]any{{
-				"scope": map[string]any{"name": "agent-factory"},
-				"spans": out,
-			}},
-		}},
-	}
+	return strings.Join(parts, ",")
 }
 
-// Flush exports queued spans immediately.
-func Flush() { flushExport() }
-
-// FlushForTest exports queued spans immediately.
-func FlushForTest() { Flush() }
+func escapeBaggage(value string) string {
+	var b strings.Builder
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("-_.~:/", c) >= 0 {
+			b.WriteByte(c)
+			continue
+		}
+		fmt.Fprintf(&b, "%%%02X", c)
+	}
+	return b.String()
+}

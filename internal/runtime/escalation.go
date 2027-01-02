@@ -96,7 +96,7 @@ func TraceSummaries(traces []model.ToolTrace) []map[string]any {
 		if trace.IsError {
 			continue
 		}
-		out = append(out, map[string]any{"tool": trace.ToolName, "arguments": trace.Arguments, "result": trace.Result})
+		out = append(out, map[string]any{"tool": trace.ToolName, "arguments": trace.Arguments, "result": promptResult(trace)})
 	}
 	return out
 }
@@ -124,7 +124,7 @@ func PreservedTrace(c model.Case, name string, args map[string]any) (model.ToolT
 				continue
 			}
 			if fmt.Sprint(m["tool_name"]) == name && fmt.Sprint(m["arguments"]) == fmt.Sprint(args) && m["is_error"] != true {
-				return model.ToolTrace{ToolName: name, Arguments: args, Result: m["result"]}, true
+				return model.ToolTrace{ToolName: name, Arguments: args, Result: m["result"], Untrusted: m["untrusted"] == true}, true
 			}
 		}
 	}

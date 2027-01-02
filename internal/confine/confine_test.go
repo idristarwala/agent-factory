@@ -41,3 +41,33 @@ func TestPathFailsClosedOnBrokenSymlink(t *testing.T) {
 		t.Fatal("broken symlink must fail closed")
 	}
 }
+
+func TestPathForWriteIgnoresTheWorkingDirectory(t *testing.T) {
+	root, cwd := t.TempDir(), t.TempDir()
+	t.Chdir(cwd)
+	if err := os.WriteFile(filepath.Join(cwd, "out.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(resolved, "out.json")
+	for _, stage := range []string{"new file", "existing file"} {
+		got, err := confine.PathForWrite(root, "out.json")
+		if err != nil || got != want {
+			t.Fatalf("%s: got %q err=%v", stage, got, err)
+		}
+		if err := os.WriteFile(want, []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(cwd, "out.json"), filepath.Join(root, "link.json")); err != nil {
+		t.Skip(err)
+	}
+	for _, path := range []string{"link.json", "../out.json", filepath.Join(cwd, "out.json")} {
+		if got, err := confine.PathForWrite(root, path); err == nil {
+			t.Errorf("%s was allowed as %q", path, got)
+		}
+	}
+}

@@ -1,6 +1,10 @@
 package obs
 
-import "time"
+import (
+	"time"
+
+	"github.com/idristarwala/agent-factory/internal/redact"
+)
 
 // Discovery metrics. Labels come only from the fixed lists below, so a tenant, a
 // domain, a question or a piece of data can never become a label.
@@ -23,6 +27,8 @@ const (
 	SandboxSteps   = "steps"
 	SandboxRows    = "rows"
 )
+
+func init() { redact.OnRedaction(IncRedaction) }
 
 func registerDiscovery(r *Registry) {
 	r.gauge("agent_factory_investigations_active", "Investigations running in this process", nil)

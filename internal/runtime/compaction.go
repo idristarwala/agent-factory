@@ -12,6 +12,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/redact"
+	"github.com/idristarwala/agent-factory/internal/untrusted"
 )
 
 func survivalMessage(payload map[string]any) model.ChatMessage {
@@ -331,6 +332,9 @@ func summarizeTurns(messages []model.ChatMessage) string {
 		runes := []rune(text)
 		if len(runes) > 160 {
 			text = string(runes[:160]) + "…"
+		}
+		if msg.Untrusted {
+			text = untrusted.Fence(text)
 		}
 		if text == "" && len(msg.ToolCalls) > 0 {
 			text = "tool_calls:" + strings.Join(toolCallNames(msg.ToolCalls), ",")

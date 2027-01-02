@@ -22,7 +22,7 @@ TOOLS = [
     {
         "name": "forecast_global_panel",
         "description": "Global panel forecast. Uses LightGBM when installed; otherwise fails if LightGBM was requested.",
-        "inputSchema": {"type": "object", "properties": {"rows": {"type": "array"}, "horizon": {"type": "integer"}, "backend": {"type": "string"}, "cutoff_time": {"type": "integer"}}},
+        "inputSchema": {"type": "object", "properties": {"rows": {"type": "array"}, "horizon": {"type": "integer"}, "backend": {"type": "string"}, "cutoff_time": {"type": "integer"}, "future": {"type": "array"}}},
     },
 ]
 

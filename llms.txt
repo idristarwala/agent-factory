@@ -9,6 +9,7 @@ A domain is a folder of files that describes one kind of work. The worker model 
 - [README](README.md): overview and quickstart
 - [Getting started](docs/getting-started.md): install, connect a model, load a domain, submit a case
 - [Configuration](docs/configuration.md): providers, storage, workers, and environment variables
+- [Tracing](docs/tracing.md): one OpenTelemetry trace for each case, exported over OTLP to Langfuse, Jaeger, Grafana Tempo, or another backend. GenAI semantic conventions v1.41.0. The span list, scores, and content settings are there
 - [CLI reference](docs/cli.md): every command
 - [HTTP API](docs/api.md): every route. OpenAPI 3.1 is at `GET /api/v1/openapi.json`
 - [Security](docs/security.md): authentication, permissions, network rules, secrets, personal-data masking, and discovery prompt fencing
@@ -17,7 +18,7 @@ A domain is a folder of files that describes one kind of work. The worker model 
 
 - [Domain authoring](docs/DOMAIN_AUTHORING.md): every file and field in a domain
 - [Customizing](docs/CUSTOMIZING.md): action targets, custom sources, and the web UI. Hashed UI bundles are built, not committed.
-- [Patterns and forecasting](docs/patterns-and-forecasting.md): investigations and forecasting tools. Swarm discovery keeps holdout sealed until search ends. Detectors, profiling, and the discovery loop live in `internal/discovery`. Discovery runs enforce cost and token caps and keep cross-run memory of verified findings. Investigations load typed named tables through `internal/source` and can join those tables in SQL. Open-ended investigation tools live in `internal/investigate`.
+- [Patterns and forecasting](docs/patterns-and-forecasting.md): investigations and forecasting tools. Swarm discovery keeps holdout sealed until search ends. Detectors, profiling, and the discovery loop live in `internal/discovery`. Discovery runs enforce cost and token caps and keep cross-run memory of verified findings. Investigations load typed named tables through `internal/source` and can join those tables in SQL. Open-ended investigation tools live in `internal/investigate`. A pack with `mode: investigation` gives its `SKILL.md` and read-only MCP tools to discovery agents.
 - [Examples](examples/README.md): starter domains, including exception sensing
 - [Exception-sensing evaluation](docs/benchmarks/exception-sensing.md): offline eval, datasets, licenses, and derived labels
 

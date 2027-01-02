@@ -19,7 +19,10 @@ export function answerChange(check: AnswerCheckView): { name: string; before: st
     .map((name) => ({ name: plainName(name), before: plainValue(recorded[name]), after: plainValue(suggested[name]) }));
 }
 
-function inUse(check: AnswerCheckView): "old" | "new" | "other" | "none" {
+function inUse(check: AnswerCheckView): "old" | "new" | "other" | "none" | "test" {
+  if (check.held_out && check.status !== "settled") {
+    return "test";
+  }
   if (check.status === "waiting" || check.status === "unsettled") {
     return "none";
   }
@@ -31,6 +34,7 @@ const stands = {
   new: "The new answer is in use.",
   other: "Another answer is in use.",
   none: "Not used until someone settles it.",
+  test: "This is a test case, so the old answer counts until a person changes it.",
 };
 
 /** Past answers that the evidence contradicts, and a way to undo or settle each one. */
@@ -67,7 +71,7 @@ export function PastAnswers({ domainId, canChange }: Props) {
   if (checks.length === 0 && !error) {
     return null;
   }
-  const open = checks.filter((check) => inUse(check) === "none").length;
+  const open = checks.filter((check) => check.status === "waiting" || check.status === "unsettled").length;
   return (
     <section aria-label="Past answers that looked wrong">
       <h2 className="list-label">{open > 0 ? `${countOf(open, "past answer")} to settle` : "Past answers that looked wrong"}</h2>
@@ -106,7 +110,7 @@ export function PastAnswers({ domainId, canChange }: Props) {
               )}
               {canChange && use !== "old" && (
                 <button type="button" className="text-button" disabled={busy} aria-label={`Use the old answer for ${plainValue(about)}`} onClick={() => void settle(check, "restore")}>
-                  {use === "none" ? "Keep old" : "Undo"}
+                  {use === "none" || use === "test" ? "Keep old" : "Undo"}
                 </button>
               )}
             </li>

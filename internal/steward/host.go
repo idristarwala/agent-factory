@@ -28,6 +28,8 @@ type Host interface {
 	RequireBuilder(actorID, op string) error
 	Person(id string) (model.Person, error)
 	StewardProvider() providers.Provider
+	// TraceContext carries the trace of the request behind a background build.
+	TraceContext() context.Context
 	GetDomain(id string) (model.Domain, error)
 	Save(kind, id string, value any) error
 	Get(kind, id string) (map[string]any, error)
@@ -49,6 +51,8 @@ type Host interface {
 	ActiveRules(d model.Domain) []model.Lesson
 	GrantsFor(in BuildSwarmInput) []string
 	StewardTools(grants []string) []map[string]any
+	// PackTools describes the read-only MCP tools of a pack that is being staffed.
+	PackTools(ctx context.Context, d model.Domain) ([]map[string]any, error)
 	StewardDomain(in BuildSwarmInput, draft Draft, answers []string, fields []model.AnswerField) (*domains.Domain, error)
 	TryDefinition(ctx context.Context, def *domains.Domain) error
 	ScoreDefinition(ctx context.Context, def *domains.Domain, rules []model.Lesson, cases []Case, team bool) model.SwarmScore

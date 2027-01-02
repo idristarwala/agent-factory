@@ -172,8 +172,11 @@ func (f *Factory) ReviewPattern(id, actorID, action, reason, note string) (Patte
 			_ = f.save("finding", finding.ID, finding)
 		}
 	case "pause":
-		if view.LessonID != "" {
-			if _, err := f.PauseLesson(view.LessonID, actorID); err != nil {
+		for _, lesson := range f.patternLessons(view) {
+			if lesson.State != model.LessonActive {
+				continue
+			}
+			if _, err := f.PauseLesson(lesson.ID, actorID); err != nil {
 				return PatternReviewView{}, err
 			}
 		}
@@ -183,8 +186,11 @@ func (f *Factory) ReviewPattern(id, actorID, action, reason, note string) (Patte
 			_ = f.save("finding", finding.ID, finding)
 		}
 	case "withdraw":
-		if view.LessonID != "" {
-			if _, err := f.WithdrawLesson(view.LessonID, actorID); err != nil {
+		for _, lesson := range f.patternLessons(view) {
+			if lesson.State == model.LessonClosed {
+				continue
+			}
+			if _, err := f.WithdrawLesson(lesson.ID, actorID); err != nil {
 				return PatternReviewView{}, err
 			}
 		}
@@ -255,7 +261,41 @@ func (f *Factory) patternReviewFromValidation(pattern PatternValidation) Pattern
 	view.Monitor = f.monitorFor(pattern.ID, "")
 	view.Alerts = f.alertsFor(pattern.ID, "")
 	view.Audit = f.auditFor(pattern.ID)
+	if linked := f.patternLessons(view); len(linked) > 0 {
+		view.LessonID = linked[0].ID
+	}
 	return view
+}
+
+// patternLessons are the lessons captured from a pattern, the one in use first
+// and then the newest. A pattern approved twice has two, and stopping the
+// pattern has to stop both.
+func (f *Factory) patternLessons(view PatternReviewView) []model.Lesson {
+	linked := map[string]bool{view.LessonID: view.LessonID != ""}
+	if view.Monitor != nil && view.Monitor.LessonID != "" {
+		linked[view.Monitor.LessonID] = true
+	}
+	rows, _ := f.findDomain("lesson", view.DomainID)
+	var out []model.Lesson
+	for _, raw := range rows {
+		lesson, err := decode[model.Lesson](raw)
+		if err != nil || lesson.ID == "" {
+			continue
+		}
+		if linked[lesson.ID] || lesson.SourceFindingID != "" && lesson.SourceFindingID == view.ID {
+			out = append(out, lesson)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if a, b := out[i].State == model.LessonActive, out[j].State == model.LessonActive; a != b {
+			return a
+		}
+		if out[i].CreatedAt != out[j].CreatedAt {
+			return out[i].CreatedAt > out[j].CreatedAt
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
 }
 
 func (f *Factory) appendPatternAudit(patternID, findingID, action, actorID, reason, note string) error {
@@ -350,6 +390,18 @@ func (f *Factory) AckPatternAlert(id, actorID string) (model.PatternAlert, error
 	}
 	f.event("pattern_alert_acked", map[string]any{"id": alert.ID, "actor_id": actorID})
 	return alert, nil
+}
+
+// sliceText writes a slice so that patternApprovalScope can read it back.
+func sliceText(slice map[string]any) string {
+	if len(slice) == 0 {
+		return ""
+	}
+	raw, err := json.Marshal(slice)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
 }
 
 func patternApprovalScope(d model.Domain, slice string) map[string]any {

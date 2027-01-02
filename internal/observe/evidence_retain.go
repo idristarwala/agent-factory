@@ -76,7 +76,7 @@ func lookupFromFact(fact model.Evidence) source.Lookup {
 		Name: fact.Name, Status: fact.Status, Value: fact.Value, Source: fact.Source,
 		Sensitivity: fact.Sensitivity, Provenance: fact.Provenance, CopiedFrom: fact.ID,
 		RowCount: fact.RowCount, Truncated: fact.Truncated, Complete: fact.Complete,
-		NextCursor: fact.NextCursor, Warning: fact.Warning,
+		NextCursor: fact.NextCursor, Warning: fact.Warning, Untrusted: fact.Untrusted,
 	}
 }
 

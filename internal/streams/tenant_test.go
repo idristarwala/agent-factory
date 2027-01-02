@@ -25,10 +25,13 @@ func TestLocalTenantViewsDoNotShareStreamsOrSubscribers(t *testing.T) {
 		a := root.For(store.WithTenant(context.Background(), "tenant-a-"+suffix))
 		b := root.For(store.WithTenant(context.Background(), "tenant-b-"+suffix))
 		ctx := context.Background()
-		if _, _, err := a.Create(ctx, streamID, "", false, []byte(`{"who":"a"}`)); err != nil {
+		// Tenant a writes nothing to streamID before tenant b does. PostgreSQL can
+		// deliver a notice late, and then its own write would look like b's.
+		onlyA := "only-a-" + suffix
+		if _, _, err := a.Create(ctx, onlyA, "", false, []byte(`{"who":"a"}`)); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := b.Head(ctx, streamID); err == nil {
+		if _, err := b.Head(ctx, onlyA); err == nil {
 			t.Fatalf("%s tenant b saw tenant a stream", dsn)
 		}
 		ch, cancel := a.Subscribe(streamID)
@@ -40,6 +43,9 @@ func TestLocalTenantViewsDoNotShareStreamsOrSubscribers(t *testing.T) {
 		case <-ch:
 			t.Fatalf("%s tenant a subscriber woke for tenant b", dsn)
 		case <-time.After(50 * time.Millisecond):
+		}
+		if _, err := a.Head(ctx, streamID); err == nil {
+			t.Fatalf("%s tenant a saw tenant b stream", dsn)
 		}
 		if _, err := a.Append(ctx, streamID, []byte(`{"n":2}`), model.StreamAppend{}); err != nil {
 			t.Fatal(err)

@@ -238,6 +238,9 @@ func (h *fakeHost) GrantsFor(in BuildSwarmInput) []string {
 	return []string{"forecast_series"}
 }
 func (h *fakeHost) StewardTools([]string) []map[string]any { return nil }
+func (h *fakeHost) PackTools(context.Context, model.Domain) ([]map[string]any, error) {
+	return nil, nil
+}
 func (h *fakeHost) StewardDomain(in BuildSwarmInput, draft Draft, answers []string, fields []model.AnswerField) (*domains.Domain, error) {
 	if draft.Skill == "" {
 		return nil, fmt.Errorf("the design has no skill")
@@ -358,3 +361,5 @@ func parcels() []Case {
 }
 
 const fakeDesign = `{"id":"sort-parcels","case_definition":"parcel","skill":"Parcels of 15 or more are big.","allowed_answers":["small","big"],"tools":[],"agents":[{"id":"size-check","role":"size-check","prompt":"Read the size.","tools":[],"after":[]}],"assumptions":[],"questions":[],"change":""}`
+
+func (h *fakeHost) TraceContext() context.Context { return context.Background() }

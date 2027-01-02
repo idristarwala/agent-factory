@@ -99,7 +99,7 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 ### Destructive actions fail closed
 
-**Decision:** In autonomous mode an unset `destructive_policy` is `deny`. `allow` and `approve` are explicit operator grants and do not call a model. `approve` means the owner already approved that class of action for autonomous running. `arbitrate` asks the configured arbiter model for a structured verdict (`approve` or `reject`, with a reason and confidence) using the case, the proposed action, the domain rules, and the evidence. Any model error, timeout, budget exhaustion, unparseable verdict, or missing arbiter configuration rejects the action. `offline_verdict` is honored only when the arbiter provider is offline, for tests and fixtures.
+**Decision:** In autonomous mode an unset `destructive_policy` is `deny`. `allow` and `approve` are explicit operator grants and do not call a model. `approve` means the owner already approved that class of action for autonomous running. `arbitrate` asks the configured arbiter model for a structured verdict (`approve` or `reject`, with a reason and confidence) using the case, the proposed action, the domain rules, and the evidence. Any model error, timeout, budget exhaustion, unparseable verdict, or missing arbiter configuration rejects the action. `offline_verdict` is honored only when the arbiter provider is offline, for tests and fixtures. The same arbiter answers a tool call that is paused for a person, both in autonomous mode and when a hybrid pause times out with `auto_arbitrate`. A verdict written in the tool's own payload never counts.
 
 **Why:** An autonomous destructive action with no recorded decision is an unattended send, payment, or delete. A missing or failed arbiter must not become permission.
 
@@ -226,6 +226,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 **Decision:** Open-ended investigation reads tables through `internal/investigate`. The current implementation loads named record tables. SQL is read-only, scripts stay in the CodeMode sandbox with no network, and every tool call counts against the budget. The steward may grant those tools, and a tool it may not grant is refused. Only caller-declared hidden columns are omitted. Findings from an open investigation stay unverified until a holdout check confirms them. The case swarm and the dataset investigation share the run record, budget guard, and tool host, and they keep separate agent loops. A later typed multi-table layer can replace the records implementation without changing the tools.
 
 **Why:** Agents cannot find unlabeled problems if they can only forecast or classify one labeled case. Binding the tools to an interface keeps this work independent of the data-layer rewrite.
+
+### Discovery agents read live systems and never change them
+
+**Decision:** A domain pack with `mode: investigation` gives discovery agents its `SKILL.md` and the MCP tools its author marked read-only. The steward may grant those tools. Calls go through the same gates as in a case: pinned manifests, trust tiers, secret scans, and rules that forbid a tool. Answers are fenced as untrusted text and never become findings by themselves. Dataset records are not sent to a server automatically. A tool that is not marked read-only is refused in discovery. A change to a live system is a proposed action that the arbiter or a person approves.
+
+**Why:** New fields of work should need a folder, not Go code. An agent that explores freely must not be able to change a price or an order on the way.
 
 ### Governance stays ordinary code
 
@@ -380,3 +386,11 @@ This record explains the main choices in Agent Factory, why they were made, and 
 **Decision:** Git stores the TypeScript source and a tiny placeholder page. `make build`, CI, and the release workflow compile `web/` and copy the result into `internal/webui/dist` before `go build`. Hashed JavaScript and CSS bundles stay out of git. A plain `go build` or `go install` still succeeds without Node. `serve` refuses to start until the real UI is embedded. CI and the release workflow check that the binary serves the UI built from the current source. The app shell lives in `web/src/App.tsx`; shared state is in hooks, and each screen is a route or view component.
 
 **Why:** Committed hashed bundles conflict whenever two changes touch the UI. Building from source keeps the binary honest, and the placeholder keeps a Node-free Go toolchain able to compile.
+
+### Vendor-neutral agent tracing
+
+**Decision:** Each case is one trace, recorded with the official OpenTelemetry Go SDK and exported over OTLP. Model, tool, and agent spans follow the OpenTelemetry semantic conventions for generative AI, version 1.41.0. Names those conventions do not have start with `agent_factory.`. Langfuse, Jaeger, and Grafana Tempo are set up with the standard `OTEL_*` settings, and no vendor SDK is a dependency. Every agent step has a span, including a round that did no work and a review that never reached a model. The W3C trace context travels through queues, other workers, tools, MCP servers, and action targets. Prompts and replies are off by default, scored work never exports them, and each tenant can have its own backend. Verdicts and scores are events on the trace, and agents never read a trace. [Tracing](docs/tracing.md) lists the spans and settings.
+
+**Why:** A step that silently does nothing is hard to see in a final answer and easy to see in a trace. Backends change more often than the standard does, so a team can switch or combine them without a code change.
+
+**Trade-off:** The conventions for generative AI are still changing, so the version is pinned and moves in one place. A backend's own features, such as Langfuse's score charts, need a call to its API outside Agent Factory.

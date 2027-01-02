@@ -33,7 +33,7 @@ func (s *Server) domainMemory(w http.ResponseWriter, r *http.Request, domainID s
 			return
 		}
 		d, err := s.fac(r).SetMemoryConfig(domainID, actor(r).ID, in.Enabled, in.GovernanceMode)
-		writeResult(w, d, err)
+		writeResult(w, d.Public(), err)
 	default:
 		writeMethod(w, "GET or POST /api/domains/{id}/memory")
 	}
