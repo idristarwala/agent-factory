@@ -48,10 +48,13 @@ func (s *Service) AdmitCase(in AdmitOptions) (model.Case, error) {
 		RootCaseID: "", HopDepth: 0,
 	}
 	c.RootCaseID = c.ID
+	if c.Images, err = s.prepareImages(c.ID, in.Images); err != nil {
+		return model.Case{}, err
+	}
 	if err := s.Host.AttachAdmitCriteria(&c, d, in.DoneCriteria); err != nil {
 		return model.Case{}, err
 	}
-	if err := s.startCaseIntake(&c, d, in.Intake, first(in.Question, first(stringFromMap(in.Input, "question"), stringFromMap(in.Input, "goal"))), in.Unattended); err != nil {
+	if err := s.startCaseIntake(&c, d, in.Intake, first(in.Question, first(stringFromMap(in.Input, "question"), stringFromMap(in.Input, "goal"))), in.Unattended, in.AutoAdvance != nil && !*in.AutoAdvance); err != nil {
 		return model.Case{}, err
 	}
 	if c.IntakeStatus == model.IntakeStatusPending {
@@ -63,7 +66,7 @@ func (s *Service) AdmitCase(in AdmitOptions) (model.Case, error) {
 		records = in.Observations
 	}
 	if len(records) > 0 {
-		c.SubmittedEvidence = submittedFromInline(records)
+		c.SubmittedEvidence = submittedFromInline(records, now)
 	}
 	autoAdvance := true
 	if in.AutoAdvance != nil {
@@ -74,6 +77,9 @@ func (s *Service) AdmitCase(in AdmitOptions) (model.Case, error) {
 			return err
 		}
 		if err := s.Host.Store().PutTx(tx, "case", c.ID, c); err != nil {
+			return err
+		}
+		if err := s.storeImagesTx(tx, c.Images, now); err != nil {
 			return err
 		}
 		if len(records) > 0 {
@@ -99,22 +105,22 @@ func (s *Service) AdmitCase(in AdmitOptions) (model.Case, error) {
 		if !autoAdvance {
 			return nil
 		}
-		work := model.WorkItem{ID: ids.New("work"), CaseID: c.ID, Kind: "advance", Status: "ready", NextAttemptAt: now, CreatedAt: now}
-		return s.Host.Store().EnqueueWork(tx, work)
+		return s.enqueueAdvance(tx, c.ID, now)
 	})
 	if err != nil {
 		return model.Case{}, s.Host.Refuse("Admit", err.Error())
-	}
-	if len(in.Images) > 0 {
-		if err := s.attachImages(&c, in.Images); err != nil {
-			return model.Case{}, err
-		}
 	}
 	s.Host.Event("admit", map[string]any{"case_id": c.ID, "members": members, "inline_evidence": len(records) > 0, "auto_advance": autoAdvance, "images": len(c.Images)})
 	if c.SnapshotID != "" {
 		s.Host.Event("observe", map[string]any{"case_id": c.ID, "snapshot_id": c.SnapshotID})
 	}
 	return c, nil
+}
+
+func (s *Service) enqueueAdvance(tx *sql.Tx, caseID, now string) error {
+	return s.Host.Store().EnqueueWork(tx, model.WorkItem{
+		ID: ids.New("work"), CaseID: caseID, Kind: "advance", Status: "ready", NextAttemptAt: now, CreatedAt: now,
+	})
 }
 
 func (s *Service) buildInlineSnapshot(c model.Case, records []InlineEvidence, now string) (model.Snapshot, []model.Evidence, error) {
@@ -172,7 +178,8 @@ func unique(in []string) []string {
 	return out
 }
 
-func (s *Service) setCondition(c model.Case, cond model.CaseCondition, reason string) (model.Case, error) {
+// setCondition moves a case to cond. Each also runs in the same transaction.
+func (s *Service) setCondition(c model.Case, cond model.CaseCondition, reason string, also ...func(*sql.Tx) error) (model.Case, error) {
 	c = s.Host.PreserveSettledCase(c)
 	if !c.Condition.Open() && cond.Open() {
 		return c, nil
@@ -198,6 +205,11 @@ func (s *Service) setCondition(c model.Case, cond model.CaseCondition, reason st
 				return err
 			}
 		}
+		for _, step := range also {
+			if err := step(tx); err != nil {
+				return err
+			}
+		}
 		return s.Host.Store().PutTx(tx, "case", c.ID, c)
 	})
 	s.Host.Event("case_condition", map[string]any{"case_id": c.ID, "condition": cond, "reason": reason})
@@ -216,26 +228,36 @@ func (s *Service) Cancel(caseID, reason string) (model.Case, error) {
 }
 
 func (s *Service) Reopen(caseID, reason string) (model.Case, error) {
-	c, err := s.Host.GetCase(caseID)
+	stored, err := s.Host.GetCase(caseID)
 	if err != nil {
-		return c, err
+		return stored, err
 	}
+	c := stored
 	if c.Condition != model.CaseCompleted {
 		return c, s.Host.Refuse("reopen", "only a completed case can be reopened")
 	}
 	reopened := c.DecisionID
 	if reopened != "" {
-		c.HistoryDecisionIDs = append(c.HistoryDecisionIDs, reopened)
+		c.HistoryDecisionIDs = append(append([]string{}, c.HistoryDecisionIDs...), reopened)
 	}
 	c.Condition = model.CaseInProgress
 	if c.SnapshotID != "" {
 		c.RetainedSnapshotID = c.SnapshotID
-		s.rememberSnapshotEvidence(&c)
+		s.rememberSnapshotEvidence(liveContext(), &c)
 	}
 	c.SnapshotID, c.ProposalID, c.EvidenceVersion = "", "", ""
 	c.UpdatedAt = s.Host.Clock().NowISO()
 	now := c.UpdatedAt
+	var held error
 	err = s.Host.Store().Tx(func(tx *sql.Tx) error {
+		held = nil
+		if err := s.Host.Store().CloseMembers(tx, c.ID); err != nil {
+			return err
+		}
+		if err := s.Host.Store().InsertOpenMembers(tx, c.DomainID, c.Kind, c.ID, c.Members); err != nil {
+			held = err
+			return err
+		}
 		if reopened != "" {
 			raw, err := s.Host.Store().GetTxForUpdate(tx, "decision", reopened)
 			if err != nil {
@@ -252,20 +274,17 @@ func (s *Service) Reopen(caseID, reason string) (model.Case, error) {
 				}
 			}
 		}
-		for _, member := range c.Members {
-			if _, err := s.Host.Store().ExecTx(tx, `INSERT INTO open_members(domain_id, case_kind, member_id, case_id, tenant_id) VALUES (?, ?, ?, ?, ?)
-				ON CONFLICT(tenant_id, domain_id, case_kind, member_id) DO UPDATE SET case_id = excluded.case_id`, c.DomainID, c.Kind, member, c.ID, s.Host.Store().CurrentTenant()); err != nil {
-				return err
-			}
-		}
 		if err := s.Host.Store().PutTx(tx, "case", c.ID, c); err != nil {
 			return err
 		}
-		work := model.WorkItem{ID: ids.New("work"), CaseID: c.ID, Kind: "advance", Status: "ready", NextAttemptAt: now, CreatedAt: now}
-		return s.Host.Store().EnqueueWork(tx, work)
+		return s.enqueueAdvance(tx, c.ID, now)
 	})
+	if held != nil {
+		// Refusing writes an event, so it waits until the transaction is over.
+		return stored, s.Host.Refuse("reopen", held.Error())
+	}
 	if err != nil {
-		return c, err
+		return stored, err
 	}
 	s.Host.Event("reopen", map[string]any{"case_id": c.ID, "reason": reason})
 	return c, nil

@@ -49,8 +49,11 @@ type IntakeRecord struct {
 	ConfirmedBy          string            `json:"confirmed_by,omitempty"`
 	ConfirmedAt          string            `json:"confirmed_at,omitempty"`
 	PlanGoal             string            `json:"plan_goal,omitempty"`
-	CreatedAt            string            `json:"created_at"`
-	UpdatedAt            string            `json:"updated_at"`
+	// HoldAdvance keeps the case waiting for a person's next step after intake,
+	// because it was admitted with auto_advance off.
+	HoldAdvance bool   `json:"hold_advance,omitempty"`
+	CreatedAt   string `json:"created_at"`
+	UpdatedAt   string `json:"updated_at"`
 }
 
 // EffectiveRestatement returns the human correction when present.

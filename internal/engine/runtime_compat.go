@@ -581,8 +581,8 @@ func (h factoryRuntimeHost) HandleMemoryTool(c model.Case, d model.Domain, name 
 func (h factoryRuntimeHost) HandleWikiTool(c model.Case, d model.Domain, name string, args map[string]any) (any, bool, error) {
 	return h.f.handleWikiTool(c, d, name, args)
 }
-func (h factoryRuntimeHost) CallAddonHTTPTool(d model.Domain, name string, args map[string]any) (any, error) {
-	return h.f.callAddonHTTPTool(d, name, args)
+func (h factoryRuntimeHost) CallAddonHTTPTool(ctx context.Context, d model.Domain, name string, args map[string]any) (any, error) {
+	return h.f.callAddonHTTPTool(ctx, d, name, args)
 }
 func (h factoryRuntimeHost) ScanToolSecrets(d model.Domain, toolName string, payload any) ([]model.SecretFinding, any, error) {
 	return h.f.scanToolSecrets(d, toolName, payload)

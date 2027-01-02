@@ -836,6 +836,9 @@ type SubmittedEvidence struct {
 	Source      string         `json:"source,omitempty"`
 	Sensitivity Sensitivity    `json:"sensitivity,omitempty"`
 	Provenance  string         `json:"provenance,omitempty"`
+	ObservedAt  string         `json:"observed_at,omitempty"`
+	AvailableAt string         `json:"available_at,omitempty"`
+	EventAt     string         `json:"event_at,omitempty"`
 }
 
 // ContextPart is one prompt, message, or tool-result segment with provenance.
