@@ -79,7 +79,7 @@ func TestSwarmHoldoutUsesCandidateSQLSchema(t *testing.T) {
 	}
 	d := model.Domain{ID: "gate", PatternVocab: model.PatternVocab{SliceKeys: []string{"group"}}}
 	run := model.InvestigationRun{ID: "inv-sql-schema", DomainID: d.ID}
-	got := f.confirmSwarmPatterns(context.Background(), d, run, "snap", []detectedPattern{cand}, allDiscovery, holdout, model.DatasetSnapshot{})
+	got := f.confirmSwarmPatterns(context.Background(), d, run, "snap", []detectedPattern{cand}, allDiscovery, holdout, model.DatasetSnapshot{}, InvestigationRequest{Measures: []string{"value"}})
 	if len(got) == 0 {
 		t.Fatal("holdout confirmation rebuilt the SQL schema from other partitions")
 	}
@@ -114,13 +114,13 @@ func TestSwarmConfirmKeepsHoldoutAfterRunDeadline(t *testing.T) {
 		found[i].SliceKeys = []string{"store_id"}
 	}
 	run := model.InvestigationRun{ID: "inv-deadline", DomainID: d.ID}
-	live := f.confirmSwarmPatterns(context.Background(), d, run, "snap", found, discovery, holdout, model.DatasetSnapshot{})
+	live := f.confirmSwarmPatterns(context.Background(), d, run, "snap", found, discovery, holdout, model.DatasetSnapshot{}, InvestigationRequest{Measures: []string{"value"}})
 	if len(live) == 0 {
 		t.Fatal("live confirmation found no patterns")
 	}
 	expired, cancel := context.WithCancel(context.Background())
 	cancel()
-	got := f.confirmSwarmPatterns(expired, d, run, "snap", found, discovery, holdout, model.DatasetSnapshot{})
+	got := f.confirmSwarmPatterns(expired, d, run, "snap", found, discovery, holdout, model.DatasetSnapshot{}, InvestigationRequest{Measures: []string{"value"}})
 	if len(got) != len(live) {
 		t.Fatalf("expired context confirmed %d, live confirmed %d", len(got), len(live))
 	}
@@ -138,7 +138,7 @@ func TestSwarmConfirmNeedsEBHAndRecordsTheCorrection(t *testing.T) {
 		hit := gateHit("S2")
 		hit.QueryKind, hit.Effect, hit.Support, hit.PValue = "tool", 6, 30, p
 		run := model.InvestigationRun{ID: fmt.Sprintf("inv-%g-%d", p, len(records)), DomainID: d.ID}
-		return f.confirmSwarmPatterns(context.Background(), d, run, "snap", []detectedPattern{hit}, records, holdout, model.DatasetSnapshot{})
+		return f.confirmSwarmPatterns(context.Background(), d, run, "snap", []detectedPattern{hit}, records, holdout, model.DatasetSnapshot{}, InvestigationRequest{Measures: []string{"value"}})
 	}
 	if got := confirm(0.01, discovery); len(got) != 0 {
 		t.Fatalf("Benjamini-Yekutieli alone must not confirm: %#v", got)
