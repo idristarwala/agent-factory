@@ -17,11 +17,12 @@ import (
 	"github.com/idristarwala/agent-factory/pkg/target"
 )
 
-const mcpUsage = `usage: agent-factory mcp <oauth|tools|approve> [flags]
+const mcpUsage = `usage: agent-factory mcp <oauth|tools|approve|undo> [flags]
 
   oauth --domain ID [--server NAME] [--redirect URL] [--timeout 5m]
   tools --domain ID | --target NAME
   approve (--domain ID --server NAME | --target NAME) --digest SHA256
+  undo --domain ID --server NAME --tool NAME [--reason TEXT]
 `
 
 func runMCP(args []string, stdout, stderr io.Writer) int {
@@ -34,6 +35,8 @@ func runMCP(args []string, stdout, stderr io.Writer) int {
 		return runMCPOAuth(args[1:], stdout, stderr)
 	case "tools", "approve":
 		return runMCPTools(args[0], args[1:], stdout, stderr)
+	case "undo":
+		return runMCPUndo(args[1:], stdout, stderr)
 	}
 	fmt.Fprint(stderr, mcpUsage)
 	return 2
@@ -205,6 +208,37 @@ func runMCPTools(command string, args []string, stdout, stderr io.Writer) int {
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(view)
+	return 0
+}
+
+func runMCPUndo(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("mcp undo", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	domainID := fs.String("domain", "", "domain id")
+	server := fs.String("server", "", "MCP server name")
+	tool := fs.String("tool", "", "tool whose approval by an agent is taken back")
+	reason := fs.String("reason", "", "why")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *domainID == "" || *server == "" || *tool == "" {
+		fmt.Fprint(stderr, mcpUsage)
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	actor, err := f.LocalOwner()
+	if err == nil {
+		err = f.UndoMCPTool(actor, *domainID, *server, *tool, *reason)
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "%s: the earlier version is the approved one again\n", *tool)
 	return 0
 }
 
