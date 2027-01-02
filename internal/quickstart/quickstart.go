@@ -101,6 +101,7 @@ func Run(dbPath, examplesDir string) (map[string]any, error) {
 		if decID, _ := got["decision_id"].(string); decID != "" {
 			dec, _ := f.Store.Get("decision", decID)
 			dec["confirmed_answer"] = "split"
+			//invariant:allow strictwrites -- demo data, and no other worker is running
 			_ = f.Store.Put("decision", decID, dec)
 		}
 	}

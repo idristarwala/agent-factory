@@ -145,7 +145,7 @@ func (s *Service) MutateSnapshot(snapshotID string, evidenceIDs []string) error 
 	if snap.Frozen || snap.UsedByProposalID != "" {
 		return s.Host.Refuse("Observe", "a snapshot never changes after use")
 	}
-	snap.EvidenceIDs = evidenceIDs
+	snap.EvidenceIDs = evidenceIDs //invariant:allow versionwrites -- refused above once a proposal used the snapshot
 	return s.Host.Save("snapshot", snap.ID, snap)
 }
 

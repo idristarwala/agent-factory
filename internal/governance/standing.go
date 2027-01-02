@@ -156,28 +156,8 @@ func (s *Service) WithdrawStanding(id, actorID string) (model.StandingPermission
 		if err != nil {
 			return perm, err
 		}
-		if action.State == model.ActionProposed || action.State == model.ActionAuthorized {
-			action.State = model.ActionVoid
-			if err := s.save("action", action.ID, action); err != nil {
-				return perm, err
-			}
-			if action.AuthorizationID != "" {
-				ar, err := s.store().Get("authorization", action.AuthorizationID)
-				if err != nil {
-					return perm, err
-				}
-				if ar != nil {
-					auth, err := decode[model.Authorization](ar)
-					if err != nil {
-						return perm, err
-					}
-					auth.Void = true
-					auth.VoidReason = "standing permission withdrawn"
-					if err := s.save("authorization", auth.ID, auth); err != nil {
-						return perm, err
-					}
-				}
-			}
+		if _, err := s.store().VoidUnsentAction(action.ID, "standing permission withdrawn"); err != nil {
+			return perm, err
 		}
 	}
 	return perm, nil

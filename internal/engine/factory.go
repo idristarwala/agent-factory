@@ -548,6 +548,22 @@ func (f *Factory) save(kind string, id string, obj any) error {
 	return f.Store.Put(kind, id, obj)
 }
 
+// putInForce stores a new configuration and the domain that points at it, both or
+// neither, with the same preparation that save gives each of them.
+func (f *Factory) putInForce(d model.Domain, cfg model.Configuration) error {
+	if f.SaveHook != nil {
+		for kind, id := range map[string]string{"domain": d.ID, "configuration": cfg.ID} {
+			if err := f.SaveHook(kind, id); err != nil {
+				return err
+			}
+		}
+	}
+	if err := f.persistDomainSecrets(&d); err != nil {
+		return err
+	}
+	return f.Store.PutInForce(d, cfg)
+}
+
 // preserveSettledCase keeps a human decision from being overwritten by a stale
 // Propose/Check/worker write that loaded the case before Decide completed it.
 func (f *Factory) preserveSettledCase(c model.Case) model.Case {
@@ -1001,10 +1017,7 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 	}
 	cfg := f.newConfiguration(d, parent, preserved)
 	d.CurrentConfigurationID = cfg.ID
-	if err := f.save("domain", d.ID, d); err != nil {
-		return d, cfg, err
-	}
-	if err := f.save("configuration", cfg.ID, cfg); err != nil {
+	if err := f.putInForce(d, cfg); err != nil {
 		return d, cfg, err
 	}
 	if err := f.persistDomainTriggers(d); err != nil {
