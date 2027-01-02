@@ -36,12 +36,14 @@ Held-out answers stay in a sealed directory outside the factory workspace. The f
 
 Live runs use OpenRouter:
 
-- workers: `google/gemini-3.8-flash`
-- steward: `google/gemini-3.8-flash`
-- judge: `anthropic/claude-sonnet-5.6`
-- arbiter: `openai/gpt-6.3-astra`
+- workers: `deepseek/deepseek-v4.1-flash-1214`
+- steward: `moonshotai/kimi-k3.1-pro`
+- judge: `mistralai/mistral-large-4-0`
+- arbiter: `deepseek/deepseek-v4-pro-0813`
 
-Steward, judge, and arbiter must be three different models. Override them with `--steward-model`, `--judge-model`, and `--arbiter-model`. The harness refuses a run where any two of those roles share a model. Each call is priced at its own model's catalog rate: Grok 4.7 $2/$6 per million tokens, Claude Sonnet 5.6 $2/$10, and GPT 6.3 Astra $8/$40. The harness refuses older Flash models such as Gemini 2.5 Flash. Workers still refuse the expensive models blocked by the Phase 13 live gate.
+All four publish their weights.
+
+Steward, judge, and arbiter must be three different models. Override them with `--steward-model`, `--judge-model`, and `--arbiter-model`. The harness refuses a run where any two of those roles share a model. Each call is priced at its own model's catalog rate per million prompt and reply tokens: DeepSeek V4.1 Flash $0.30/$1.20, Kimi K3.1 Pro $2/$10, Mistral Large 4 $0.70/$2.10, and DeepSeek V4 Pro $1.32/$3.96. Several hosts serve these models, so each request also tells OpenRouter to use only hosts at or below that rate. The harness refuses older Flash models such as Gemini 2.5 Flash. Workers still refuse the expensive models blocked by the Phase 13 live gate.
 
 ## Cost cap
 

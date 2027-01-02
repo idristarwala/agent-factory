@@ -9,7 +9,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from .models import conservative_token_cost_usd, token_cost_usd
+from .models import OPENROUTER_BASE, PRICES, conservative_token_cost_usd, token_cost_usd
 
 # Used only when a caller asks for the old fixed reservation. The proxy itself
 # reserves the catalog cost of the prompt plus max_tokens for that request.
@@ -127,6 +127,16 @@ def prepare_request(raw: bytes) -> tuple[bytes, float, str]:
     return raw, reserve, model
 
 
+def limit_price(raw: bytes, model: str) -> bytes:
+    """Ask OpenRouter for hosts that charge no more than the reserved rate."""
+    if model not in PRICES:
+        return raw
+    payload = json.loads(raw.decode("utf-8"))
+    prompt, completion = PRICES[model]
+    payload["provider"] = {**(payload.get("provider") or {}), "max_price": {"prompt": prompt, "completion": completion}}
+    return json.dumps(payload).encode("utf-8")
+
+
 def response_cost(raw: bytes, model: str) -> float | None:
     try:
         payload = json.loads(raw.decode("utf-8"))
@@ -205,6 +215,8 @@ class ProxyHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         url = self.upstream.rstrip("/") + self.path
+        if self.upstream.startswith(OPENROUTER_BASE):
+            raw = limit_price(raw, model)
         req = urllib.request.Request(url, data=raw, method="POST")
         req.add_header("Content-Type", self.headers.get("Content-Type") or "application/json")
         if self.api_key:

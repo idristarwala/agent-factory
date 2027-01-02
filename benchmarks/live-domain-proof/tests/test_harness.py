@@ -24,7 +24,7 @@ from harness.seal import audit_transcripts, id_reveals_answer, strip_case  # noq
 from harness.models import refuse_model, refuse_shared_roles, token_cost_usd  # noqa: E402
 from harness.run import build_cost_usd, build_incomplete, eval_domain_limit, live_env, offline_failed, refuse_resume_cap, saved_build  # noqa: E402
 from harness.scorecard import render_markdown, write_results  # noqa: E402
-from harness.spend_proxy import UPSTREAM_SECONDS, CapReached, SpendCap  # noqa: E402
+from harness.spend_proxy import UPSTREAM_SECONDS, CapReached, SpendCap, limit_price  # noqa: E402
 
 
 class DatasetTests(unittest.TestCase):
@@ -397,15 +397,21 @@ class PolicyTests(unittest.TestCase):
         env = live_env({}, "key", "http://127.0.0.1:1")
         self.assertGreater(int(env["AGENT_FACTORY_HTTP_TIMEOUT"].rstrip("s")), UPSTREAM_SECONDS)
 
+    def test_a_call_cannot_cost_more_than_its_reservation(self) -> None:
+        # The hosts of one open model charge different prices.
+        body = json.loads(limit_price(b'{"model":"moonshotai/kimi-k3.1-pro"}', "moonshotai/kimi-k3.1-pro"))
+        self.assertEqual(body["provider"]["max_price"], {"prompt": 2.0, "completion": 10.0})
+        self.assertEqual(limit_price(b"{}", "someone/else"), b"{}")
+
     def test_steward_judge_and_arbiter_must_differ(self) -> None:
-        refuse_shared_roles("google/gemini-3.8-flash", "anthropic/claude-sonnet-5.6", "openai/gpt-6.3-astra")
+        refuse_shared_roles("moonshotai/kimi-k3.1-pro", "mistralai/mistral-large-4-0", "deepseek/deepseek-v4-pro-0813")
         with self.assertRaises(SystemExit):
-            refuse_shared_roles("google/gemini-3.8-flash", "google/gemini-3.8-flash", "openai/gpt-6.3-astra")
+            refuse_shared_roles("moonshotai/kimi-k3.1-pro", "moonshotai/kimi-k3.1-pro", "deepseek/deepseek-v4-pro-0813")
 
     def test_each_role_is_priced_at_its_own_catalog_rate(self) -> None:
-        self.assertAlmostEqual(token_cost_usd("google/gemini-3.8-flash", 1_000_000, 1_000_000), 9.0)
-        self.assertAlmostEqual(token_cost_usd("anthropic/claude-sonnet-5.6", 1_000_000, 1_000_000), 12.0)
-        self.assertAlmostEqual(token_cost_usd("openai/gpt-6.3-astra", 1_000_000, 1_000_000), 48.0)
+        self.assertAlmostEqual(token_cost_usd("deepseek/deepseek-v4.1-flash-1214", 1_000_000, 1_000_000), 1.5)
+        self.assertAlmostEqual(token_cost_usd("mistralai/mistral-large-4-0", 1_000_000, 1_000_000), 2.8)
+        self.assertAlmostEqual(token_cost_usd("deepseek/deepseek-v4-pro-0813", 1_000_000, 1_000_000), 5.28)
 
     def test_live_requires_key_and_refuses_ci(self) -> None:
         env = os.environ.copy()
@@ -427,11 +433,11 @@ class PolicyTests(unittest.TestCase):
                 sys.executable,
                 str(ROOT / "harness" / "run.py"),
                 "--steward-model",
-                "google/gemini-3.8-flash",
+                "moonshotai/kimi-k3.1-pro",
                 "--judge-model",
-                "google/gemini-3.8-flash",
+                "moonshotai/kimi-k3.1-pro",
                 "--arbiter-model",
-                "openai/gpt-6.3-astra",
+                "deepseek/deepseek-v4-pro-0813",
             ],
             cwd=str(REPO),
             env={k: v for k, v in os.environ.items() if k not in {"CI", "GITHUB_ACTIONS"}},
@@ -470,13 +476,13 @@ class ScorecardTests(unittest.TestCase):
         self.assertIn("dry-run", text)
         live = dict(report)
         live["mode"] = "live"
-        live["steward_model"] = "google/gemini-3.8-flash"
-        live["judge_model"] = "anthropic/claude-sonnet-5.6"
-        live["arbiter_model"] = "openai/gpt-6.3-astra"
+        live["steward_model"] = "moonshotai/kimi-k3.1-pro"
+        live["judge_model"] = "mistralai/mistral-large-4-0"
+        live["arbiter_model"] = "deepseek/deepseek-v4-pro-0813"
         live_text = render_markdown(live)
-        self.assertIn("Steward: `google/gemini-3.8-flash`", live_text)
-        self.assertIn("Judge: `anthropic/claude-sonnet-5.6`", live_text)
-        self.assertIn("Arbiter: `openai/gpt-6.3-astra`", live_text)
+        self.assertIn("Steward: `moonshotai/kimi-k3.1-pro`", live_text)
+        self.assertIn("Judge: `mistralai/mistral-large-4-0`", live_text)
+        self.assertIn("Arbiter: `deepseek/deepseek-v4-pro-0813`", live_text)
         self.assertIn("live run", live_text)
         self.assertNotIn("did not execute the live", live_text)
         with tempfile.TemporaryDirectory() as tmp:

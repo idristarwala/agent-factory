@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-WORKER_MODEL = "google/gemini-3.8-flash"
-STEWARD_MODEL = "google/gemini-3.8-flash"
-JUDGE_MODEL = "anthropic/claude-sonnet-5.6"
-ARBITER_MODEL = "openai/gpt-6.3-astra"
+WORKER_MODEL = "deepseek/deepseek-v4.1-flash-1214"
+STEWARD_MODEL = "moonshotai/kimi-k3.1-pro"
+JUDGE_MODEL = "mistralai/mistral-large-4-0"
+ARBITER_MODEL = "deepseek/deepseek-v4-pro-0813"
 OPENROUTER_BASE = "https://openrouter.ai/api/v1"
 
 EXPENSIVE_MODELS = {
@@ -23,8 +23,14 @@ FORBIDDEN_OLDER = {
     "gemini-2.5-flash",
 }
 
-# USD per million tokens, matching internal/providers/pricing.go.
+# USD per million tokens, matching internal/providers/pricing.go. Several hosts
+# serve each open model at different prices, so the proxy also sends these as the
+# most a call may cost.
 PRICES = {
+    "deepseek/deepseek-v4.1-flash-1214": (0.30, 1.20),
+    "moonshotai/kimi-k3.1-pro": (2.00, 10.00),
+    "mistralai/mistral-large-4-0": (0.70, 2.10),
+    "deepseek/deepseek-v4-pro-0813": (1.32, 3.96),
     "google/gemini-3.8-flash": (1.50, 7.50),
     "gemini-3.8-flash": (1.50, 7.50),
     "anthropic/claude-sonnet-5.6": (2.00, 10.00),
@@ -38,11 +44,8 @@ def refuse_model(model: str, role: str = "worker") -> None:
     name = (model or "").strip()
     if name in FORBIDDEN_OLDER:
         raise SystemExit(f"refusing older model {name}; use {WORKER_MODEL} workers")
-    # The arbiter default is astra. Other roles still refuse the expensive set,
-    # except a role the operator named explicitly is checked by the caller.
-    if role == "worker" and name in EXPENSIVE_MODELS:
-        raise SystemExit(f"refusing expensive model {name}")
-    if role != "arbiter" and name in EXPENSIVE_MODELS and name != ARBITER_MODEL:
+    # Only the arbiter may be an expensive model, because it is called rarely.
+    if role != "arbiter" and name in EXPENSIVE_MODELS:
         raise SystemExit(f"refusing expensive model {name}")
 
 
