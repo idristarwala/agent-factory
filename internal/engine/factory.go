@@ -104,6 +104,7 @@ type Factory struct {
 	FrontierAdvisor    providers.Provider
 	escalateMu         *sync.Mutex
 	caseEscalation     map[string]*EscalatingModel
+	webhooks           *webhookQueue
 }
 
 const (
@@ -279,6 +280,7 @@ func openWith(st *store.Store, provider providers.Provider, clk clock.Clock) (*F
 		criticMu: &sync.Mutex{}, redactMu: &sync.Mutex{}, tokenRedactors: map[string]*redact.StreamRedactor{},
 		escalateMu: &sync.Mutex{}, caseEscalation: map[string]*EscalatingModel{},
 		brokerLeases: map[string]string{},
+		webhooks:     newWebhookQueue(),
 	}
 	f.loadGovernance()
 	f.initStreams()
@@ -461,6 +463,7 @@ func (f *Factory) persistGovernance() {
 }
 
 func (f *Factory) Close() error {
+	f.webhooks.close(webhookDrainTimeout)
 	f.persistGovernance()
 	f.closeMCP()
 	f.closeTargets()

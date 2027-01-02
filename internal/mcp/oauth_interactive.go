@@ -72,7 +72,12 @@ func (c *Client) httpClient() *http.Client {
 	if c != nil {
 		return c.Egress.Client(c.callTimeout())
 	}
-	return http.DefaultClient
+	return guardedClient()
+}
+
+// guardedClient is used when the caller gives no client. It refuses private addresses and has a timeout.
+func guardedClient() *http.Client {
+	return egress.FromEnv().Client(DefaultCallTimeout)
 }
 
 // DiscoverProtectedResource loads RFC 9728 metadata for an MCP resource URL.
@@ -93,7 +98,7 @@ func DiscoverProtectedResource(ctx context.Context, client *http.Client, resourc
 		}
 	}
 	if client == nil {
-		client = http.DefaultClient
+		client = guardedClient()
 	}
 	var last error
 	seen := map[string]bool{}
@@ -146,7 +151,7 @@ func DiscoverAuthServer(ctx context.Context, client *http.Client, issuer string)
 		return AuthServerMetadata{}, fmt.Errorf("authorization server issuer is required")
 	}
 	if client == nil {
-		client = http.DefaultClient
+		client = guardedClient()
 	}
 	for _, path := range []string{"/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"} {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, issuer+path, nil)
@@ -182,10 +187,7 @@ func (c *OAuthConfig) discover(ctx context.Context, client *Client, mcpURL strin
 	if err != nil {
 		return OAuthConfig{}, err
 	}
-	httpClient := http.DefaultClient
-	if client != nil {
-		httpClient = client.httpClient()
-	}
+	httpClient := client.httpClient()
 	resource := firstNonEmpty(cfg.Resource, mcpURL)
 	if cfg.TokenURL == "" || cfg.AuthorizationURL == "" {
 		meta, discErr := DiscoverProtectedResource(ctx, httpClient, resource, cfg.ResourceMetadataURL)

@@ -66,3 +66,23 @@ func TestProtectedPath(t *testing.T) {
 		t.Fatal("unrelated path")
 	}
 }
+
+func TestProtectedPathInEveryForm(t *testing.T) {
+	for _, path := range []string{
+		"holdout/answers.json", "./holdout/answers.json", "sealed/labels.csv", "grader/eval.go",
+		"checks/rubric.yaml", "a/../holdout/x", `holdout\answers.json`, `.\checks\rubric.yaml`,
+		"a//checks//x.yaml", ".//checks/x", "../checks/x", "/srv/app/checks/x", "Holdout/x", "checks", "checks/",
+		"holdout/../notes.txt", "file:///srv/sealed/x",
+	} {
+		if !ProtectedPath(path) {
+			t.Errorf("%q is not protected", path)
+		}
+	}
+	for _, path := range []string{
+		"", ".", "./", "notes/todo.txt", "./src/main.go", "healthchecks/run.sh", "src/checksum.go", "a/../b.txt", "/tmp/out.json",
+	} {
+		if ProtectedPath(path) {
+			t.Errorf("%q is protected", path)
+		}
+	}
+}

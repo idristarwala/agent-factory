@@ -54,31 +54,33 @@ type Client struct {
 	Env                []string
 	InheritEnv         bool
 	CommandPolicy      confine.CommandPolicy
-	LeaseID            string
-	LeaseToken         string
-	LeaseProvider      string
-	DropEnv            []string
-	Broker             *secrets.TokenBroker
-	cmd                *exec.Cmd
-	stdin              io.WriteCloser
-	stdout             *bufio.Reader
-	stderr             *ringBuffer
-	writeMu            sync.Mutex
-	mu                 sync.Mutex
-	next               int
-	closed             bool
-	sessionID          string
-	pending            map[int64]chan rpcResult
-	crashed            bool
-	stdioGen           uint64
-	restarts           int
-	toolsDirty         bool
-	resourcesDirty     bool
-	oauth              *oauthState
-	listenCancel       context.CancelFunc
-	serverCaps         map[string]any
-	capsKnown          bool
-	unsupported        map[string]bool
+	// OnCommandDecision receives the policy decision each time a stdio server is about to start.
+	OnCommandDecision func(confine.CommandDecision)
+	LeaseID           string
+	LeaseToken        string
+	LeaseProvider     string
+	DropEnv           []string
+	Broker            *secrets.TokenBroker
+	cmd               *exec.Cmd
+	stdin             io.WriteCloser
+	stdout            *bufio.Reader
+	stderr            *ringBuffer
+	writeMu           sync.Mutex
+	mu                sync.Mutex
+	next              int
+	closed            bool
+	sessionID         string
+	pending           map[int64]chan rpcResult
+	crashed           bool
+	stdioGen          uint64
+	restarts          int
+	toolsDirty        bool
+	resourcesDirty    bool
+	oauth             *oauthState
+	listenCancel      context.CancelFunc
+	serverCaps        map[string]any
+	capsKnown         bool
+	unsupported       map[string]bool
 }
 
 type Tool struct {
@@ -555,10 +557,24 @@ func (c *Client) enforceCommandPolicy() error {
 		return nil
 	}
 	policy := c.CommandPolicy
+	var decision confine.CommandDecision
+	var err error
 	if policy.Default == "" && len(policy.Rules) == 0 {
-		policy.Default = confine.CmdAllow
+		decision = confine.CommandDecision{
+			Action: confine.CmdAllow, Commands: c.Command[:1], Reason: "no command policy is set",
+		}
+	} else {
+		decision, err = policy.EvaluateArgs(c.Command)
 	}
-	_, err := policy.Evaluate(strings.Join(c.Command, " "))
+	if err == nil && decision.Action != confine.CmdAllow {
+		// Nobody can be asked while a server starts, so "ask" does not start it.
+		err = fmt.Errorf("mcp server needs approval to start, and there is no one to ask: %s", decision.Reason)
+		decision.Action = confine.CmdDeny
+		decision.Reason = err.Error()
+	}
+	if c.OnCommandDecision != nil {
+		c.OnCommandDecision(decision)
+	}
 	return err
 }
 

@@ -1,10 +1,7 @@
 package engine
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 
@@ -216,26 +213,10 @@ func (f *Factory) recordPatternAlert(rec model.PatternMonitorRecord, kind, prev 
 			webhook = strings.TrimSpace(d.ReviewOps.NotifyWebhook)
 		}
 		if webhook != "" {
-			go f.postPatternWebhook(webhook, alert)
+			f.sendPatternWebhook(webhook, alert)
 		}
 	}
 	return nil
-}
-
-func (f *Factory) postPatternWebhook(url string, alert model.PatternAlert) {
-	body, _ := json.Marshal(alert)
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		f.event("pattern_alert_webhook_failed", map[string]any{"id": alert.ID, "error": err.Error()})
-		return
-	}
-	_ = resp.Body.Close()
 }
 
 func (f *Factory) expirePatternLessons() error {

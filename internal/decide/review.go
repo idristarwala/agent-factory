@@ -12,6 +12,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/redact"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
 
@@ -569,7 +570,7 @@ func (s *Service) notifyReview(d model.Domain, c model.Case, kind, title string)
 }
 
 func (s *Service) postReviewNotice(rawURL string, payload map[string]any) {
-	body, err := json.Marshal(payload)
+	body, err := json.Marshal(redact.Value(payload))
 	if err != nil {
 		return
 	}
@@ -579,6 +580,10 @@ func (s *Service) postReviewNotice(rawURL string, payload map[string]any) {
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if err := s.Host.EgressPolicy().ValidateURL(req.URL); err != nil {
+		s.Host.Event("review_notify_failed", map[string]any{"url": rawURL, "error": err.Error()})
+		return
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		s.Host.Event("review_notify_failed", map[string]any{"url": rawURL, "error": err.Error()})
