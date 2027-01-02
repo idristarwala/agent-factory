@@ -170,10 +170,7 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 			if req.Budget != nil {
 				run.CostUSD = req.Budget.SpentCost()
 				run.TokensUsed = req.Budget.SpentTokens()
-				// Saving over a cancel request would lose it.
-				if cancelled, _ := f.investigationCancelled(run.ID); !cancelled {
-					_ = f.save("investigation_run", run.ID, run)
-				}
+				_ = f.save("investigation_run", run.ID, run)
 			}
 			if execErr != nil && interrupted(ctx) {
 				break
@@ -361,8 +358,8 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 		}
 		run = gated
 	}
-	if err := f.save("investigation_run", run.ID, run); err != nil {
-		return run, err
+	if saved, err := f.saveRun(run); err != nil || runCancelled(saved) {
+		return saved, err
 	}
 	f.event("investigation_completed", map[string]any{
 		"id": run.ID, "domain_id": run.DomainID, "patterns": len(run.ConfirmedPatterns),
