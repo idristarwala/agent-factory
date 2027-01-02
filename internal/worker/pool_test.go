@@ -3,6 +3,8 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -12,7 +14,6 @@ import (
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
-	"github.com/idristarwala/agent-factory/internal/runtime"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
 
@@ -80,76 +81,105 @@ func TestPoolStartStopAndAdvancesAdmittedCase(t *testing.T) {
 	idle.Stop()
 }
 
-func TestPoolCancelOnShutdownAndLeaseLoss(t *testing.T) {
+func TestPoolCancelOnShutdownDoesNotCountCaseAttempt(t *testing.T) {
 	t.Setenv("AGENT_FACTORY_LEASE_SECONDS", "1")
 	t.Setenv("AGENT_FACTORY_HEARTBEAT", "40ms")
-	f := openWorkerFactory(t, filepath.Join(t.TempDir(), "cancel.db"))
-	started := make(chan context.Context, 2)
-	pool := New(f, 1)
-	pool.advance = func(fac *engine.Factory, caseID, workID, token string) (model.Case, error) {
-		ctx, err := fac.CaseTraceContext(context.Background(), caseID)
+	for _, dsn := range workerBackends(t) {
+		provider := &blockUntilCancel{entered: make(chan struct{}, 1)}
+		f := openWorkerFactoryProvider(t, dsn, provider)
+		domain, _, err := f.LoadDomain(filepath.Join("..", "..", "examples", "product-grouping"), nil)
 		if err != nil {
-			// The bound work context is what AdvanceCase uses; read it back.
+			t.Fatal(err)
 		}
-		_ = ctx
-		_ = err
-		bound := runtime.CallContext(caseID)
-		started <- bound
-		<-bound.Done()
-		return model.Case{}, bound.Err()
+		admitted, err := f.Admit(domain.ID, "sku-cancel-"+fmt.Sprintf("%d", time.Now().UnixNano()), nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := caseRecord(t, f, admitted.ID)
+		for i := 0; i < 3; i++ {
+			provider.entered = make(chan struct{}, 1)
+			pool := New(f, 1)
+			ctx, cancel := context.WithCancel(context.Background())
+			pool.Start(ctx)
+			select {
+			case <-provider.entered:
+			case <-time.After(8 * time.Second):
+				cancel()
+				pool.Stop()
+				t.Fatalf("%s model call did not start", dsn)
+			}
+			cancel()
+			pool.Stop()
+		}
+		after := caseRecord(t, f, admitted.ID)
+		if after.Attempts != before.Attempts {
+			t.Fatalf("%s cancelled job counted attempts %d -> %d", dsn, before.Attempts, after.Attempts)
+		}
+		if after.Condition == model.CaseWaitingForPerson {
+			t.Fatalf("%s cancelled job sent the case to a person", dsn)
+		}
+		if status := workStatusForCase(t, f.Store, admitted.ID); status != "ready" {
+			t.Fatalf("%s shutdown left work %s", dsn, status)
+		}
 	}
+}
 
-	enqueueWorkerJob(t, f.Store, "work-shutdown", "case-shutdown")
-	ctx, cancel := context.WithCancel(context.Background())
-	pool.Start(ctx)
-	var jobCtx context.Context
-	select {
-	case jobCtx = <-started:
-	case <-time.After(3 * time.Second):
+func TestPoolLeaseLossDoesNotWriteStaleCase(t *testing.T) {
+	t.Setenv("AGENT_FACTORY_LEASE_SECONDS", "1")
+	t.Setenv("AGENT_FACTORY_HEARTBEAT", "40ms")
+	for _, dsn := range workerBackends(t) {
+		provider := &blockUntilCancel{entered: make(chan struct{}, 1)}
+		f := openWorkerFactoryProvider(t, dsn, provider)
+		domain, _, err := f.LoadDomain(filepath.Join("..", "..", "examples", "product-grouping"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		admitted, err := f.Admit(domain.ID, "sku-lease-"+fmt.Sprintf("%d", time.Now().UnixNano()), nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := caseRecord(t, f, admitted.ID)
+		pool := New(f, 1)
+		pool.Heartbeat = 40 * time.Millisecond
+		pool.Lease = time.Second
+		ctx, cancel := context.WithCancel(context.Background())
+		pool.Start(ctx)
+		select {
+		case <-provider.entered:
+		case <-time.After(8 * time.Second):
+			cancel()
+			pool.Stop()
+			t.Fatalf("%s model call did not start", dsn)
+		}
+		workID, token := leasedWork(t, f.Store, admitted.ID)
+		if _, err := f.Store.DB().Exec(rewritePlaceholders(f.Store, `UPDATE work_queue SET fencing_token = ? WHERE id = ?`), "fence-stolen", workID); err != nil {
+			cancel()
+			pool.Stop()
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if provider.cancelled.Load() {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
 		cancel()
 		pool.Stop()
-		t.Fatal("job did not start")
+		if !provider.cancelled.Load() {
+			t.Fatalf("%s lease loss did not cancel the model call", dsn)
+		}
+		after := caseRecord(t, f, admitted.ID)
+		if after.Attempts != before.Attempts {
+			t.Fatalf("%s lost lease counted attempts %d -> %d", dsn, before.Attempts, after.Attempts)
+		}
+		if after.Condition == model.CaseWaitingForPerson {
+			t.Fatalf("%s lost lease sent the case to a person", dsn)
+		}
+		if got := workFence(t, f.Store, workID); got != "fence-stolen" {
+			t.Fatalf("%s lost lease overwrote fence %s (was %s)", dsn, got, token)
+		}
 	}
-	cancel()
-	select {
-	case <-jobCtx.Done():
-	case <-time.After(2 * time.Second):
-		pool.Stop()
-		t.Fatal("shutdown did not cancel the running job")
-	}
-	pool.Stop()
-
-	f2 := openWorkerFactory(t, filepath.Join(t.TempDir(), "lease-loss.db"))
-	started = make(chan context.Context, 2)
-	pool = New(f2, 1)
-	pool.Heartbeat = 40 * time.Millisecond
-	pool.Lease = time.Second
-	pool.advance = func(fac *engine.Factory, caseID, workID, token string) (model.Case, error) {
-		bound := runtime.CallContext(caseID)
-		started <- bound
-		<-bound.Done()
-		return model.Case{}, bound.Err()
-	}
-	enqueueWorkerJob(t, f2.Store, "work-lease", "case-lease")
-	ctx, cancel = context.WithCancel(context.Background())
-	defer cancel()
-	pool.Start(ctx)
-	select {
-	case jobCtx = <-started:
-	case <-time.After(3 * time.Second):
-		pool.Stop()
-		t.Fatal("lease job did not start")
-	}
-	if _, err := f2.Store.DB().Exec(`UPDATE work_queue SET fencing_token = ? WHERE id = ?`, "fence-stolen", "work-lease"); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-jobCtx.Done():
-	case <-time.After(2 * time.Second):
-		pool.Stop()
-		t.Fatal("lease loss did not cancel the running job")
-	}
-	pool.Stop()
 }
 
 func TestPoolRecoversPanicAndKeepsWorking(t *testing.T) {
@@ -219,14 +249,120 @@ func TestPoolRunsNamedTenantWorkInThatTenant(t *testing.T) {
 	}
 }
 
+type blockUntilCancel struct {
+	entered   chan struct{}
+	cancelled atomic.Bool
+}
+
+func (p *blockUntilCancel) Name() string { return "block" }
+
+func (p *blockUntilCancel) Complete(ctx context.Context, req providers.Request) (providers.Response, error) {
+	select {
+	case p.entered <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	p.cancelled.Store(true)
+	return providers.Response{}, ctx.Err()
+}
+
+func workerBackends(t *testing.T) []string {
+	t.Helper()
+	out := []string{filepath.Join(t.TempDir(), "worker.db")}
+	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
+		out = append(out, dsn)
+	}
+	return out
+}
+
 func openWorkerFactory(t *testing.T, dsn string) *engine.Factory {
 	t.Helper()
-	f, err := engine.Open(dsn, providers.NewOffline(), clock.NewFrozen())
+	return openWorkerFactoryProvider(t, dsn, providers.NewOffline())
+}
+
+func openWorkerFactoryProvider(t *testing.T, dsn string, provider providers.Provider) *engine.Factory {
+	t.Helper()
+	f, err := engine.Open(dsn, provider, clock.NewFrozen())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = f.Close() })
 	return f
+}
+
+func caseRecord(t *testing.T, f *engine.Factory, id string) model.Case {
+	t.Helper()
+	raw, err := f.Store.Get("case", id)
+	if err != nil || raw == nil {
+		t.Fatalf("case %s: %v", id, err)
+	}
+	c := model.Case{ID: id}
+	if attempts, ok := raw["attempts"].(float64); ok {
+		c.Attempts = int(attempts)
+	}
+	if cond, ok := raw["condition"].(string); ok {
+		c.Condition = model.CaseCondition(cond)
+	}
+	return c
+}
+
+func workStatusForCase(t *testing.T, st *store.Store, caseID string) string {
+	t.Helper()
+	items, err := st.ListWorkQueue("", 50, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		if item.CaseID == caseID {
+			return item.Status
+		}
+	}
+	return ""
+}
+
+func leasedWork(t *testing.T, st *store.Store, caseID string) (string, string) {
+	t.Helper()
+	items, err := st.ListWorkQueue("", 50, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		if item.CaseID == caseID {
+			return item.ID, item.FencingToken
+		}
+	}
+	t.Fatalf("no work for case %s", caseID)
+	return "", ""
+}
+
+func rewritePlaceholders(st *store.Store, query string) string {
+	if st.Dialect() != store.Postgres {
+		return query
+	}
+	n := 1
+	out := make([]byte, 0, len(query)+8)
+	for i := 0; i < len(query); i++ {
+		if query[i] == '?' {
+			out = append(out, '$')
+			out = append(out, byte('0'+n))
+			n++
+			continue
+		}
+		out = append(out, query[i])
+	}
+	return string(out)
+}
+
+func workFence(t *testing.T, st *store.Store, workID string) string {
+	t.Helper()
+	var token sql.NullString
+	if err := st.DB().QueryRow(rewritePlaceholders(st, `SELECT fencing_token FROM work_queue WHERE id = ?`), workID).Scan(&token); err != nil {
+		t.Fatal(err)
+	}
+	if !token.Valid {
+		return ""
+	}
+	return token.String
 }
 
 func enqueueWorkerJob(t *testing.T, st *store.Store, workID, caseID string) {

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -59,6 +60,9 @@ func (f *Factory) failModelCall(c model.Case, d model.Domain, reason string) err
 }
 
 func (f *Factory) failModelCallErr(c model.Case, d model.Domain, reason string, cause error) error {
+	if cause != nil && (errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded)) {
+		return cause
+	}
 	c.Attempts++
 	c.UpdatedAt = f.Clock.NowISO()
 	if err := f.saveCase(c); err != nil {

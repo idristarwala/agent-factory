@@ -56,6 +56,13 @@ func (f *Factory) FailWork(workID, token string) error {
 	return f.runtimeRunner().FailWork(workID, token)
 }
 
+func (f *Factory) RequeueWork(workID, token string) error {
+	if f == nil || f.Store == nil {
+		return nil
+	}
+	return f.Store.RequeueWork(workID, token)
+}
+
 func (f *Factory) RenewLease(workID, token string, leaseSeconds float64) (bool, error) {
 	return f.runtimeRunner().RenewLease(workID, token, leaseSeconds)
 }

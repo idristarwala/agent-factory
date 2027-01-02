@@ -267,9 +267,10 @@ func (s *Store) ClaimWork(workerID, token, now, leaseUntil string) (*model.WorkI
 			WHERE (status = 'ready' OR (status = 'leased' AND lease_until IS NOT NULL AND lease_until < ?))
 			AND (next_attempt_at IS NULL OR next_attempt_at <= ?)`
 		args := []any{now, now}
-		// A tenant-bound view claims only that tenant. The unbound process store
-		// claims every tenant so the worker pool can dispatch WithTenant.
-		if s.tenantBound {
+		// A tenant-bound view, or a process with AGENT_FACTORY_TENANT_ID, claims
+		// only that tenant. An unbound process with no tenant env claims every
+		// tenant so the worker pool can dispatch WithTenant.
+		if s.tenantBound || s.currentTenantID() != "" {
 			if clause, extra := s.tenantClause(""); clause != "" {
 				query += clause
 				args = append(args, extra...)
@@ -342,6 +343,40 @@ func (s *Store) CompleteWork(workID, token string, result map[string]any) (bool,
 		return nil
 	})
 	return ok, err
+}
+
+// RequeueWork returns a held job to ready immediately and undoes the claim
+// attempt. It is used when a worker shuts down before the job finishes.
+func (s *Store) RequeueWork(workID, token string) error {
+	return s.Tx(func(tx *sql.Tx) error {
+		held, err := s.lockHeldWork(tx, workID, token, false)
+		if err != nil || !held {
+			return err
+		}
+		n, err := s.execFencedWork(tx, `UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL, lease_until = NULL, next_attempt_at = NULL, attempts = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END WHERE id = ? AND COALESCE(tenant_id, '') = ? AND fencing_token = ?`, workID, s.currentTenantID(), token)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return nil
+		}
+		raw, err := s.GetTx(tx, "work", workID)
+		if err != nil {
+			return err
+		}
+		if raw != nil {
+			raw["status"] = "ready"
+			raw["fencing_token"] = ""
+			raw["worker_id"] = ""
+			raw["lease_until"] = ""
+			raw["next_attempt_at"] = ""
+			if attempts, ok := raw["attempts"].(float64); ok && attempts > 0 {
+				raw["attempts"] = attempts - 1
+			}
+			return s.PutTx(tx, "work", workID, raw)
+		}
+		return nil
+	})
 }
 
 func (s *Store) FailWork(workID, token, nextAttempt string) error {
