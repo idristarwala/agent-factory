@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -41,6 +42,12 @@ func TestSwarmBuildRoutes(t *testing.T) {
 	code, body = postStatus(t, token, srv.URL+"/api/swarms/builds", map[string]any{"goal": "Sort parcels", "max_tokens": 4000000})
 	if code == http.StatusOK || !strings.Contains(fmt.Sprint(body), "connect a provider") {
 		t.Fatalf("a positive max_tokens should reach the steward: %d %s", code, body)
+	}
+	for limits, want := range map[string]string{`{"agents":99}`: "team limit agents", `{"model_tiers":["gpt-9"]}`: "not known", `{"agents":6}`: "connect a provider"} {
+		code, body = postStatus(t, token, srv.URL+"/api/swarms/builds", map[string]any{"goal": "Sort parcels", "cases": []any{map[string]any{"size": 1, "answer": "big"}}, "team_limits": json.RawMessage(limits)})
+		if code == http.StatusOK || !strings.Contains(fmt.Sprint(body), want) {
+			t.Fatalf("team_limits %s: %d %s", limits, code, body)
+		}
 	}
 	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/swarms/builds/build_missing", nil)
 	req.Header.Set("Authorization", "Bearer "+token)

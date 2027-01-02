@@ -28,6 +28,7 @@ type swarmModel struct {
 	designs   []string
 	briefs    []string
 	addAgent  bool
+	addTier   string
 	fields    bool
 	soloLimit float64
 	teamLimit float64
@@ -155,7 +156,7 @@ func (m *swarmModel) reply(raw string) string {
 	case strings.Contains(raw, "The team has reported."):
 		m.reviews++
 		if m.addAgent {
-			return `{"specialists":[{"id":"second-look","role":"second-look","prompt":"Check the size again.","tools":[],"model_tier":""}]}`
+			return `{"specialists":[{"id":"second-look","role":"second-look","prompt":"Check the size again.","tools":[],"model_tier":"` + m.addTier + `"}]}`
 		}
 		return `{"specialists":[]}`
 	case strings.Contains(raw, "You form the team for this job"):

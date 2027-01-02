@@ -2556,6 +2556,12 @@
           "specialist_policy": {
             "additionalProperties": false,
             "properties": {
+              "allowed_model_tiers": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "max_concurrency": {
                 "type": "integer"
               },
@@ -2614,6 +2620,24 @@
                 "id": {
                   "type": "string"
                 },
+                "limits": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "max_cost_usd": {
+                      "type": "number"
+                    },
+                    "max_tokens": {
+                      "type": "integer"
+                    },
+                    "max_turns": {
+                      "type": "integer"
+                    },
+                    "max_wall_time_seconds": {
+                      "type": "number"
+                    }
+                  },
+                  "type": "object"
+                },
                 "model_tier": {
                   "type": "string"
                 },
@@ -2636,6 +2660,12 @@
                   "type": "array"
                 },
                 "owns": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "permissions": {
                   "items": {
                     "type": "string"
                   },
@@ -4106,6 +4136,24 @@
                 "id": {
                   "type": "string"
                 },
+                "limits": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "max_cost_usd": {
+                      "type": "number"
+                    },
+                    "max_tokens": {
+                      "type": "integer"
+                    },
+                    "max_turns": {
+                      "type": "integer"
+                    },
+                    "max_wall_time_seconds": {
+                      "type": "number"
+                    }
+                  },
+                  "type": "object"
+                },
                 "model_tier": {
                   "type": "string"
                 },
@@ -4128,6 +4176,12 @@
                   "type": "array"
                 },
                 "owns": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "permissions": {
                   "items": {
                     "type": "string"
                   },
@@ -4560,6 +4614,76 @@
           "split_by": {
             "description": "Field, such as store_id, whose values may not be both in practice and among the held-back cases.",
             "type": "string"
+          },
+          "team_limits": {
+            "additionalProperties": false,
+            "description": "Limits for the team this build makes. Each one left out comes from AGENT_FACTORY_TEAM_LIMITS, or keeps its default.",
+            "properties": {
+              "agents": {
+                "description": "Most agents on the team, unless max_agents is given.",
+                "maximum": 32,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "cost_usd": {
+                "description": "USD for the whole team on one case.",
+                "maximum": 1000,
+                "minimum": 0,
+                "type": "number"
+              },
+              "designs": {
+                "description": "Designs the steward may try, unless max_rounds is given.",
+                "maximum": 20,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "model_tiers": {
+                "description": "Model roles the agents may use.",
+                "items": {
+                  "enum": [
+                    "worker",
+                    "steward",
+                    "judge",
+                    "arbiter",
+                    "verifier",
+                    "critic"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "replies": {
+                "description": "Times agents may answer each other on one case.",
+                "maximum": 10,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "rounds": {
+                "description": "Rounds on one case. Above 1 the coordinator can add agents.",
+                "maximum": 10,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "seconds": {
+                "description": "Seconds for the whole team on one case.",
+                "maximum": 3600,
+                "minimum": 0,
+                "type": "number"
+              },
+              "tokens": {
+                "description": "Tokens for the whole team on one case.",
+                "maximum": 2000000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "turns": {
+                "description": "Most turns one agent takes on a case.",
+                "maximum": 50,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
           },
           "time_field": {
             "description": "Field that says when a past case happened. Practice is then the past, and the newest cases are held back. Omitted tries the usual names, such as timestamp and date.",

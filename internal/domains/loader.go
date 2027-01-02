@@ -587,6 +587,9 @@ func validateWave2(d *Domain) error {
 			return fmt.Errorf("duplicate specialist %q", id)
 		}
 		seen[id] = true
+		if err := model.CheckSpecialist(spec); err != nil {
+			return fmt.Errorf("specialist %s: %w", id, err)
+		}
 	}
 	if _, err := TeamStages(d.Specialists); err != nil {
 		return err
@@ -594,6 +597,11 @@ func validateWave2(d *Domain) error {
 	p := d.SpecialistPolicy
 	if p.MaxSpecialists < 0 || p.MaxTotalTokens < 0 || p.MaxCostUSD < 0 || p.MaxTurnsPerSpecialist < 0 || p.MaxWallTimeSeconds < 0 || p.MinHeldOutCases < 0 {
 		return fmt.Errorf("specialist_policy caps must be zero or positive")
+	}
+	for _, tier := range p.AllowedModelTiers {
+		if !slices.Contains(model.ModelTiers, tier) {
+			return fmt.Errorf("specialist_policy.allowed_model_tiers: %q is not one of %s", tier, strings.Join(model.ModelTiers, ", "))
+		}
 	}
 	if d.SwarmPolicy.MaxBoardRounds < 0 || d.SwarmPolicy.MaxReplies < 0 || d.SwarmPolicy.MaxCaseTokens < 0 {
 		return fmt.Errorf("swarm_policy caps must be zero or positive")
