@@ -107,7 +107,7 @@ The item files for the live suite are not in this repository. The datasets are p
 | --- | --- |
 | [Release scorecard](PROVEIT_SCORECARD.md) | Comparison with independent baselines, published with each release |
 | [Pattern discovery](phase13/README.md) | Planted-pattern generator, datasets, and grader |
-| [Exception sensing](exception-sensing/README.md) | Heizen adapter, planted supplier patterns, and routing baselines |
+| [Exception sensing](exception-sensing/README.md) | Heizen, DataCo, inventory, and perpetual slices, plus the offline eval |
 | [DataCo late delivery](exception-sensing/dataco/ATTRIBUTION.md) | Late-delivery slice with personal columns removed |
 | [Store inventory exceptions](exception-sensing/inventory/RULES.md) | Derived forecast, stockout, and overstock rules |
 | [Perpetual inventory and shrink](exception-sensing/perpetual/RULES.md) | Seeded planted scenarios and null controls |
