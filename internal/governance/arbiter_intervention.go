@@ -8,6 +8,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/redact"
 )
@@ -29,6 +30,18 @@ type InterventionContext struct {
 // a fabricated Case or Decision. It fails closed whenever no arbiter verdict
 // can be obtained or the verdict is not explicitly "approve".
 func (s *Service) ArbitrateIntervention(ctx context.Context, d model.Domain, iv InterventionContext, targetName string, params map[string]any, action *model.Action) error {
+	if ctx == nil {
+		ctx = s.callContext("")
+	}
+	ctx, span := obs.StartStep(ctx, "review.arbiter", obs.WithAttrs("agent_factory.review.role", "arbiter", "agent_factory.review.subject", first(targetName, iv.FindingID)))
+	defer span.End()
+	traced := *s
+	traced.arbiterSpan = span
+	_, err := traced.arbitrateIntervention(ctx, d, iv, targetName, params, action)
+	return err
+}
+
+func (s *Service) arbitrateIntervention(ctx context.Context, d model.Domain, iv InterventionContext, targetName string, params map[string]any, action *model.Action) (model.ArbiterReceipt, error) {
 	subject := first(targetName, iv.FindingID)
 	if action != nil && subject == "" {
 		subject = action.ID
@@ -45,7 +58,7 @@ func (s *Service) ArbitrateIntervention(ctx context.Context, d model.Domain, iv 
 	if len(iv.Evidence) == 0 && len(iv.Materiality) == 0 {
 		receipt.Reason = "intervention arbiter requires supporting evidence or materiality"
 		receipt.Source = "fail_closed"
-		return s.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected intervention %s: %s", subject, receipt.Reason))
+		return s.finishArbiterReceipt(d, receipt, fmt.Errorf("arbiter rejected intervention %s: %s", subject, receipt.Reason))
 	}
 	provider, selectErr := s.destructiveArbiterProvider(d)
 	if provider != nil {
@@ -55,7 +68,7 @@ func (s *Service) ArbitrateIntervention(ctx context.Context, d model.Domain, iv 
 	if selectErr != "" {
 		receipt.Reason = selectErr
 		receipt.Source = "fail_closed"
-		return s.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected intervention %s: %s", subject, receipt.Reason))
+		return s.finishArbiterReceipt(d, receipt, fmt.Errorf("arbiter rejected intervention %s: %s", subject, receipt.Reason))
 	}
 	if !arbiterConfigured(s, d, provider) {
 		if provider != nil && provider.Name() == "offline" && !s.factoryHasLiveProvider() {
@@ -63,13 +76,13 @@ func (s *Service) ArbitrateIntervention(ctx context.Context, d model.Domain, iv 
 		}
 		receipt.Reason = "arbiter model is not configured"
 		receipt.Source = "fail_closed"
-		return s.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected intervention %s: %s", subject, receipt.Reason))
+		return s.finishArbiterReceipt(d, receipt, fmt.Errorf("arbiter rejected intervention %s: %s", subject, receipt.Reason))
 	}
 	if provider.Name() == "offline" {
 		if s.factoryHasLiveProvider() {
 			receipt.Reason = "offline arbiter is not allowed on a live factory"
 			receipt.Source = "fail_closed"
-			return s.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected intervention %s: %s", subject, receipt.Reason))
+			return s.finishArbiterReceipt(d, receipt, fmt.Errorf("arbiter rejected intervention %s: %s", subject, receipt.Reason))
 		}
 		return s.offlineDestructiveVerdict(model.Case{}, d, destructiveProposal{Subject: subject, Kind: "intervention", Target: targetName, Params: params, Action: action}, receipt)
 	}
@@ -85,12 +98,9 @@ func (s *Service) ArbitrateIntervention(ctx context.Context, d model.Domain, iv 
 	if err != nil {
 		receipt.Reason = "budget exhausted"
 		receipt.Source = "fail_closed"
-		return s.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected intervention %s: %s", subject, receipt.Reason))
+		return s.finishArbiterReceipt(d, receipt, fmt.Errorf("arbiter rejected intervention %s: %s", subject, receipt.Reason))
 	}
 
-	if ctx == nil {
-		ctx = s.callContext("")
-	}
 	callCtx, cancel := context.WithTimeout(ctx, s.arbiterTimeout())
 	defer cancel()
 
@@ -104,31 +114,31 @@ func (s *Service) ArbitrateIntervention(ctx context.Context, d model.Domain, iv 
 
 	if callErr != nil {
 		receipt.Reason = arbiterCallReason(callCtx, callErr)
-		return s.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected intervention %s: %s", subject, receipt.Reason))
+		return s.finishArbiterReceipt(d, receipt, fmt.Errorf("arbiter rejected intervention %s: %s", subject, receipt.Reason))
 	}
 	if resp.Failed {
 		receipt.Reason = first(resp.FailureReason, "arbiter model failed")
-		return s.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected intervention %s: %s", subject, receipt.Reason))
+		return s.finishArbiterReceipt(d, receipt, fmt.Errorf("arbiter rejected intervention %s: %s", subject, receipt.Reason))
 	}
 	if resp.Truncated {
 		receipt.Reason = "arbiter verdict was truncated"
-		return s.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected intervention %s: %s", subject, receipt.Reason))
+		return s.finishArbiterReceipt(d, receipt, fmt.Errorf("arbiter rejected intervention %s: %s", subject, receipt.Reason))
 	}
 
 	parsed := strictArbiterJSON(resp)
 	verdict, reason, confidence, ok := parseArbiterVerdict(parsed)
 	if !ok {
 		receipt.Reason = "arbiter verdict was unparseable"
-		return s.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected intervention %s: %s", subject, receipt.Reason))
+		return s.finishArbiterReceipt(d, receipt, fmt.Errorf("arbiter rejected intervention %s: %s", subject, receipt.Reason))
 	}
 	receipt.Verdict = verdict
 	receipt.Reason = reason
 	receipt.Confidence = confidence
 	receipt.Approved = verdict == model.ArbiterVerdictApprove
 	if !receipt.Approved {
-		return s.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected intervention %s", subject))
+		return s.finishArbiterReceipt(d, receipt, fmt.Errorf("arbiter rejected intervention %s", subject))
 	}
-	return s.finishArbiterReceipt(receipt, nil)
+	return s.finishArbiterReceipt(d, receipt, nil)
 }
 
 func (s *Service) interventionArbiterRequest(d model.Domain, iv InterventionContext, targetName string, params map[string]any, action *model.Action) providers.Request {
