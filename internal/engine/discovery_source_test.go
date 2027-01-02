@@ -47,7 +47,7 @@ func TestModelPlanRecallOnPlantedFixture(t *testing.T) {
 	}
 }
 
-func TestModelPlanScoreIgnoresFallbackOverlay(t *testing.T) {
+func TestModelPlanIsScoredApartFromTheDetectorBaseline(t *testing.T) {
 	f := openFactory(t)
 	d := loadDiscoveryPackBySliceKey(t, f, "sku")
 	planted, holdout := loadPhase13(t, "planted-seed-13")
@@ -89,15 +89,18 @@ result = findings
 	if sourceHits(result, "model_plan") == 0 {
 		t.Fatalf("model Starlark plan found no planted pattern: %#v", result.BySource)
 	}
-	if sourceHits(result, "pack_detector") == 0 {
-		t.Fatalf("fallback overlay was not scored separately: %#v", result.BySource)
+	if sourceHits(result, "pack_detector") != 0 {
+		t.Fatalf("a built-in check was scored as a discovery: %#v", result.BySource)
+	}
+	if base := result.DetectorBaseline; base == nil || base.Error != "" || len(base.Confirmed) < 2 {
+		t.Fatalf("the built-in checks were not scored on their own: %#v", base)
 	}
 	if result.Path != "model_plan" {
 		t.Fatalf("run path %s", result.Path)
 	}
 }
 
-func TestModelPlanKeepsCreditWhenDetectorWidensSlice(t *testing.T) {
+func TestModelPlanKeepsCreditWhenTheScanNamesTheSameRows(t *testing.T) {
 	f := openFactory(t)
 	d := loadDiscoveryPackBySliceKey(t, f, "sku")
 	planted, holdout := loadPhase13(t, "planted-seed-13")
@@ -134,7 +137,7 @@ result = findings
 		}
 	}
 	if !found {
-		t.Fatalf("detector widening hid the model-plan hit: %#v", result.Confirmed)
+		t.Fatalf("the general scan hid the model-plan hit: %#v", result.Confirmed)
 	}
 }
 
@@ -191,19 +194,19 @@ func TestModelPlanDoesNotClaimWrongMechanism(t *testing.T) {
 	}
 	detector := false
 	for _, row := range result.Confirmed {
-		if row["mechanism"] == "phantom_inventory" && row["source"] == "model_plan" {
-			t.Fatalf("a wrong mechanism took model-plan credit for the detector finding: %#v", row)
-		}
-		if row["mechanism"] == "phantom_inventory" && row["source"] == "pack_detector" {
-			detector = true
+		if row["mechanism"] == "phantom_inventory" {
+			t.Fatalf("the detector's name was given to the agents: %#v", row)
 		}
 	}
+	for _, row := range baselineConfirmed(t, result) {
+		detector = detector || row["mechanism"] == "phantom_inventory" && row["source"] == "pack_detector"
+	}
 	if !detector {
-		t.Fatalf("the detector finding was not kept as pack_detector: %#v", result.Confirmed)
+		t.Fatalf("the detector finding was not kept as pack_detector: %#v", result.DetectorBaseline)
 	}
 }
 
-func TestModelQueryDoesNotHideDetectorName(t *testing.T) {
+func TestModelQueryAndDetectorKeepTheirOwnNames(t *testing.T) {
 	f := openFactory(t)
 	d := loadDiscoveryPackBySliceKeys(t, f, "sku", "supplier_id")
 	planted, holdout := loadPhase13(t, "planted-seed-13")
@@ -218,25 +221,40 @@ func TestModelQueryDoesNotHideDetectorName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	promo, creep := false, false
+	generic := false
 	for _, row := range result.Confirmed {
 		slice, _ := row["slice"].(map[string]any)
-		if row["mechanism"] == "slice_difference" && fmt.Sprint(slice["store_id"]) == "S3" && fmt.Sprint(slice["category"]) == "produce" {
-			t.Fatalf("a generic query name replaced the detector finding: %#v", row)
+		if row["mechanism"] == "promo_spike" || row["mechanism"] == "supplier_lead_time_creep" {
+			t.Fatalf("a generic query name took credit for the detector finding: %#v", row)
 		}
+		if row["mechanism"] == "slice_difference" && fmt.Sprint(slice["store_id"]) == "S3" && fmt.Sprint(slice["category"]) == "produce" {
+			generic = true
+		}
+	}
+	if !generic {
+		t.Fatalf("the agent's own finding is missing: %#v", result.Confirmed)
+	}
+	promo, creep := false, false
+	for _, row := range baselineConfirmed(t, result) {
+		slice, _ := row["slice"].(map[string]any)
 		if row["mechanism"] == "promo_spike" && fmt.Sprint(slice["store_id"]) == "S3" && fmt.Sprint(slice["category"]) == "produce" {
 			promo = true
-			if row["source"] == "model_plan" {
-				t.Fatalf("a generic query name took model-plan credit for the detector finding: %#v", row)
-			}
 		}
 		if row["mechanism"] == "supplier_lead_time_creep" && fmt.Sprint(slice["supplier_id"]) == "SUP-C" {
 			creep = true
 		}
 	}
 	if !promo || !creep {
-		t.Fatalf("detector names missing after a generic SQL query: promo=%v creep=%v confirmed=%#v", promo, creep, result.Confirmed)
+		t.Fatalf("detector names missing after a generic SQL query: promo=%v creep=%v confirmed=%#v", promo, creep, result.DetectorBaseline)
 	}
+}
+
+func baselineConfirmed(t *testing.T, result engine.DiscoveryConfirmResult) []map[string]any {
+	t.Helper()
+	if result.DetectorBaseline == nil || result.DetectorBaseline.Error != "" {
+		t.Fatalf("no detector baseline: %#v", result.DetectorBaseline)
+	}
+	return result.DetectorBaseline.Confirmed
 }
 
 func sourceHits(result engine.DiscoveryConfirmResult, source string) int {
