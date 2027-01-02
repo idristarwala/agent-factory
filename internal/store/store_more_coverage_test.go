@@ -377,7 +377,7 @@ func TestStoreUncoveredSurface(t *testing.T) {
 		if err := st.TouchAPIToken("missing", now); err != nil {
 			t.Fatal(err)
 		}
-		if err := st.ReleaseLease("lease-"+suffix, "holder"); err != nil {
+		if err := st.ReleaseLease("lease-"+suffix, "holder", "fence"); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := st.BoardMessageCount(caseID); err != nil {

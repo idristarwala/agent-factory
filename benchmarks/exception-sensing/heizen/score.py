@@ -2,7 +2,9 @@
 """Score the Heizen sample: planted supplier patterns and routing baselines.
 
 The scorer may read labels. Agent files must not contain those labels.
-Severity and resolution_kind are reported next to the per-code majority baseline.
+Severity and resolution_kind are reported next to a text baseline fitted on
+train descriptions. The per-code majority uses the held-out code, which the
+agent cannot see, so it is reported as oracle_code_majority.
 """
 
 from __future__ import annotations
@@ -167,11 +169,56 @@ def score_field(rows: list[dict], field: str, baseline: dict[str, str], predicto
         if row.get("duplicate_of"):
             continue
         total += 1
-        guess = baseline.get(row["code"]) if predictor == "per_code_majority" else baseline.get("*")
+        guess = baseline.get(row["code"]) if predictor == "oracle_code_majority" else baseline.get("*")
         if guess == str(row[field]):
             hits += 1
     rate = hits / total if total else 0.0
     return {"field": field, "correct": hits, "total": total, "accuracy": round(rate, 4), "predictor": predictor}
+
+
+def paraphrase(description: str) -> str:
+    return description.split("; ")[-1].rstrip(".")
+
+
+def text_majority(train_agent: list[dict], train_labels: list[dict], field: str) -> dict[str, str]:
+    labels = {row["id"]: row for row in train_labels}
+    buckets: dict[str, list[str]] = defaultdict(list)
+    for row in train_agent:
+        label = labels.get(row["id"]) or {}
+        if label.get("duplicate_of"):
+            continue
+        buckets[paraphrase(str(row.get("description") or ""))].append(str(label.get(field) or ""))
+    out = {}
+    for text, values in buckets.items():
+        out[text] = Counter(values).most_common(1)[0][0]
+    fallback = global_majority(
+        [labels[row["id"]] for row in train_agent if row["id"] in labels],
+        field,
+    )
+    out["*"] = fallback.get("*", "")
+    return out
+
+
+def score_text_field(agent_rows: list[dict], labels: list[dict], field: str, baseline: dict[str, str]) -> dict:
+    gold = {row["id"]: row for row in labels}
+    total = 0
+    hits = 0
+    for row in agent_rows:
+        label = gold.get(row["id"]) or {}
+        if label.get("duplicate_of"):
+            continue
+        total += 1
+        guess = baseline.get(paraphrase(str(row.get("description") or "")), baseline.get("*", ""))
+        if guess == str(label.get(field) or ""):
+            hits += 1
+    rate = hits / total if total else 0.0
+    return {
+        "field": field,
+        "correct": hits,
+        "total": total,
+        "accuracy": round(rate, 4),
+        "predictor": "train_text_majority",
+    }
 
 
 def global_majority(train: list[dict], field: str) -> dict[str, str]:
@@ -243,10 +290,12 @@ def score_dir(path: Path) -> dict:
     leaks = leak_report(train_agent) + leak_report(held_agent)
     train = joined(train_agent, train_labels)
     held = joined(held_agent, held_labels)
-    severity_base = majority_by_code(train, "severity")
-    resolution_base = majority_by_code(train, "resolution_kind")
+    severity_oracle = majority_by_code(train, "severity")
+    resolution_oracle = majority_by_code(train, "resolution_kind")
     severity_global = global_majority(train, "severity")
     resolution_global = global_majority(train, "resolution_kind")
+    severity_text = text_majority(train_agent, train_labels, "severity")
+    resolution_text = text_majority(train_agent, train_labels, "resolution_kind")
     report = {
         "path": str(path),
         "leaks": leaks,
@@ -257,13 +306,15 @@ def score_dir(path: Path) -> dict:
         },
         "severity": {
             "heldout_global_majority": score_field(held, "severity", severity_global, "global_majority"),
-            "heldout_per_code_majority": score_field(held, "severity", severity_base, "per_code_majority"),
-            "note": "Per-code majority is the baseline. A model score belongs in the later eval harness.",
+            "heldout_text_majority": score_text_field(held_agent, held_labels, "severity", severity_text),
+            "oracle_code_majority": score_field(held, "severity", severity_oracle, "oracle_code_majority"),
+            "note": "The text baseline is fitted on train descriptions. The code majority uses the held-out code, which agent files hide.",
         },
         "resolution_kind": {
             "heldout_global_majority": score_field(held, "resolution_kind", resolution_global, "global_majority"),
-            "heldout_per_code_majority": score_field(held, "resolution_kind", resolution_base, "per_code_majority"),
-            "note": "Per-code majority is the baseline. A model score belongs in the later eval harness.",
+            "heldout_text_majority": score_text_field(held_agent, held_labels, "resolution_kind", resolution_text),
+            "oracle_code_majority": score_field(held, "resolution_kind", resolution_oracle, "oracle_code_majority"),
+            "note": "The text baseline is fitted on train descriptions. The code majority uses the held-out code, which agent files hide.",
         },
         "owner_role_note": "owner_role is fixed by family, so it is reported only as a trivial map.",
     }
