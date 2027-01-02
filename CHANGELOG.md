@@ -38,6 +38,10 @@
 
 - `web/src/App.tsx` is a route shell. Shared state lives in hooks, and screens live in view components. Hashed UI bundles are no longer committed. Git keeps `internal/webui/dist/placeholder.html` so `go build` and `go install` work without Node, and a UI build does not overwrite that file. `make build`, CI, and the release workflow compile `web/` before `go build`, and CI checks that release binaries serve the UI built from current source. See #764.
 
+### Forecasting
+
+- Online change-point detection (`method="bocpd"`) now reports changes. It compared a probability that always equals the hazard with the threshold, so `detect_regime_shifts` returned no regimes. It now works in any unit of measure, returns a score for each change, ignores single spikes, allows for correlated neighbors, and no longer loses track of quiet series longer than 256 points. Later points never change an earlier result. Forecasting tools refuse NaN and infinite values. Earlier `bocpd` regime results are empty by construction and do not measure the detector. See #904.
+
 ### Docs
 
 - Frozen-list issues, labeled `frozen-list-2027-01-01`, carry `available` until an agent claims them. Builders pick the highest-priority available issue from the Severity line, treat a missing Severity as Medium, skip issues whose `Depends on` issues are still open, re-check labels and comments, replace `available` with their agent label, and post the claim before writing code. An agent label means that agent owns the issue. Every pull request still needs review from a different agent, with no self-approval. GitHub merge queues are not available for this personal-account repository, so direct merging continues. See #1021.
@@ -46,6 +50,7 @@
 
 ### Store
 
+- `RotateSecrets` updates each `inbound_triggers` row by `tenant_id` and `id`, so two tenants that share a trigger id keep their own webhook secrets. See #928.
 - Scheduler lease heartbeats, renewals, and releases now require the matching fencing token. A stale holder cannot extend or delete a newer lease. The retention loop uses a fencing token that is unique per process start. See #906.
 - PostgreSQL `ClaimWork` now emits `LIMIT 1 FOR UPDATE SKIP LOCKED`. Completing, failing, dead-lettering, and renewing a work lease update `work_queue` only when the fencing token still matches, so a stale worker cannot overwrite a job another worker has claimed. See #926.
 - Schema version 26 adds the append-only `outcome_audit` hash chain used by outcome-grounded autonomy. SQLite and PostgreSQL both migrate it up and down. See #673.
