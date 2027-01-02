@@ -20,7 +20,7 @@ Give it a goal and past cases with known answers, and the steward (`internal/ste
 - **Connects to your systems.** MCP servers, HTTP, GraphQL, and SQL sources, signed webhooks, and schedules.
 - **Forecasts with statistical models.** Agents call forecasting and change-point tools instead of guessing numbers. Pattern discovery across whole datasets is experimental. Detectors, profiling, and the discovery loop live in `internal/discovery`.
 - **Learns from realized outcomes.** When `outcome_autonomy` is enabled, the factory scores forecasts, findings, and actions against what happened, raises or lowers trust per finding type, canaries actions, applies learned calibration, and rolls back changes that make the target metric worse.
-- **Runs as one binary.** The CLI, HTTP API, workers, and web UI ship together, with SQLite for one machine and PostgreSQL for many. Both keep tenant rows isolated and migrate the schema in place. Case advance, propose, the tool loop, deferred tools, and specialists live in `internal/runtime`.
+- **Runs as one binary.** The CLI, HTTP API, workers, and web UI ship together, with SQLite for one machine and PostgreSQL for many. Both keep tenant rows isolated and migrate the schema in place. Live writes use the store tenant; a `tenant_id` inside a JSON body cannot retarget another tenant. Case advance, propose, the tool loop, deferred tools, and specialists live in `internal/runtime`.
 
 ## Quickstart
 
