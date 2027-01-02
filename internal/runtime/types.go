@@ -15,7 +15,21 @@ type RegisteredTool struct {
 	InputSchema  map[string]any
 	ReadOnly     bool
 	Client       *mcp.Client
+	Kind         ToolKind
 }
+
+// ToolKind says what runs a tool. A name alone does not decide it, because a tool
+// server may use the name of a built-in tool.
+type ToolKind string
+
+const (
+	// ToolExternal runs on a tool server or through a pinned HTTP add-on.
+	ToolExternal ToolKind = ""
+	// ToolBuiltin runs inside the factory.
+	ToolBuiltin ToolKind = "builtin"
+	// ToolInline returns the fixed result a capability declares.
+	ToolInline ToolKind = "inline"
+)
 
 // Hook is a domain policy hook consulted before a tool runs.
 type Hook func(payload map[string]any) (map[string]any, error)

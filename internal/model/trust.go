@@ -54,6 +54,8 @@ type ArbiterReceipt struct {
 	CostUSD    float64        `json:"cost_usd"`
 	Usage      map[string]any `json:"usage,omitempty"`
 	Source     string         `json:"source"`
+	ToolCallID string         `json:"tool_call_id,omitempty"`
+	DeferredID string         `json:"deferred_id,omitempty"`
 	CreatedAt  string         `json:"created_at"`
 }
 

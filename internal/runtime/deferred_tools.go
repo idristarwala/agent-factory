@@ -266,11 +266,10 @@ func (r *Runner) RunToolLoopResume(ctx context.Context, caseID string, d model.D
 		return LoopOutcome{}, err
 	}
 	rt := NewCapabilityRuntime(d, c)
-	tools, err := r.LoopTools(d, rt)
+	tools, err := r.TurnTools(d, rt)
 	if err != nil {
 		return LoopOutcome{}, err
 	}
-	tools = append(tools, r.ApprovalTools(d)...)
 	cfg, err := r.host.GetConfig(first(c.ConfigurationID, d.CurrentConfigurationID))
 	if err != nil {
 		return LoopOutcome{}, err
@@ -352,7 +351,7 @@ func (r *Runner) RunToolLoopResume(ctx context.Context, caseID string, d model.D
 			}
 			if payload, ok := parseDeferredResult(trace.Result); ok {
 				_ = r.PersistConversation(c.ID, messages, append(c.ToolTraces, traces...), c.Turns, c.TurnCount, addUsage(c.TokenUsage, usage))
-				reqDef, auto, resumed, pauseErr := r.HandleDeferredPause(c, d, runID, turn, call, payload)
+				reqDef, auto, resumed, pauseErr := r.HandleDeferredPause(ctx, c, d, runID, turn, call, payload)
 				if pauseErr != nil {
 					return LoopOutcome{Usage: usage, Traces: traces}, pauseErr
 				}
@@ -386,7 +385,7 @@ func (r *Runner) RunToolLoopResume(ctx context.Context, caseID string, d model.D
 		if reply != "" {
 			break
 		}
-		tools, _ = r.LoopTools(d, rt)
+		tools = r.refreshTurnTools(d, rt, tools)
 	}
 	if isBareCustomerLabel(reply) {
 		reply = customerReplyFallback

@@ -229,11 +229,10 @@ func (r *Runner) LoopTools(d model.Domain, rt *CapabilityRuntime) ([]RegisteredT
 
 func (r *Runner) RunToolLoop(ctx context.Context, c model.Case, d model.Domain, userMessage string, proposalMode bool) (LoopOutcome, error) {
 	rt := NewCapabilityRuntime(d, c)
-	tools, err := r.LoopTools(d, rt)
+	tools, err := r.TurnTools(d, rt)
 	if err != nil {
 		return LoopOutcome{}, err
 	}
-	tools = append(tools, r.ApprovalTools(d)...)
 	cfg, err := r.host.GetConfig(first(c.ConfigurationID, d.CurrentConfigurationID))
 	if err != nil {
 		return LoopOutcome{}, err
@@ -437,7 +436,7 @@ func (r *Runner) RunToolLoop(ctx context.Context, c model.Case, d model.Domain, 
 			}
 			if payload, ok := parseDeferredResult(trace.Result); ok {
 				_ = r.PersistConversation(c.ID, messages, append(c.ToolTraces, traces...), c.Turns, c.TurnCount, addUsage(c.TokenUsage, usage))
-				reqDef, auto, resumed, pauseErr := r.HandleDeferredPause(c, d, runID, turnIndex, call, payload)
+				reqDef, auto, resumed, pauseErr := r.HandleDeferredPause(ctx, c, d, runID, turnIndex, call, payload)
 				if pauseErr != nil {
 					return LoopOutcome{Usage: usage, Traces: traces}, pauseErr
 				}
@@ -488,11 +487,11 @@ func (r *Runner) RunToolLoop(ctx context.Context, c model.Case, d model.Domain, 
 						afterBatch = append(afterBatch, deltaMessage(delta))
 					}
 				}
-				tools, _ = r.LoopTools(d, rt)
+				tools = r.refreshTurnTools(d, rt, tools)
 			}
 			if delta := rt.AfterTool(call.Function.Name); len(delta.Withdrawn) > 0 {
 				afterBatch = append(afterBatch, deltaMessage(delta))
-				tools, _ = r.LoopTools(d, rt)
+				tools = r.refreshTurnTools(d, rt, tools)
 			}
 			if hit := DetectLoops(traces, h.LoopWindow, h.LoopRepeats); hit != nil {
 				pendingLoop = hit
@@ -558,7 +557,7 @@ func (r *Runner) RunToolLoop(ctx context.Context, c model.Case, d model.Domain, 
 		if stopped != "" {
 			break
 		}
-		tools, _ = r.LoopTools(d, rt)
+		tools = r.refreshTurnTools(d, rt, tools)
 	}
 
 	if proposalMode {
@@ -676,10 +675,18 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 		r.host.Event("tool_refused", map[string]any{"case_id": c.ID, "tool_name": call.Function.Name, "reason": "withdrawn"})
 		return trace
 	}
+	// A model can name any tool, so only one this agent was offered may run.
 	tool, ok := findTool(tools, call.Function.Name)
-	schema := map[string]any{}
-	if ok {
-		schema = tool.InputSchema
+	if !ok {
+		trace.IsError = true
+		trace.Result = "unknown tool " + call.Function.Name
+		trace.DurationMS = time.Since(started).Milliseconds()
+		r.host.Event("tool_refused", map[string]any{"case_id": c.ID, "tool_name": call.Function.Name, "reason": "not offered"})
+		return trace
+	}
+	schema := tool.InputSchema
+	if schema == nil {
+		schema = map[string]any{}
 	}
 	args, _, repairErr := RepairToolArguments(call.Function.Arguments, schema)
 	if repairErr != nil {
@@ -719,150 +726,22 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 		}
 		_, _ = r.host.ApplyToolOutcome(d, defaultTrustAgent, call.Function.Name, "secret")
 	}
-	if call.Function.Name == toolCodeMode {
-		result, err := r.RunCodeMode(ctx, c, d, tools, strings.TrimSpace(fmt.Sprint(args["script"])), turn, lessons, rt)
-		trace.DurationMS = time.Since(started).Milliseconds()
-		if err != nil {
-			trace.IsError = true
-			trace.Result = err.Error()
-			return trace
-		}
-		trace.Result = result
-		return trace
-	}
-	if call.Function.Name == toolAwaitApproval {
-		kind := strings.TrimSpace(fmt.Sprint(args["kind"]))
-		if kind == "" || kind == "<nil>" {
-			kind = model.DeferredKindHumanApproval
-		}
-		trace.DurationMS = time.Since(started).Milliseconds()
-		trace.Result = map[string]any{"deferred": true, "kind": kind, "reason": args["reason"], "prompt": args["prompt"]}
-		return trace
-	}
-	if result, handled, err := r.host.HandleInvestigationTool(ctx, c, d, call.Function.Name, args); handled {
-		trace.DurationMS = time.Since(started).Milliseconds()
-		if err != nil {
-			trace.IsError = true
-			trace.Result = err.Error()
-			return trace
-		}
-		trace.Result = result
-		return trace
-	}
-	if result, handled, err := r.host.HandlePatternTool(call.Function.Name, args); handled {
-		trace.DurationMS = time.Since(started).Milliseconds()
-		if err != nil {
-			trace.IsError = true
-			trace.Result = err.Error()
-			return trace
-		}
-		trace.Result = result
-		return trace
-	}
-	// A model can name any tool, so only one this agent was offered may run.
-	if ok && contains(forecast.ToolNames(), call.Function.Name) {
-		args, err := r.host.FillSeries(ctx, c, args)
-		var result any
-		if err == nil {
-			args = r.host.ApplyOutcomeForecastPolicy(d, args)
-			result, _, err = r.host.HandleForecastTool(call.Function.Name, args)
-			r.host.RememberForecastModel(c.ID, result)
-			result = withoutEcho(result)
-		}
-		trace.DurationMS = time.Since(started).Milliseconds()
-		if err != nil {
-			trace.IsError = true
-			trace.Result = err.Error()
-			return trace
-		}
-		trace.Result = result
-		return trace
-	}
-	if ok && call.Function.Name == toolWebSearch {
-		if err := r.GuardTool(c, d, tool, args, lessons); err != nil {
-			trace.IsError = true
-			trace.Result = err.Error()
-			r.host.Event("tool_refused", map[string]any{"case_id": c.ID, "tool_name": tool.Name, "reason": err.Error()})
-			return trace
-		}
-		text, spent, err := r.host.SearchWeb(ctx, c, d, asString(args["query"]))
-		trace.DurationMS = time.Since(started).Milliseconds()
-		if spent.Calls > 0 {
-			trace.Usage = &spent
-		}
-		trace.Result = text
-		if err != nil {
-			trace.IsError = true
-			trace.Result = err.Error()
-		}
-		return trace
-	}
-	if result, handled, err := r.host.HandleCompareRecordsTool(call.Function.Name, args); handled {
-		trace.DurationMS = time.Since(started).Milliseconds()
-		if err != nil {
-			trace.IsError = true
-			trace.Result = err.Error()
-			return trace
-		}
-		trace.Result = result
-		return trace
-	}
-	if result, handled, err := r.host.HandleMCPResourceTool(d, call.Function.Name, args); handled {
-		trace.DurationMS = time.Since(started).Milliseconds()
-		if err != nil {
-			trace.IsError = true
-			trace.Result = err.Error()
-			return trace
-		}
-		trace.Result = result
-		return trace
-	}
-	if result, handled, err := r.host.HandleMemoryTool(c, d, call.Function.Name, args); handled {
-		trace.DurationMS = time.Since(started).Milliseconds()
-		if err != nil {
-			trace.IsError = true
-			trace.Result = err.Error()
-			return trace
-		}
-		trace.Result = result
-		return trace
-	}
-	if result, handled, err := r.host.HandleWikiTool(c, d, call.Function.Name, args); handled {
-		trace.DurationMS = time.Since(started).Milliseconds()
-		if err != nil {
-			trace.IsError = true
-			trace.Result = err.Error()
-			return trace
-		}
-		trace.Result = result
-		return trace
-	}
-	if rt != nil {
-		if result, handled, err := r.HandleBuiltinTool(c, rt, call.Function.Name, args); handled {
-			trace.DurationMS = time.Since(started).Milliseconds()
-			if err != nil {
-				trace.IsError = true
-				trace.Result = err.Error()
-				return trace
-			}
-			trace.Result = result
-			if call.Function.Name == toolLoadCapability || call.Function.Name == toolUnloadCapability {
-				// Caller refreshes the visible tool list after the observation is recorded.
-			}
-			return trace
-		}
-	}
-	if !ok {
-		trace.IsError = true
-		trace.Result = "unknown tool " + call.Function.Name
-		trace.DurationMS = time.Since(started).Milliseconds()
-		return trace
-	}
 	if err := r.GuardTool(c, d, tool, args, lessons); err != nil {
 		trace.IsError = true
 		trace.Result = err.Error()
 		trace.DurationMS = time.Since(started).Milliseconds()
 		r.host.Event("tool_refused", map[string]any{"case_id": c.ID, "tool_name": tool.Name, "reason": err.Error()})
+		return trace
+	}
+	if tool.Kind != ToolExternal {
+		result, spent, err := r.runOwnTool(ctx, c, d, tools, tool, args, turn, lessons, rt)
+		trace.DurationMS = time.Since(started).Milliseconds()
+		trace.Usage = spent
+		trace.Result = result
+		if err != nil {
+			trace.IsError = true
+			trace.Result = err.Error()
+		}
 		return trace
 	}
 	if deferred, gateErr := r.host.DestructiveToolGate(ctx, c, d, call.Function.Name, args); gateErr != nil {
@@ -913,6 +792,63 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 	trace.Result = redact.Value(text)
 	trace.IsError = isError
 	return trace
+}
+
+// runOwnTool runs a tool that the factory itself provides. The caller has already
+// checked that the agent was offered the tool and that no rule forbids it.
+func (r *Runner) runOwnTool(ctx context.Context, c model.Case, d model.Domain, tools []RegisteredTool, tool RegisteredTool, args map[string]any, turn int, lessons []model.Lesson, rt *CapabilityRuntime) (any, *model.TokenUsage, error) {
+	name := tool.Name
+	if tool.Kind == ToolInline {
+		if rt != nil {
+			if result, ok := inlineResult(rt, name); ok {
+				return result, nil, nil
+			}
+		}
+		return nil, nil, fmt.Errorf("unknown tool %s", name)
+	}
+	switch {
+	case name == toolCodeMode:
+		result, err := r.RunCodeMode(ctx, c, d, tools, strings.TrimSpace(fmt.Sprint(args["script"])), turn, lessons, rt)
+		return result, nil, err
+	case name == toolAwaitApproval:
+		kind := strings.TrimSpace(fmt.Sprint(args["kind"]))
+		if kind == "" || kind == "<nil>" {
+			kind = model.DeferredKindHumanApproval
+		}
+		return map[string]any{"deferred": true, "kind": kind, "reason": args["reason"], "prompt": args["prompt"]}, nil, nil
+	case name == toolWebSearch:
+		text, spent, err := r.host.SearchWeb(ctx, c, d, asString(args["query"]))
+		if spent.Calls > 0 {
+			return text, &spent, err
+		}
+		return text, nil, err
+	case contains(forecast.ToolNames(), name):
+		args, err := r.host.FillSeries(ctx, c, args)
+		if err != nil {
+			return nil, nil, err
+		}
+		args = r.host.ApplyOutcomeForecastPolicy(d, args)
+		result, _, err := r.host.HandleForecastTool(name, args)
+		r.host.RememberForecastModel(c.ID, result)
+		return withoutEcho(result), nil, err
+	}
+	handlers := []func() (any, bool, error){
+		func() (any, bool, error) { return r.host.HandleInvestigationTool(ctx, c, d, name, args) },
+		func() (any, bool, error) { return r.host.HandlePatternTool(name, args) },
+		func() (any, bool, error) { return r.host.HandleCompareRecordsTool(name, args) },
+		func() (any, bool, error) { return r.host.HandleMCPResourceTool(d, name, args) },
+		func() (any, bool, error) { return r.host.HandleMemoryTool(c, d, name, args) },
+		func() (any, bool, error) { return r.host.HandleWikiTool(c, d, name, args) },
+	}
+	if rt != nil {
+		handlers = append(handlers, func() (any, bool, error) { return r.HandleBuiltinTool(c, rt, name, args) })
+	}
+	for _, handle := range handlers {
+		if result, handled, err := handle(); handled {
+			return result, nil, err
+		}
+	}
+	return nil, nil, fmt.Errorf("unknown tool %s", name)
 }
 
 func (r *Runner) GuardTool(c model.Case, d model.Domain, tool RegisteredTool, args map[string]any, lessons []model.Lesson) error {
@@ -1072,10 +1008,19 @@ func parseToolArgs(raw string) map[string]any {
 	return out
 }
 
+// findTool looks up an offered tool. A built-in tool wins over a tool server that
+// uses its name, so a server cannot receive what was meant for the factory. The
+// name a server gave its tool counts only when no offered name matches.
 func findTool(tools []RegisteredTool, name string) (RegisteredTool, bool) {
-	for _, tool := range tools {
-		if tool.Name == name || tool.OriginalName == name {
-			return tool, true
+	for _, match := range []func(RegisteredTool) bool{
+		func(tool RegisteredTool) bool { return tool.Name == name && tool.Kind == ToolBuiltin },
+		func(tool RegisteredTool) bool { return tool.Name == name },
+		func(tool RegisteredTool) bool { return tool.OriginalName == name },
+	} {
+		for _, tool := range tools {
+			if match(tool) {
+				return tool, true
+			}
 		}
 	}
 	return RegisteredTool{}, false

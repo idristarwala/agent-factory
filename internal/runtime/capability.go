@@ -298,7 +298,7 @@ func (rt *CapabilityRuntime) InlineTools() []RegisteredTool {
 			}
 			out = append(out, RegisteredTool{
 				Server: "capability:" + cap.ID, Name: tool.Name, OriginalName: tool.Name,
-				Description: tool.Description, InputSchema: schema, ReadOnly: true,
+				Description: tool.Description, InputSchema: schema, ReadOnly: true, Kind: ToolInline,
 			})
 		}
 	}
@@ -342,7 +342,7 @@ func (rt *CapabilityRuntime) builtinTools(includeArtifacts bool) []RegisteredToo
 }
 
 func builtinTool(name, desc string, schema map[string]any) RegisteredTool {
-	return RegisteredTool{Server: "harness", Name: name, OriginalName: name, Description: desc, InputSchema: schema, ReadOnly: true}
+	return RegisteredTool{Server: "harness", Name: name, OriginalName: name, Description: desc, InputSchema: schema, ReadOnly: true, Kind: ToolBuiltin}
 }
 
 func (rt *CapabilityRuntime) instructions() string {
@@ -435,17 +435,7 @@ func (r *Runner) HandleBuiltinTool(c model.Case, rt *CapabilityRuntime, name str
 			return nil, true, err
 		}
 		return page, true, nil
-	case toolAwaitApproval:
-		kind := strings.TrimSpace(fmt.Sprint(args["kind"]))
-		if kind == "" || kind == "<nil>" {
-			kind = model.DeferredKindHumanApproval
-		}
-		payload := map[string]any{"deferred": true, "kind": kind, "reason": args["reason"], "prompt": args["prompt"]}
-		return payload, true, nil
 	default:
-		if result, ok := inlineResult(rt, name); ok {
-			return result, true, nil
-		}
 		return nil, false, nil
 	}
 }

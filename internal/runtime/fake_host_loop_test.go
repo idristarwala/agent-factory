@@ -344,6 +344,13 @@ func (h *fakeHost) DestructiveToolGate(ctx context.Context, c model.Case, d mode
 	return nil, nil
 }
 
+func (h *fakeHost) ArbitrateDeferred(ctx context.Context, c model.Case, d model.Domain, pause model.DeferredToolRequest, args map[string]any) model.ArbiterReceipt {
+	if h.arbitrate != nil {
+		return h.arbitrate(pause, args)
+	}
+	return model.ArbiterReceipt{ID: "arb-none", Reason: "no arbiter"}
+}
+
 func (h *fakeHost) GateCriticForTool(c model.Case, d model.Domain, toolName string, args map[string]any) (map[string]any, error) {
 	return nil, nil
 }
