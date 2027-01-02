@@ -23,12 +23,32 @@ export function saveOffset(streamPath: string, offset: string) {
   }
 }
 
+/** Goes up each time the offsets are cleared, so a stream of an earlier visit cannot write its offset back. */
+let visit = 0;
+
+/** Forgets every stream position kept in this browser. */
+export function clearOffsets() {
+  visit += 1;
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(OFFSET_PREFIX)) {
+        localStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Without storage there is nothing to forget.
+  }
+}
+
 export async function catchUp(streamPath: string, offset = loadOffset(streamPath)): Promise<{ events: StreamEvent[]; next: string; closed: boolean }> {
+  const started = visit;
   const res = await fetch(`${streamPath}?offset=${encodeURIComponent(offset)}`, { credentials: "include" });
   const next = res.headers?.get?.("Stream-Next-Offset") || offset;
   const closed = res.headers?.get?.("Stream-Closed") === "true";
   const text = await res.text();
-  saveOffset(streamPath, next);
+  if (started === visit) {
+    saveOffset(streamPath, next);
+  }
   if (!text) {
     return { events: [], next, closed };
   }
@@ -42,12 +62,18 @@ export async function catchUp(streamPath: string, offset = loadOffset(streamPath
 
 export function subscribeStream(streamPath: string, onEvents: (events: StreamEvent[]) => void): () => void {
   let stopped = false;
+  const started = visit;
+  const keep = (offset: string) => {
+    if (!stopped && started === visit) {
+      saveOffset(streamPath, offset);
+    }
+  };
   let source: EventSource | null = null;
   const start = async () => {
     const offset = loadOffset(streamPath);
     try {
       const caught = await catchUp(streamPath, offset);
-      if (caught.events.length) {
+      if (caught.events.length && !stopped) {
         onEvents(caught.events);
       }
       if (caught.closed || stopped) {
@@ -69,7 +95,7 @@ export function subscribeStream(streamPath: string, onEvents: (events: StreamEve
       source.addEventListener("data", (event) => {
         const message = event as MessageEvent;
         if (message.lastEventId) {
-          saveOffset(streamPath, message.lastEventId);
+          keep(message.lastEventId);
         }
         try {
           const parsed = JSON.parse(message.data) as unknown;
@@ -81,12 +107,12 @@ export function subscribeStream(streamPath: string, onEvents: (events: StreamEve
       source.addEventListener("control", (event) => {
         const message = event as MessageEvent;
         if (message.lastEventId) {
-          saveOffset(streamPath, message.lastEventId);
+          keep(message.lastEventId);
         }
         try {
           const control = JSON.parse(message.data) as { streamNextOffset?: string; streamClosed?: boolean };
           if (control.streamNextOffset) {
-            saveOffset(streamPath, control.streamNextOffset);
+            keep(control.streamNextOffset);
           }
           if (control.streamClosed) {
             source?.close();
