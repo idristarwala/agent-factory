@@ -120,7 +120,13 @@ func (f *Factory) StartDatasetInvestigation(ctx context.Context, domainID, quest
 			req.Records = rows
 		}
 	}
-	return f.StartInvestigationContext(ctx, req)
+	run, err := f.StartInvestigationContext(ctx, req)
+	if ctx != nil && ctx.Err() != nil && run.ID != "" && !investigationEnded(run) {
+		// The caller was stopped, and nobody else waits for the answer.
+		run, _ = f.CancelInvestigation(run.ID)
+		return run, ctx.Err()
+	}
+	return run, err
 }
 
 // StartRuntimeInvestigation is the runtime entry point for an investigation.

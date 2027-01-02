@@ -1130,28 +1130,37 @@ func (s *Store) Lookup(key string) (map[string]any, error) {
 // Remember stores result for key and returns nil, or returns the result that is
 // already stored.
 func (s *Store) Remember(key string, result map[string]any) (map[string]any, error) {
+	var existing map[string]any
+	err := s.Tx(func(tx *sql.Tx) error {
+		var err error
+		existing, err = s.RememberTx(tx, key, result)
+		return err
+	})
+	return existing, err
+}
+
+// RememberTx is Remember inside a transaction. It returns the stored result when
+// the key was used before, and nil when this call stored it.
+func (s *Store) RememberTx(tx *sql.Tx, key string, result map[string]any) (map[string]any, error) {
 	raw, err := canonical.JSON(result)
 	if err != nil {
 		return nil, err
 	}
+	res, err := tx.Exec(s.q(`INSERT INTO idempotency(key, result, created_at, tenant_id) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`),
+		key, string(raw), clock.Format(time.Now().UTC()), s.currentTenantID())
+	if err != nil {
+		return nil, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 1 {
+		return nil, err
+	}
+	var body string
+	query, args := s.bindTenant(`SELECT result FROM idempotency WHERE key = ?`, []any{key}, "", true)
+	if err := tx.QueryRow(s.q(query), args...).Scan(&body); err != nil {
+		return nil, err
+	}
 	var existing map[string]any
-	err = s.Tx(func(tx *sql.Tx) error {
-		existing = nil
-		res, err := tx.Exec(s.q(`INSERT INTO idempotency(key, result, created_at, tenant_id) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`),
-			key, string(raw), clock.Format(time.Now().UTC()), s.currentTenantID())
-		if err != nil {
-			return err
-		}
-		if n, err := res.RowsAffected(); err != nil || n == 1 {
-			return err
-		}
-		var body string
-		query, args := s.bindTenant(`SELECT result FROM idempotency WHERE key = ?`, []any{key}, "", true)
-		if err := tx.QueryRow(s.q(query), args...).Scan(&body); err != nil {
-			return err
-		}
-		return json.Unmarshal([]byte(body), &existing)
-	})
+	err = json.Unmarshal([]byte(body), &existing)
 	return existing, err
 }
 

@@ -1533,6 +1533,10 @@ type StandingPermission struct {
 	Errors           int     `json:"errors"`
 }
 
+// WorkInvestigation is the work kind of a queued investigation. Its CaseID holds
+// the investigation id.
+const WorkInvestigation = "investigation"
+
 type WorkItem struct {
 	ID            string `json:"id"`
 	CaseID        string `json:"case_id"`

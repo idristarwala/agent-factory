@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/egress"
@@ -73,10 +74,9 @@ func (h factoryObserveHost) BeginHumanReview(c model.Case) model.Case {
 func (h factoryObserveHost) ResumeInvestigation(run model.InvestigationRun) {
 	req := requestFromRun(run)
 	req.Records = append([]map[string]any{}, run.IntakeRecords...)
-	req.Wait = true
-	go func() {
-		_, _ = h.f.runInvestigation(context.Background(), run.ID, req)
-	}()
+	if err := h.f.resumeInvestigation(run, req); err != nil {
+		slog.Error("queue investigation after intake failed", "investigation_id", run.ID, "err", err)
+	}
 }
 
 // observe builds the service from the calling factory so a WithTenant copy

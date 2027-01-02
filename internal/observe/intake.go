@@ -278,7 +278,7 @@ func (s *Service) ConfirmIntake(id string, in IntakeConfirmInput) (model.IntakeR
 		if err := s.Host.Save("investigation_run", run.ID, run); err != nil {
 			return rec, err
 		}
-		go s.Host.ResumeInvestigation(run)
+		s.Host.ResumeInvestigation(run)
 	}
 	return rec, nil
 }

@@ -2,8 +2,11 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
@@ -59,6 +62,8 @@ type InvestigationRequest struct {
 	OpenEnded       bool                        `json:"open_ended,omitempty"`
 	HiddenColumns   []string                    `json:"hidden_columns,omitempty"`
 	Canaries        []string                    `json:"canaries,omitempty"`
+	// IdempotencyKey makes a repeated start return the first run.
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
 func (f *Factory) compareRecordsTool() registeredTool {
@@ -112,6 +117,20 @@ func (f *Factory) StartInvestigationContext(ctx context.Context, req Investigati
 	if _, err := f.getDomain(req.DomainID); err != nil {
 		return model.InvestigationRun{}, err
 	}
+	req.IdempotencyKey = strings.TrimSpace(req.IdempotencyKey)
+	hash, err := investigationRequestHash(req)
+	if err != nil {
+		return model.InvestigationRun{}, err
+	}
+	if req.IdempotencyKey != "" {
+		stored, err := f.Store.Recall(investigationKey(req.DomainID, req.IdempotencyKey))
+		if err != nil {
+			return model.InvestigationRun{}, err
+		}
+		if stored != nil {
+			return f.repeatInvestigation(ctx, stored, hash, req.Wait)
+		}
+	}
 	now := f.Clock.NowISO()
 	run := model.InvestigationRun{
 		ID: ids.New("inv"), DomainID: req.DomainID, TenantID: f.Store.CurrentTenant(),
@@ -139,34 +158,30 @@ func (f *Factory) StartInvestigationContext(ctx context.Context, req Investigati
 	} else {
 		run.DoneUnchecked = true
 	}
+	paused := false
 	if d, dErr := f.getDomain(req.DomainID); dErr == nil {
-		paused, intakeErr := f.startInvestigationIntake(&run, d, req.Intake, req.Unattended)
-		if intakeErr != nil {
+		var intakeErr error
+		if paused, intakeErr = f.startInvestigationIntake(&run, d, req.Intake, req.Unattended); intakeErr != nil {
 			return run, intakeErr
 		}
 		if paused {
 			run.IntakeRecords = append([]map[string]any{}, req.Records...)
-			if err := f.save("investigation_run", run.ID, run); err != nil {
-				return run, err
-			}
-			return run, nil
 		}
 	}
-	if err := f.save("investigation_run", run.ID, run); err != nil {
+	stored, err := f.admitInvestigation(run, req, hash, !paused)
+	if err != nil {
 		return run, err
 	}
-	if req.Wait {
-		return f.runInvestigation(ctx, run.ID, req)
+	if stored != nil {
+		return f.repeatInvestigation(ctx, stored, hash, req.Wait)
 	}
-	go func() {
-		scoped := f
-		bg := context.Background()
-		if tenant := f.Store.CurrentTenant(); tenant != "" {
-			bg = store.WithTenant(bg, tenant)
-			scoped = f.WithTenant(bg)
-		}
-		_, _ = scoped.runInvestigation(bg, run.ID, req)
-	}()
+	if paused {
+		return run, nil
+	}
+	if req.Wait {
+		return f.waitForInvestigation(ctx, run.ID)
+	}
+	f.kickInvestigations()
 	return run, nil
 }
 
@@ -174,12 +189,18 @@ func (f *Factory) runInvestigation(ctx context.Context, id string, req Investiga
 	finished := obs.InvestigationStarted()
 	run, err := f.investigate(ctx, id, req)
 	status := run.Status
-	if err != nil {
+	if interrupted(ctx) && status != model.InvestigationCompleted {
+		status = "interrupted"
+	} else if err != nil {
 		status = model.InvestigationFailed
 	}
 	finished(status, first(run.StopReason, "max_wall_time"))
 	return run, err
 }
+
+// interrupted reports that the work was stopped from outside, by a shutdown, a
+// lost lease or a cancel request, and did not run out of time.
+func interrupted(ctx context.Context) bool { return errors.Is(ctx.Err(), context.Canceled) }
 
 func (f *Factory) investigate(ctx context.Context, id string, req InvestigationRequest) (model.InvestigationRun, error) {
 	run, err := f.getInvestigation(id)
@@ -219,6 +240,9 @@ func (f *Factory) investigate(ctx context.Context, id string, req InvestigationR
 		}
 	}()
 
+	if cancelled, current := f.investigationCancelled(id); cancelled {
+		return current, nil
+	}
 	run.Status, run.State = model.InvestigationRunning, model.InvestigationRunning
 	run.UpdatedAt = f.Clock.NowISO()
 	_ = f.save("investigation_run", run.ID, run)
@@ -255,6 +279,9 @@ func (f *Factory) investigate(ctx context.Context, id string, req InvestigationR
 
 	if cancelled, current := f.investigationCancelled(id); cancelled {
 		return current, nil
+	}
+	if interrupted(ctx) {
+		return run, ctx.Err()
 	}
 	if ctx.Err() != nil {
 		run.Status, run.State = model.InvestigationBudget, model.InvestigationBudget
@@ -483,14 +510,15 @@ func (f *Factory) CancelInvestigation(id string) (model.InvestigationRun, error)
 		run.FinishedAt = f.Clock.NowISO()
 	}
 	run.UpdatedAt = f.Clock.NowISO()
+	// Save first, so the run finds the request when its context ends.
+	if err := f.save("investigation_run", run.ID, run); err != nil {
+		return run, err
+	}
 	f.investMu.Lock()
 	if cancel := f.investCancel[id]; cancel != nil {
 		cancel()
 	}
 	f.investMu.Unlock()
-	if err := f.save("investigation_run", run.ID, run); err != nil {
-		return run, err
-	}
 	return run, nil
 }
 
@@ -522,6 +550,8 @@ func requestFromRun(run model.InvestigationRun) InvestigationRequest {
 	return req
 }
 
+// rehydrateInvestigations queues runs that a version without the queue left
+// unfinished. Queued runs already have their place.
 func (f *Factory) rehydrateInvestigations() error {
 	rows, err := f.listKind("investigation_run")
 	if err != nil {
@@ -529,26 +559,17 @@ func (f *Factory) rehydrateInvestigations() error {
 	}
 	for _, raw := range rows {
 		run, err := decode[model.InvestigationRun](raw)
-		if err != nil {
+		if err != nil || investigationEnded(run) {
 			continue
 		}
-		if run.Status != model.InvestigationQueued && run.Status != model.InvestigationRunning {
-			continue
+		scoped := f
+		if run.TenantID != "" {
+			scoped = f.WithTenant(store.WithTenant(context.Background(), run.TenantID))
 		}
-		req := requestFromRun(run)
-		if run.SnapshotID != "" {
-			if snapRaw, err := f.Store.Get("dataset_snapshot", run.SnapshotID); err == nil && snapRaw != nil {
-				snap, _ := decode[model.DatasetSnapshot](snapRaw)
-				req.Records = snap.Records
-			}
+		req := scoped.investigationRequest(run)
+		if err := scoped.Store.Tx(func(tx *sql.Tx) error { return scoped.enqueueInvestigation(tx, run, req) }); err != nil {
+			slog.Error("queue unfinished investigation failed", "investigation_id", run.ID, "err", err)
 		}
-		go func(id string, req InvestigationRequest) {
-			scoped := f
-			if run.TenantID != "" {
-				scoped = f.WithTenant(store.WithTenant(context.Background(), run.TenantID))
-			}
-			_, _ = scoped.runInvestigation(context.Background(), id, req)
-		}(run.ID, req)
 	}
 	return nil
 }
