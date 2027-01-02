@@ -277,6 +277,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Why:** `internal/engine` held the steward loop together with case execution, which made the package large and caused merge conflicts. The steward can change a design without owning case runtime.
 
+### A stopped build can continue
+
+**Decision:** A build saves its practice split, finished rounds, best design, and spend as it goes. `agent-factory build --resume BUILD_ID --spending-limit USD` continues that build when the new limit is higher than the money already spent. Prior spend counts toward the new limit. Finished rounds are not designed or charged again. This works after a budget stop, a cancel, a timeout, or a crash that left the saved record behind.
+
+**Why:** Restarting a build throws away paid rounds. Raising the budget has to continue the same work.
+
 ### Scorecard rendering lives outside the engine
 
 **Decision:** Prove It scorecard formatting, verification, and publication scans live in `internal/scorecard`. The engine still locks the evaluator, writes the run record, and exposes the same CLI and API methods.
@@ -288,6 +294,18 @@ This record explains the main choices in Agent Factory, why they were made, and 
 **Decision:** The owner can set both how much a goal build may spend and how many tokens it may use. A larger spending limit raises the default token cap in the same proportion. The spending limit remains the hard stop on money, and the build reports which limit stopped it.
 
 **Why:** A fixed token cap stopped design work after a larger spending limit had been set, so the extra budget could not be used.
+
+### Score exception sensing in three steps
+
+**Decision:** The exception-sensing eval scores detection and dedup, attribution, and routing as separate steps. Routing covers severity, owner role, and resolution kind. Each step is reported next to a simple baseline. Heizen severity and resolution kind use a text majority fitted on train descriptions. The per-code majority looks up the held-out code, so it is reported as `oracle_code_majority`. Without recorded answers, governance routing accuracy is not scored.
+
+**Why:** A single accuracy number hides a detector that finds the right rows and still routes them to the wrong owner. A baseline that reads a hidden label is not a fair comparison.
+
+### Route exception answers by governance mode
+
+**Decision:** `examples/exception-sensing` answers with detection, dedup, root cause, severity, owner role, and resolution kind. In hybrid and human-governed mode, a `judgment` resolution or severity `1` waits for a person. Autonomous mode keeps the ordinary review queue and does not hold those answers.
+
+**Why:** A judgment call and the most severe exceptions need a person when the domain is governed. Autonomous mode still records the answer and leaves review to the ordinary queue.
 
 ### Keep holdouts sealed
 

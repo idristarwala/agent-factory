@@ -170,10 +170,20 @@ func (b *Builder) prepareBuild(in BuildSwarmInput) (*run, error) {
 }
 
 func (r *run) create(ctx context.Context) error {
-	if err := r.readRules(ctx); err != nil {
-		return r.keepOrFail(ctx, err)
+	if !r.rulesRead {
+		if err := r.readRules(ctx); err != nil {
+			return r.keepOrFail(ctx, err)
+		}
+		r.rulesRead = true
+		r.saveCheckpoint()
 	}
-	r.design(ctx, map[string]any{})
+	feedback := r.feedback
+	if feedback == nil {
+		feedback = map[string]any{}
+	}
+	if !r.designDone {
+		r.design(ctx, feedback)
+	}
 	if r.build.Status == model.SwarmBuildNeedsAnswers {
 		return nil
 	}
@@ -240,8 +250,12 @@ func (r *run) readRules(ctx context.Context) error {
 
 // start saves the record and does the work in the background.
 func (r *run) start(work func(context.Context) error) (model.SwarmBuild, error) {
+	if err := r.claimBuild(); err != nil {
+		return r.build, err
+	}
 	r.step("Reading the goal and the past cases")
 	if r.saveErr != nil {
+		r.releaseBuild()
 		return r.build, r.saveErr
 	}
 	begun := r.build
@@ -250,7 +264,21 @@ func (r *run) start(work func(context.Context) error) (model.SwarmBuild, error) 
 }
 
 func (r *run) finish(ctx context.Context, work func(context.Context) error) (model.SwarmBuild, error) {
+	if r.leaseToken == "" {
+		if err := r.claimBuild(); err != nil {
+			return r.build, err
+		}
+	}
+	defer r.releaseBuild()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	r.leaseMu.Lock()
+	r.leaseCancel = cancel
+	r.leaseMu.Unlock()
 	ctx, r.budget = WithBudget(r.host.WithPictures(ctx), r.maySpend, r.host.CallCost)
+	if r.priorSpent > 0 {
+		r.budget.SetSpent(r.priorSpent)
+	}
 	defer r.budget.Stop()
 	if r.build.Kind == "improve" {
 		r.budget.SetDomain(DomainBudget{
@@ -266,6 +294,10 @@ func (r *run) finish(ctx context.Context, work func(context.Context) error) (mod
 	if r.build.Kind == "build" {
 		err = r.chargeBuild()
 	}
+	r.saveCheckpoint()
+	if r.build.Status == model.SwarmBuildReady && r.build.Single != nil {
+		r.build.CanResume = false
+	}
 	if err != nil {
 		r.build.Reason += "; what it cost could not be charged to the domain: " + err.Error()
 	}
@@ -276,19 +308,28 @@ func (r *run) finish(ctx context.Context, work func(context.Context) error) (mod
 // chargeBuild counts what a build cost against the domain it made. An
 // improvement pays call by call instead, because its domain is in use.
 func (r *run) chargeBuild() error {
-	if r.build.CostUSD <= 0 {
+	delta := r.build.CostUSD - r.charged
+	if delta <= 0 {
 		return nil
 	}
 	d, err := r.host.GetDomain(r.build.DomainID)
 	if err != nil {
 		return nil // The build failed before it made a domain.
 	}
-	return r.host.RecordSpending(d.ID, r.build.CostUSD, d.LimitUSD())
+	if err := r.host.RecordSpending(d.ID, delta, d.LimitUSD()); err != nil {
+		return err
+	}
+	r.charged = r.build.CostUSD
+	return nil
 }
 
 // step records progress, so a person watching sees what is happening.
 func (r *run) step(text string) {
-	r.build.Step, r.build.UpdatedAt, r.build.CostUSD = text, r.host.NowISO(), r.budget.Total()
+	r.build.Step, r.build.UpdatedAt = text, r.host.NowISO()
+	if r.budget != nil {
+		r.build.CostUSD = r.budget.Total()
+	}
+	r.saveCheckpoint()
 	r.saveErr = r.host.Save("swarm_build", r.build.ID, r.build)
 }
 
@@ -347,6 +388,25 @@ type run struct {
 	scoredHeldOut []Case
 	// checkTokens is what the checks used. They run side by side.
 	checkTokens atomic.Int64
+	// nextRound is the design round a resumed build starts at.
+	nextRound int
+	// priorSpent is money this build already spent before it was resumed.
+	priorSpent float64
+	// charged is build cost already recorded on the domain.
+	charged float64
+	// feedback is what the next design is told about the last one.
+	feedback map[string]any
+	// resuming is set when this run continues a saved build.
+	resuming bool
+	// rulesRead is set once the supplied rules have been read.
+	rulesRead bool
+	// designDone is set once designing has finished and the final test may start.
+	designDone bool
+	// leaseToken is this run's claim on the build.
+	leaseMu     sync.Mutex
+	leaseToken  string
+	leaseStop   chan struct{}
+	leaseCancel context.CancelFunc
 	// tokenStopped is set when the token cap, not the spending limit, ended design work.
 	tokenStopped bool
 }
@@ -354,7 +414,15 @@ type run struct {
 // design drafts, loads, and tries designs until one gets every practice case
 // right or the rounds run out. It keeps the best one.
 func (r *run) design(ctx context.Context, feedback map[string]any) {
-	for round := 1; round <= r.in.MaxRounds; round++ {
+	start := 1
+	if r.nextRound > 1 {
+		start = r.nextRound
+	}
+	if start > r.in.MaxRounds {
+		r.designDone = true
+		return
+	}
+	for round := start; round <= r.in.MaxRounds; round++ {
 		if ctx.Err() != nil {
 			r.build.Reason = r.stopWhy(ctx)
 			return
@@ -406,6 +474,8 @@ func (r *run) design(ctx context.Context, feedback map[string]any) {
 		if len(r.practice) == 0 {
 			r.build.Rounds = append(r.build.Rounds, record)
 			r.best, r.bestDraft = def, draft
+			r.designDone = true
+			r.saveCheckpoint()
 			return
 		}
 		score := r.tryOut(ctx, def, len(draft.Agents) > 0, r.in.MaxRounds-round+1, fmt.Sprintf("Trying design %d", round))
@@ -417,6 +487,17 @@ func (r *run) design(ctx context.Context, feedback map[string]any) {
 		}
 		r.checkPractice(ctx, &score, &r.bestScore)
 		all := score.all()
+		if err := answered(&all); err != nil {
+			// Most cases got no answer, so this try is not a finished round.
+			// A later resume tries the same round again.
+			record.Error = err.Error()
+			r.build.Rounds = append(r.build.Rounds, record)
+			r.build.Reason = err.Error()
+			r.nextRound = round
+			r.feedback = feedback
+			r.saveCheckpoint()
+			return
+		}
 		record.Practice = &all
 		if score.unseen.Total > 0 {
 			record.Unseen = &score.unseen
@@ -425,22 +506,41 @@ func (r *run) design(ctx context.Context, feedback map[string]any) {
 		if better {
 			r.best, r.bestDraft, r.bestScore = def, draft, score
 		}
-		if all.Correct == all.Total || answered(&all) != nil || round == r.in.MaxRounds {
+		if all.Correct == all.Total || round == r.in.MaxRounds {
 			r.build.Rounds = append(r.build.Rounds, record)
+			r.nextRound = round + 1
+			r.feedback = feedback
+			r.designDone = true
+			r.saveCheckpoint()
 			return
 		}
-		record.Causes = r.studyMistakes(ctx, draft, score)
+		// Save the scored round before the study call. A kill during that call
+		// must not make the resume pay for the same practice cases again.
 		r.build.Rounds = append(r.build.Rounds, record)
+		r.nextRound = round + 1
+		// Keep this round's mistakes even if the study call is killed.
+		if better {
+			r.feedback = mistakeFeedback(draft, score)
+		} else {
+			r.feedback = feedback
+		}
+		r.saveCheckpoint()
+		_ = r.host.Save("swarm_build", r.build.ID, r.build)
+		record.Causes = r.studyMistakes(ctx, draft, score)
+		r.build.Rounds[len(r.build.Rounds)-1].Causes = record.Causes
 		delete(feedback, "error")
 		// The next design starts from the best one so far. A change that did not
 		// help is named, so the steward does not make it twice.
 		if better {
 			feedback = mistakeFeedback(draft, score)
 			feedback["causes"] = record.Causes
-			continue
+		} else {
+			tried, _ := feedback["changes_that_did_not_help"].([]map[string]any)
+			feedback["changes_that_did_not_help"] = append(tried, changeThatFailed(draft, score, record.Causes))
 		}
-		tried, _ := feedback["changes_that_did_not_help"].([]map[string]any)
-		feedback["changes_that_did_not_help"] = append(tried, changeThatFailed(draft, score, record.Causes))
+		r.nextRound = round + 1
+		r.feedback = feedback
+		r.saveCheckpoint()
 	}
 }
 
@@ -769,6 +869,7 @@ func (r *run) adopt() error {
 	r.build.DomainID, r.build.Status = d.ID, model.SwarmBuildReady
 	if r.build.Kind == "build" {
 		r.rules = append(r.rules, r.waiting...)
+		r.waiting = nil
 		r.host.LockRules()
 		for i := range r.rules {
 			r.rules[i].DomainID = d.ID
@@ -782,6 +883,7 @@ func (r *run) adopt() error {
 		}
 	}
 	teamRules := []string{}
+	r.build.Rules = nil
 	for _, rule := range r.rules {
 		r.build.Rules = append(r.build.Rules, r.host.RuleRef(rule))
 	}
@@ -894,7 +996,7 @@ func (b *Builder) ListSwarmBuilds(domainID string) ([]model.SwarmBuild, error) {
 			return nil, err
 		}
 		if domainID == "" || build.DomainID == domainID {
-			out = append(out, b.stalledBuild(build))
+			out = append(out, b.withResumeFlag(b.stalledBuild(build)))
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt > out[j].CreatedAt })
@@ -911,7 +1013,7 @@ func (b *Builder) GetSwarmBuild(id string) (model.SwarmBuild, error) {
 		return model.SwarmBuild{}, errs.NewNotFound("unknown build " + id)
 	}
 	build, err := decode[model.SwarmBuild](raw)
-	return b.stalledBuild(build), err
+	return b.withResumeFlag(b.stalledBuild(build)), err
 }
 
 // stalledBuild reports a build that stopped with its process as failed.

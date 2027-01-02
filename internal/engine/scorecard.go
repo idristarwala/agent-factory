@@ -62,10 +62,6 @@ func (f *Factory) GenerateProveItScorecard(recorded map[string]any, version, com
 	if recorded["evaluator_hash"] == nil {
 		recorded["evaluator_hash"] = lock.Hash
 	}
-	if recorded["replication"] == nil {
-		tablesPreview := scorecard.CSVTables(recorded)
-		recorded["replication"] = scorecard.ReplicationSummary(tablesPreview["datasets.csv"])
-	}
 	card, tables := scorecard.Build(recorded, version)
 	markdown := scorecard.RenderMarkdown(card, tables)
 	if outDir != "" {

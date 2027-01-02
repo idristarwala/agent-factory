@@ -15,6 +15,8 @@ import (
 type TreeOptions struct {
 	SkillsDisabled bool
 	Script         []providers.Response
+	// Provider replaces the scripted provider when set.
+	Provider providers.Provider
 }
 
 // TreeReport records tool trajectories and artifacts from a hermetic run.
@@ -47,18 +49,19 @@ func (s *scriptedProvider) Complete(ctx context.Context, req providers.Request) 
 
 // RunTree boots a domain in t.TempDir-equivalent workDir against a scripted provider.
 func RunTree(workDir, domainDir string, opts TreeOptions) (TreeReport, error) {
-	provider := &scriptedProvider{script: opts.Script}
+	provider := opts.Provider
+	if provider == nil {
+		provider = &scriptedProvider{script: opts.Script}
+	}
 	f, err := engine.Open(filepath.Join(workDir, "tree.db"), provider, nil)
 	if err != nil {
 		return TreeReport{}, err
 	}
 	defer f.Close()
+	f.WithoutSkills = opts.SkillsDisabled
 	d, _, err := f.LoadDomain(domainDir, nil)
 	if err != nil {
 		return TreeReport{}, err
-	}
-	if opts.SkillsDisabled {
-		d.Skill = ""
 	}
 	c, err := f.Admit(d.ID, "tree-case", nil, "")
 	if err != nil {

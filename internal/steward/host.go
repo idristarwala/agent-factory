@@ -31,6 +31,9 @@ type Host interface {
 	GetDomain(id string) (model.Domain, error)
 	Save(kind, id string, value any) error
 	Get(kind, id string) (map[string]any, error)
+	ClaimBuildLease(id, token string, ttl time.Duration) (bool, error)
+	RenewBuildLease(id, token string, ttl time.Duration) (bool, error)
+	ReleaseBuildLease(id, token string) error
 	ListKind(kind string) ([]map[string]any, error)
 	Event(kind string, payload map[string]any)
 	SuppliedRule(ctx context.Context, d model.Domain, actorID, words string, known []model.Lesson) (model.Lesson, error)
