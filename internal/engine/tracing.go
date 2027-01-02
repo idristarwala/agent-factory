@@ -92,6 +92,17 @@ func traced[T any](f *Factory, caseID, name string, run func(*obs.Span) (T, erro
 	return run(span)
 }
 
+// tracedToolReview reviews changed MCP tools in its own span. The definitions
+// are text from outside, so the span holds only counts.
+func (f *Factory) tracedToolReview(ctx context.Context, d model.Domain, server string, seen mcpManifest, changes []toolChange) (err error) {
+	ctx, span := obs.Start(obs.WithDomain(ctx, d.ID), "review.tools", obs.WithAttrs(
+		"agent_factory.review.role", "judge", "agent_factory.review.subject", "mcp:"+server,
+		"agent_factory.review.model_called", true, "agent_factory.review.tools", len(changes),
+	))
+	defer func() { endStep(span, err) }()
+	return f.reviewToolChanges(ctx, d, server, seen, changes)
+}
+
 // admitCase starts the trace of a case. The case keeps the admit span as its
 // parent, so later work joins the same trace on any machine.
 func (f *Factory) admitCase(in AdmitOptions) (model.Case, error) {

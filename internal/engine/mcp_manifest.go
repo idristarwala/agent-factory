@@ -16,8 +16,8 @@ import (
 const mcpManifestKind = "mcp_manifest"
 
 // mcpManifest records the tools approved for one MCP server or action target.
-// The first connection approves what it finds. After that, only a person with
-// owner or policy authority can change it.
+// The first connection approves what it finds. After that, a person with owner
+// or policy authority changes it, or the reviewing agent where agents decide.
 type mcpManifest struct {
 	DomainID string `json:"domain_id,omitempty"`
 	Server   string `json:"server"`
@@ -28,6 +28,11 @@ type mcpManifest struct {
 	Digest     string            `json:"digest"`
 	ApprovedBy string            `json:"approved_by"`
 	ApprovedAt string            `json:"approved_at"`
+	// Definitions holds the approved definitions, so a review can compare them.
+	Definitions map[string]mcp.Tool `json:"definitions,omitempty"`
+	Reviews     []mcpToolReview     `json:"reviews,omitempty"`
+	// ReviewRounds holds when agents reviewed this server in the last day.
+	ReviewRounds []string `json:"review_rounds,omitempty"`
 }
 
 // MCPToolStatus compares one tool with the approved manifest.
@@ -37,6 +42,9 @@ type MCPToolStatus struct {
 	// Status is approved, changed, or new.
 	Status string `json:"status"`
 	Digest string `json:"digest"`
+	// DecidedBy and Reason show the last review of this definition.
+	DecidedBy string `json:"decided_by,omitempty"`
+	Reason    string `json:"reason,omitempty"`
 }
 
 // MCPServerTools is what one MCP server offers now.
@@ -68,21 +76,21 @@ func (f *Factory) saveMCPManifest(id string, rec mcpManifest, event string) erro
 	return nil
 }
 
-// approvedMCPTools returns the approved digests, and approves the current tools
-// when this server has no manifest yet.
-func (f *Factory) approvedMCPTools(d model.Domain, name string, server domains.MCPServer, tools []mcp.Tool) (map[string]string, error) {
+// mcpManifest returns the approved tools, and approves the current ones when
+// this server has no manifest yet.
+func (f *Factory) mcpManifest(d model.Domain, name string, server domains.MCPServer, tools []mcp.Tool) (mcpManifest, error) {
 	id := mcpManifestID(d.ID, name)
 	rec, err := store.GetTyped[mcpManifest](f.Store, mcpManifestKind, id)
 	if err != nil {
-		return nil, err
+		return rec, err
 	}
 	if source := mcpServerSource(server); rec.Source != source {
-		rec = mcpManifest{DomainID: d.ID, Server: name, Source: source, Tools: mcp.ToolDigests(tools), ApprovedBy: "first_connection"}
+		rec = mcpManifest{DomainID: d.ID, Server: name, Source: source, Tools: mcp.ToolDigests(tools), Definitions: toolDefinitions(tools), ApprovedBy: "first_connection"}
 		if err := f.saveMCPManifest(id, rec, "mcp_manifest_pinned"); err != nil {
-			return nil, err
+			return rec, err
 		}
 	}
-	return rec.Tools, nil
+	return rec, nil
 }
 
 // activateMCPTools builds the usable tools from what each server lists. A tool
@@ -93,10 +101,11 @@ func (f *Factory) activateMCPTools(d model.Domain, sess *mcpSession, listed [][]
 	held := map[string]string{}
 	for i, tools := range listed {
 		server := sess.servers[i]
-		approved, err := f.approvedMCPTools(d, mcpServerName(d, loaded, i), server, tools)
+		manifest, err := f.mcpManifest(d, mcpServerName(d, loaded, i), server, tools)
 		if err != nil {
 			return nil, nil, fmt.Errorf("mcp tool manifest %s: %w", server.Name, err)
 		}
+		approved := manifest.Tools
 		for _, tool := range tools {
 			digest := mcp.ToolDigest(tool)
 			if approved[tool.Name] != digest {
@@ -180,16 +189,20 @@ func (f *Factory) MCPTools(domainID string) ([]MCPServerTools, error) {
 	var out []MCPServerTools
 	for i, tools := range listed {
 		name := mcpServerName(d, f.mcpDomain(d), i)
-		approved, err := f.approvedMCPTools(d, name, sess.servers[i], tools)
+		manifest, err := f.mcpManifest(d, name, sess.servers[i], tools)
 		if err != nil {
 			return nil, err
 		}
 		view := MCPServerTools{Server: name, Digest: mcp.ManifestDigest(mcp.ToolDigests(tools))}
 		for _, tool := range tools {
 			digest := mcp.ToolDigest(tool)
-			view.Tools = append(view.Tools, MCPToolStatus{
-				Name: tool.Name, Description: tool.Description, Digest: digest, Status: mcpToolStatus(approved, tool.Name, digest),
-			})
+			status := MCPToolStatus{
+				Name: tool.Name, Description: tool.Description, Digest: digest, Status: mcpToolStatus(manifest.Tools, tool.Name, digest),
+			}
+			if review := manifest.lastReview(tool.Name, digest); review != nil {
+				status.DecidedBy, status.Reason = review.By, review.Reason
+			}
+			view.Tools = append(view.Tools, status)
 		}
 		out = append(out, view)
 	}
@@ -218,7 +231,7 @@ func (f *Factory) ApproveMCPTools(actorID, domainID, server, digest string) erro
 		if mcp.ManifestDigest(digests) != strings.TrimSpace(digest) {
 			return f.refuse("mcp", "the tools changed after they were reviewed; list them again")
 		}
-		rec := mcpManifest{DomainID: d.ID, Server: name, Source: mcpServerSource(sess.servers[i]), Tools: digests, ApprovedBy: actorID}
+		rec := mcpManifest{DomainID: d.ID, Server: name, Source: mcpServerSource(sess.servers[i]), Tools: digests, Definitions: toolDefinitions(tools), ApprovedBy: actorID}
 		if err := f.saveMCPManifest(mcpManifestID(d.ID, name), rec, "mcp_manifest_approved"); err != nil {
 			return err
 		}

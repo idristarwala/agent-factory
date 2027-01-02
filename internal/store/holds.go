@@ -123,12 +123,12 @@ func (s *Store) SettleAbandonedHolds(now time.Time) (int, error) {
 	}); err != nil {
 		return 0, err
 	}
-	return s.settleAbandoned(now, `SELECT id, COALESCE(tenant_id, '') FROM reservations WHERE status = 'reserved' AND owner <> ? AND renewed_at <> '' AND renewed_at < ?`)
+	return s.settleAbandoned(now, `SELECT id, tenant_id FROM reservations WHERE status = 'reserved' AND owner <> ? AND renewed_at <> '' AND renewed_at < ?`)
 }
 
 // settleAbandonedOf does the same for one domain of the current tenant.
 func (s *Store) settleAbandonedOf(domainID string, now time.Time) (int, error) {
-	return s.settleAbandoned(now, `SELECT id, COALESCE(tenant_id, '') FROM reservations WHERE status = 'reserved' AND owner <> ? AND renewed_at <> '' AND renewed_at < ? AND domain_id = ? AND COALESCE(tenant_id, '') = ?`,
+	return s.settleAbandoned(now, `SELECT id, tenant_id FROM reservations WHERE status = 'reserved' AND owner <> ? AND renewed_at <> '' AND renewed_at < ? AND domain_id = ? AND tenant_id = ?`,
 		domainID, s.currentTenantID())
 }
 
@@ -179,7 +179,7 @@ func (s *Store) abandonedHolds(query string, args ...any) ([]abandonedHold, erro
 // hold came to in this domain so far, because the call can have been billed.
 // Without such a price it books all of it.
 func (s *Store) settleAbandonedTx(tx *sql.Tx, hold abandonedHold, before string) (float64, bool, error) {
-	lock := `SELECT domain_id, amount FROM reservations WHERE id = ? AND COALESCE(tenant_id, '') = ? AND status = 'reserved' AND renewed_at < ?`
+	lock := `SELECT domain_id, amount FROM reservations WHERE id = ? AND tenant_id = ? AND status = 'reserved' AND renewed_at < ?`
 	if s.dialect == Postgres {
 		lock += ` FOR UPDATE`
 	}
@@ -194,7 +194,7 @@ func (s *Store) settleAbandonedTx(tx *sql.Tx, hold abandonedHold, before string)
 		return 0, false, err
 	}
 	var dearest sql.NullFloat64
-	if err := tx.QueryRow(s.q(`SELECT MAX(charged) FROM reservations WHERE domain_id = ? AND COALESCE(tenant_id, '') = ? AND status = 'settled' AND amount = ?`),
+	if err := tx.QueryRow(s.q(`SELECT MAX(charged) FROM reservations WHERE domain_id = ? AND tenant_id = ? AND status = 'settled' AND amount = ?`),
 		domainID, hold.tenant, amount).Scan(&dearest); err != nil {
 		return 0, false, err
 	}
@@ -202,10 +202,10 @@ func (s *Store) settleAbandonedTx(tx *sql.Tx, hold abandonedHold, before string)
 	if dearest.Valid {
 		charged = math.Min(amount, dearest.Float64)
 	}
-	if _, err := tx.Exec(s.q(`UPDATE reservations SET status = 'abandoned', charged = ? WHERE id = ? AND COALESCE(tenant_id, '') = ?`), charged, hold.id, hold.tenant); err != nil {
+	if _, err := tx.Exec(s.q(`UPDATE reservations SET status = 'abandoned', charged = ? WHERE id = ? AND tenant_id = ?`), charged, hold.id, hold.tenant); err != nil {
 		return 0, false, err
 	}
-	_, err = tx.Exec(s.q(`UPDATE budget SET reserved = reserved - ?, committed = committed + ? WHERE domain_id = ? AND COALESCE(tenant_id, '') = ?`), amount, charged, domainID, hold.tenant)
+	_, err = tx.Exec(s.q(`UPDATE budget SET reserved = reserved - ?, committed = committed + ? WHERE domain_id = ? AND tenant_id = ?`), amount, charged, domainID, hold.tenant)
 	return charged, true, err
 }
 
@@ -215,7 +215,7 @@ func (s *Store) settleAbandonedTx(tx *sql.Tx, hold abandonedHold, before string)
 // the booked one.
 func (s *Store) finishHold(reservationID, status string, actual *float64) error {
 	err := s.Tx(func(tx *sql.Tx) error {
-		lock := `SELECT domain_id, amount, status, COALESCE(charged, 0) FROM reservations WHERE id = ? AND COALESCE(tenant_id, '') = ?`
+		lock := `SELECT domain_id, amount, status, COALESCE(charged, 0) FROM reservations WHERE id = ? AND tenant_id = ?`
 		if s.dialect == Postgres {
 			lock += ` FOR UPDATE`
 		}
@@ -232,7 +232,7 @@ func (s *Store) finishHold(reservationID, status string, actual *float64) error 
 		if actual != nil {
 			spent = math.Max(0, *actual)
 		}
-		res, err := tx.Exec(s.q(`UPDATE reservations SET status = ?, charged = ? WHERE id = ? AND status = ? AND COALESCE(tenant_id, '') = ?`), status, spent, reservationID, was, s.currentTenantID())
+		res, err := tx.Exec(s.q(`UPDATE reservations SET status = ?, charged = ? WHERE id = ? AND status = ? AND tenant_id = ?`), status, spent, reservationID, was, s.currentTenantID())
 		if err != nil {
 			return err
 		}
@@ -247,7 +247,7 @@ func (s *Store) finishHold(reservationID, status string, actual *float64) error 
 		if was == "abandoned" {
 			held = 0
 		}
-		_, err = tx.Exec(s.q(`UPDATE budget SET reserved = reserved - ?, committed = committed + ? WHERE domain_id = ? AND COALESCE(tenant_id, '') = ?`), held, spent-booked, domainID, s.currentTenantID())
+		_, err = tx.Exec(s.q(`UPDATE budget SET reserved = reserved - ?, committed = committed + ? WHERE domain_id = ? AND tenant_id = ?`), held, spent-booked, domainID, s.currentTenantID())
 		return err
 	})
 	if err == nil {

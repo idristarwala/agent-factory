@@ -1,0 +1,25 @@
+# Files that decide whether a pull request is good enough. CI uses the version on
+# main. Changing one takes a pull request of its own with the guard-change label.
+# A line ends in / for a folder. A line that starts with ! makes an exception.
+.github/workflows/
+.claude/settings.json
+.agents/skills/self-review/
+.agents/skills/benchmark-integrity/
+benchmarks/integrity/leaktest.py
+benchmarks/integrity/tests/
+scripts/attest.py
+scripts/check_*
+scripts/ci_engine_shard.sh
+scripts/engine_shard.go
+scripts/guard.py
+scripts/guard_files.txt
+scripts/merge_coverage.py
+scripts/postgres_tests.go
+scripts/precheck.sh
+scripts/tests/
+tools/coverage_floor.txt
+# Adding a package or raising a floor needs no separate pull request.
+tools/coverage_package_floors.txt
+tools/invariantlint/
+# A new package or import changes this table. Reviewers read it with the code.
+!tools/invariantlint/layering.go
