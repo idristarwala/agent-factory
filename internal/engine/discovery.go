@@ -804,6 +804,12 @@ type PatternValidation struct {
 	EventOver bool `json:"event_over,omitempty"`
 	// Impact is what the pattern is worth, or why nobody can say.
 	Impact *economics.Impact `json:"impact,omitempty"`
+	// Summary is what the agent says it found. Scope is the slice by column.
+	Summary   string         `json:"summary,omitempty"`
+	Scope     map[string]any `json:"scope,omitempty"`
+	Mechanism string         `json:"mechanism,omitempty"`
+	Measure   string         `json:"measure,omitempty"`
+	Onset     string         `json:"onset,omitempty"`
 }
 
 func (f *Factory) discoveryPolicy(d model.Domain) model.DiscoveryPolicy {

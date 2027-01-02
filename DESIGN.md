@@ -221,6 +221,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Why:** A longer search without a hard stop can spend without bound, and a model sentence is not a verified finding.
 
+### One tree shows an investigation
+
+**Decision:** `GET /api/investigations/{id}/tree` joins ideas, debate, and cost when it is read. It stores nothing of its own. Held-back rows are removed from every investigation response.
+
+**Why:** A person who decides on a change needs the idea, the arguments against it, and what it cost in one place. A stored copy could disagree with the ledger and the traces. A cost that was not recorded is left out, because zero would claim that the idea was free.
+
 ### Investigation tools sit behind a dataset interface
 
 **Decision:** Open-ended investigation reads tables through `internal/investigate`. The current implementation loads named record tables. SQL is read-only, scripts stay in the CodeMode sandbox with no network, and every tool call counts against the budget. The steward may grant those tools, and a tool it may not grant is refused. Only caller-declared hidden columns are omitted. Findings from an open investigation stay unverified until a holdout check confirms them. The case swarm and the dataset investigation share the run record, budget guard, and tool host, and they keep separate agent loops. A later typed multi-table layer can replace the records implementation without changing the tools.

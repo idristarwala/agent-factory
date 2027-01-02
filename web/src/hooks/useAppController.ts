@@ -1,7 +1,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { asRows, deleteJSON, getJSON, pageMeta, postJSON, setUnauthorizedHandler } from "../api";
 import { loadNeeds, noNeeds, type Needs } from "../needs";
-import { buildPath, navigateTo, parseRoute } from "../route";
+import { buildPath, navigateTo, parseRoute, type FindingsPlace } from "../route";
 import { type BuildRequest } from "../builds";
 import { subscribeStream } from "../streams";
 import { isOwner, menuForTab, ownerOrPolicy, pages, tabs, type TabId } from "../workspaces";
@@ -32,7 +32,7 @@ import type {
 } from "../types";
 
 /** Screens in the simple layout. The rest open from Advanced. */
-export const plainPages = new Set<TabId>(["home", "needs-you", "agents", "start", "build", "rules", "advanced"]);
+export const plainPages = new Set<TabId>(["home", "needs-you", "agents", "findings", "start", "build", "rules", "advanced"]);
 
 export function useAppController() {
 
@@ -40,6 +40,7 @@ export function useAppController() {
   const [focusAnswer, setFocusAnswer] = useState("");
   const [focusRule, setFocusRule] = useState("");
   const [focusAgent, setFocusAgent] = useState<{ domainId: string; agentId: string } | null>(null);
+  const [findingsPlace, setFindingsPlace] = useState<FindingsPlace | null>(null);
   const [focusBuild, setFocusBuild] = useState("");
   const [firstGoal, setFirstGoal] = useState("");
   const [buildRequests, setBuildRequests] = useState<Record<string, BuildRequest>>({});
@@ -286,6 +287,7 @@ export function useAppController() {
     setFocusAnswer("");
     setFocusRule("");
     setFocusAgent(null);
+    setFindingsPlace(null);
     setFocusBuild("");
     setFirstGoal("");
     setBuildRequests({});
@@ -322,6 +324,9 @@ export function useAppController() {
       } else if (route.kind === "agent") {
         setFocusAgent({ domainId: route.domainId, agentId: route.agentId });
         setTab("agents");
+      } else if (route.kind === "findings") {
+        setFindingsPlace(route.place);
+        setTab("findings");
       } else if (route.kind === "build") {
         setFocusBuild(route.buildId);
         setTab("build");
@@ -344,6 +349,7 @@ export function useAppController() {
         setFocusAnswer("");
         setFocusRule("");
         setFocusAgent(null);
+        setFindingsPlace(null);
         setTab(route.tab as TabId);
       } else if (route.kind === "home") {
         setTab("home");
@@ -693,6 +699,7 @@ export function useAppController() {
     focusAnswer,
     focusRule,
     focusAgent,
+    findingsPlace,
     focusBuild,
     firstGoal,
     buildRequests,

@@ -152,7 +152,7 @@
 | POST | `/api/discovery-runs/{id}/close` | Close the family |
 | GET | `/api/discovery-runs/{id}` | Raw and adjusted p-values for every recorded hypothesis |
 | POST | `/api/patterns/validate` | Holdout, harm, FDR, and matched-control validation for a candidate pattern |
-| GET | `/api/patterns` | List discovered and submitted patterns for review |
+| GET | `/api/patterns` | List discovered and submitted patterns for review. `sort=impact` puts the ones worth the most money first |
 | GET | `/api/patterns/{id}` | Read a pattern validation or review record |
 | POST | `/api/patterns/{id}/review` | Approve, reject, annotate, investigate, pause, or withdraw a pattern. Approval captures a field-scoped lesson and does not activate it |
 | GET | `/api/patterns/{id}/audit` | Pattern review audit trail |
@@ -194,6 +194,7 @@
 | GET | `/api/investigations` `/api/investigations/{id}` `/api/investigations/{id}/results` | List investigations, read status, and fetch ranked patterns, `no_pattern`, or a discovery execution failure |
 | POST | `/api/investigations/{id}/cancel` | Cancel a queued or running investigation |
 | GET/POST | `/api/investigations/{id}/findings` | Read or challenge the shared discovery blackboard |
+| GET | `/api/investigations/{id}/tree` | Every idea of a run with its parents, the arguments for and against it, and its cost, plus the spending, the limits, and the governance mode of the run |
 | GET | `/api/investigations/{id}/hypotheses` `/rounds` `/partitions` `/traces` | Read the tried-hypothesis ledger, coordinator rounds, search partitions, and per-hypothesis traces |
 | GET/POST | `/api/domains/{id}/discovery-memory` | Read or write cross-run discovery memory. Validated writes need verification |
 | GET | `/api/hypotheses` | List durable hypotheses for a domain or investigation |

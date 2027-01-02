@@ -59,7 +59,7 @@ var allowedImports = map[string]string{
 	"obs":         "redact",
 	"obs/obstest": "obs",
 	"observe":     "canonical clock codemode done egress errs governance ids images model obs providers source steward store",
-	"openapi":     "model",
+	"openapi":     "causal economics investigate model rollout",
 	"optimize":    "economics",
 	"predicate":   "",
 	"providers":   "errs model obs redact",

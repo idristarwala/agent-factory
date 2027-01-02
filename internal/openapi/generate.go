@@ -91,6 +91,7 @@ func Generate(routes []Route) ([]byte, error) {
 		"patterns": schemaDoc{"type": "array", "items": schemaDoc{"type": "object", "additionalProperties": true}},
 		"warning":  schemaDoc{"type": "string"}, "cost_usd": schemaDoc{"type": "number"},
 	})
+	addDiscoverySchemas(components)
 	components["InvestigationRequest"] = objectSchema([]string{"domain_id", "question"}, schemaDoc{
 		"domain_id": schemaDoc{"type": "string"}, "question": schemaDoc{"type": "string"},
 		"records":    schemaDoc{"type": "array", "items": schemaDoc{"type": "object", "additionalProperties": true}},
@@ -98,7 +99,7 @@ func Generate(routes []Route) ([]byte, error) {
 		"open_ended": schemaDoc{"type": "boolean"}, "swarm": schemaDoc{"type": "boolean"},
 		"hidden_columns": schemaDoc{"type": "array", "items": schemaDoc{"type": "string"}},
 		"canaries":       schemaDoc{"type": "array", "items": schemaDoc{"type": "string"}},
-		"max_tokens":     schemaDoc{"type": "integer"}, "max_cost_usd": schemaDoc{"type": "number"},
+		"max_tokens":     schemaDoc{"type": "integer"}, "max_cost_usd": schemaDoc{"type": "number"}, "max_wall_ms": schemaDoc{"type": "integer"},
 		"wait":    schemaDoc{"type": "boolean"},
 		"tables":  schemaDoc{"type": "object", "additionalProperties": schemaDoc{"type": "array", "items": schemaDoc{"type": "object", "additionalProperties": true}}},
 		"sources": schemaDoc{"type": "array", "items": schemaDoc{"type": "string"}},
@@ -178,7 +179,7 @@ func operation(route Route) schemaDoc {
 		op["parameters"] = params
 	}
 	if route.Method == "GET" || route.Method == "HEAD" {
-		op["parameters"] = appendParams(op["parameters"], queryParams())
+		op["parameters"] = appendParams(op["parameters"], append(queryParams(), discoveryParams(route.Path)...))
 	}
 	if route.Method == "POST" || route.Method == "PUT" {
 		op["requestBody"] = schemaDoc{
@@ -212,6 +213,10 @@ func requestSchema(route Route) schemaDoc {
 		return ref("Person")
 	case route.Path == "/api/investigations":
 		return ref("InvestigationRequest")
+	case route.Path == "/api/rollouts":
+		return ref("RolloutRequest")
+	case route.Path == "/api/outcomes/experiments":
+		return ref("ExperimentReadoutRequest")
 	case route.Path == "/api/backtests" || route.Path == "/api/backtests/rolling":
 		return ref("Backtest")
 	case strings.Contains(route.Path, "backtest"):
@@ -268,6 +273,8 @@ func responseSchema(route Route) schemaDoc {
 			return schemaDoc{"type": "array", "items": ref("Domain")}
 		}
 		return ref("Domain")
+	case discoveryResponse(route) != nil:
+		return discoveryResponse(route)
 	case route.Path == "/api/investigations" || strings.HasPrefix(route.Path, "/api/investigations"):
 		if route.Path == "/api/investigations" && route.Method == "GET" {
 			return schemaDoc{"type": "array", "items": ref("Investigation")}
@@ -327,6 +334,19 @@ func schemaFromType(typ reflect.Type, seen map[reflect.Type]bool) schemaDoc {
 				continue
 			}
 			name, opts, _ := strings.Cut(tag, ",")
+			if field.Anonymous && name == "" {
+				// JSON writes the fields of an embedded struct as its own.
+				inner := schemaFromType(field.Type, seen)
+				if fields, ok := inner["properties"].(schemaDoc); ok {
+					for key, value := range fields {
+						props[key] = value
+					}
+				}
+				if names, ok := inner["required"].([]string); ok {
+					required = append(required, names...)
+				}
+				continue
+			}
 			if name == "" {
 				name = field.Name
 			}

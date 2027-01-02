@@ -6,6 +6,7 @@ export type TabId =
   | "advanced"
   | "rules"
   | "agents"
+  | "findings"
   | "start"
   | "build"
   | "proposals"
@@ -103,14 +104,15 @@ export const workspaces: Workspace[] = [
 
 export const tabs = workspaces.flatMap((workspace) => workspace.tabs);
 
-export const pages: TabId[] = ["home", "needs-you", "agents", "start", "rules", "advanced", ...tabs.map((tab) => tab.id)];
+export const pages: TabId[] = ["home", "needs-you", "agents", "findings", "start", "rules", "advanced", ...tabs.map((tab) => tab.id)];
 
-export type MenuId = "home" | "needs-you" | "agents" | "rules" | "advanced";
+export type MenuId = "home" | "needs-you" | "agents" | "findings" | "rules" | "advanced";
 
 const menu: { id: MenuId; label: string }[] = [
   { id: "home", label: "Home" },
   { id: "needs-you", label: "Needs you" },
   { id: "agents", label: "Agents" },
+  { id: "findings", label: "Findings" },
   { id: "rules", label: "Rules" },
   { id: "advanced", label: "Advanced" },
 ];
@@ -118,7 +120,7 @@ const menu: { id: MenuId; label: string }[] = [
 /** The menu shows a screen only when the person's role can already open it. */
 export function visibleMenu(role: string | undefined, authorities: string[] | undefined) {
   const open = new Set(visibleWorkspaces(role, authorities).flatMap((workspace) => workspace.tabs.map((tab) => tab.id)));
-  return menu.filter((item) => item.id !== "agents" || open.has("team"));
+  return menu.filter((item) => (item.id !== "agents" || open.has("team")) && (item.id !== "findings" || open.has("investigations")));
 }
 
 export function menuForTab(tab: TabId): MenuId {

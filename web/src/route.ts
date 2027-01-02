@@ -1,4 +1,8 @@
+/** One page under Findings. A new search has no id. */
+export type FindingsPlace = { section: "finding" | "search" | "test" | "change" | "new"; id: string };
+
 export type RouteMatch =
+  | { kind: "findings"; place: FindingsPlace }
   | { kind: "home" }
   | { kind: "proposal"; domainId: string; proposalId: string }
   | { kind: "answer"; proposalId: string }
@@ -31,6 +35,13 @@ export function parseRoute(pathname: string): RouteMatch {
   const build = path.match(/^\/builds\/([^/]+)$/);
   if (build) {
     return { kind: "build", buildId: decodeURIComponent(build[1]) };
+  }
+  if (path === "/findings/new") {
+    return { kind: "findings", place: { section: "new", id: "" } };
+  }
+  const place = path.match(/^\/findings\/(finding|search|test|change)\/([^/]+)$/);
+  if (place) {
+    return { kind: "findings", place: { section: place[1] as FindingsPlace["section"], id: decodeURIComponent(place[2]) } };
   }
   const caseMatch = path.match(/^\/cases\/([^/]+)$/);
   if (caseMatch) {
@@ -78,6 +89,13 @@ export function agentPath(domainId: string, agentId: string): string {
 
 export function buildPath(buildId: string): string {
   return `/builds/${encodeURIComponent(buildId)}`;
+}
+
+export function findingsPath(place: FindingsPlace | null): string {
+  if (!place) {
+    return "/findings";
+  }
+  return place.section === "new" ? "/findings/new" : `/findings/${place.section}/${encodeURIComponent(place.id)}`;
 }
 
 export function casePath(caseId: string): string {

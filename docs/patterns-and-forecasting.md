@@ -38,7 +38,7 @@ An investigation returns ranked patterns, an explicit "no pattern" result, or an
 4. A pattern must hold on the held-back records, be large enough to matter, and pass a false-discovery correction.
 5. A finding is also checked against holiday, promo, and seasonal confounders, data-quality artifacts, and whether the query actually tests the stated claim. A novel mechanism is not dropped just because it is missing from the pack list.
 
-Confirmed patterns appear under **Advanced**, in **Patterns found**, for review. Approving one drafts a rule but does not activate it. Agent Factory checks confirmed patterns again over time and raises an alert when one stops holding.
+Confirmed patterns appear under **Findings**, with what each one costs, the ideas behind it, and the tests and changes that came from it. **Look for problems** on that page starts an investigation from your own files. An owner approves or undoes a change there. To review a pattern, open **Advanced**, then **Patterns found**. Approving one drafts a rule but does not activate it. Agent Factory checks confirmed patterns again over time and raises an alert when one stops holding.
 
 Each pattern also carries what the agent said about it and the query behind its numbers. A pattern can rest on a value the agent computed, such as a return rate from two tables, and that value is computed again on the later data before the pattern is confirmed.
 

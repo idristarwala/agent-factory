@@ -247,6 +247,7 @@ func generatedRouteDescriptors() []RouteDescriptor {
 		{Method: "GET", Path: "/api/investigations/{id}/findings", ReadScope: "decide", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "POST", Path: "/api/investigations/{id}/findings", ReadScope: "", WriteScope: "policy", MinAuthority: "owner_or_policy", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "GET", Path: "/api/investigations/{id}/hypotheses", ReadScope: "decide", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
+		{Method: "GET", Path: "/api/investigations/{id}/tree", ReadScope: "decide", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "GET", Path: "/api/investigations/{id}/rounds", ReadScope: "decide", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "GET", Path: "/api/investigations/{id}/partitions", ReadScope: "decide", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "GET", Path: "/api/investigations/{id}/traces", ReadScope: "decide", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},

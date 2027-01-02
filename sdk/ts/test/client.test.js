@@ -88,3 +88,46 @@ test("typed client talks to a live Agent Factory server", async (t) => {
   const deferred = await client.listDeferred();
   assert.ok(deferred === null || Array.isArray(deferred) || typeof deferred === "object");
 });
+
+test("discovery calls use the documented routes", async () => {
+  const calls = [];
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      calls.push([req.method, req.url, body ? JSON.parse(body) : null]);
+      res.setHeader("Content-Type", "application/json");
+      res.end("{}");
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const client = new AgentFactoryClient(`http://127.0.0.1:${server.address().port}`, "tok");
+  try {
+    await client.investigationTree("run/1");
+    await client.investigationTraces("run-1");
+    await client.listPatternsByImpact("a b");
+    await client.listDataRequests("shop");
+    await client.listExperiments("shop");
+    await client.recordExperiment({ id: "t" });
+    await client.listRollouts("shop");
+    await client.proposeRollout({ name: "price" });
+    await client.startRollout("c-1");
+    await client.observeRollout("c-1", [{ margin: 1 }]);
+    await client.stopRollout("c-1", "too costly");
+  } finally {
+    server.close();
+  }
+  assert.deepEqual(calls, [
+    ["GET", "/api/v1/investigations/run%2F1/tree", null],
+    ["GET", "/api/v1/investigations/run-1/traces", null],
+    ["GET", "/api/v1/patterns?domain_id=a%20b&sort=impact", null],
+    ["GET", "/api/v1/data-requests?domain_id=shop", null],
+    ["GET", "/api/v1/outcomes/experiments?domain_id=shop", null],
+    ["POST", "/api/v1/outcomes/experiments", { id: "t" }],
+    ["GET", "/api/v1/rollouts?domain_id=shop", null],
+    ["POST", "/api/v1/rollouts", { name: "price" }],
+    ["POST", "/api/v1/rollouts/c-1/start", {}],
+    ["POST", "/api/v1/rollouts/c-1/observe", { rows: [{ margin: 1 }] }],
+    ["POST", "/api/v1/rollouts/c-1/stop", { reason: "too costly" }],
+  ]);
+});

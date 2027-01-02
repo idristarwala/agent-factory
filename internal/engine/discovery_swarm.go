@@ -569,6 +569,7 @@ func (f *Factory) confirmSwarmPatternVerdicts(ctx context.Context, d model.Domai
 					RawP:    cand.PValue, AdjustedP: adjusted[i], Correction: method,
 					HypothesisCount: family, DiscoveryRunID: run.ID, CreatedAt: f.Clock.NowISO(),
 					Replication: &gate, EventOver: cand.EventOver, Impact: cand.Impact,
+					Summary: cand.Statement, Scope: cand.Slice, Mechanism: cand.Mechanism, Measure: cand.Measure, Onset: cand.Onset,
 				}
 				_ = f.save("pattern", pattern.ID, pattern)
 				item["id"] = pattern.ID

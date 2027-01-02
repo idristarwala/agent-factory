@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { asRows, getJSON } from "./api";
+import { findingsPath, navigateTo } from "./route";
 import type { Row } from "./types";
 
 export function InvestigationsPanel() {
@@ -51,6 +52,9 @@ export function InvestigationsPanel() {
           <p>{String(run.question ?? "")}</p>
           <button type="button" onClick={() => void inspect(String(run.id))}>
             Inspect investigation
+          </button>{" "}
+          <button type="button" onClick={() => navigateTo(findingsPath({ section: "search", id: String(run.id) }))}>
+            Open in Findings
           </button>
         </article>
       ))}

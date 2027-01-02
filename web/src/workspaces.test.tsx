@@ -63,7 +63,7 @@ describe("role-gated workspaces", () => {
     await user.type(await screen.findByLabelText("Access token"), "secret-token");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     const menu = await screen.findByRole("navigation", { name: "Main" });
-    expect(within(menu).getAllByRole("button").map((item) => item.textContent?.trim())).toEqual(["Home", "Needs you", "Agents", "Rules", "Advanced"]);
+    expect(within(menu).getAllByRole("button").map((item) => item.textContent?.trim())).toEqual(["Home", "Needs you", "Agents", "Findings", "Rules", "Advanced"]);
     expect(within(menu).getByRole("button", { name: "Home" })).toHaveAttribute("aria-current", "page");
     await user.click(within(menu).getByRole("button", { name: "Advanced" }));
     expect(await screen.findByRole("region", { name: "Answers and requests" })).toBeTruthy();

@@ -76,6 +76,45 @@ class ClientTest(unittest.TestCase):
         self.assertIn("Hi", events[0]["data"])
 
 
+class DiscoveryClientTest(unittest.TestCase):
+    def test_discovery_calls_use_the_documented_routes(self):
+        calls = []
+
+        class Recorder(AgentFactoryClient):
+            def _request(self, method, path, body=None, **_):
+                calls.append((method, path, body))
+                return {}
+
+        client = Recorder("http://127.0.0.1", "tok")
+        client.investigation_tree("run/1")
+        client.investigation_traces("run-1")
+        client.list_patterns_by_impact("a b")
+        client.list_data_requests("shop")
+        client.list_experiments("shop")
+        client.record_experiment({"id": "t"})
+        client.list_rollouts("shop")
+        client.propose_rollout({"name": "price"})
+        client.start_rollout("c-1")
+        client.observe_rollout("c-1", [{"margin": 1}])
+        client.stop_rollout("c-1", "too costly")
+        self.assertEqual(
+            calls,
+            [
+                ("GET", "/api/v1/investigations/run%2F1/tree", None),
+                ("GET", "/api/v1/investigations/run-1/traces", None),
+                ("GET", "/api/v1/patterns?domain_id=a%20b&sort=impact", None),
+                ("GET", "/api/v1/data-requests?domain_id=shop", None),
+                ("GET", "/api/v1/outcomes/experiments?domain_id=shop", None),
+                ("POST", "/api/v1/outcomes/experiments", {"id": "t"}),
+                ("GET", "/api/v1/rollouts?domain_id=shop", None),
+                ("POST", "/api/v1/rollouts", {"name": "price"}),
+                ("POST", "/api/v1/rollouts/c-1/start", {}),
+                ("POST", "/api/v1/rollouts/c-1/observe", {"rows": [{"margin": 1}]}),
+                ("POST", "/api/v1/rollouts/c-1/stop", {"reason": "too costly"}),
+            ],
+        )
+
+
 @unittest.skipUnless(os.environ.get("AGENT_FACTORY_LIVE_URL") and os.environ.get("AGENT_FACTORY_LIVE_TOKEN"), "live server env is unset")
 class LiveClientTest(unittest.TestCase):
     def test_live_admin_and_openapi(self):

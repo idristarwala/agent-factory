@@ -366,6 +366,50 @@ export class AgentFactoryClient {
     return this.request("GET", `/api/v1/hypotheses${suffix}`);
   }
 
+  investigationTree(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/investigations/${encodeURIComponent(id)}/tree`);
+  }
+
+  investigationTraces(id: string): Promise<unknown> {
+    return this.request("GET", `/api/v1/investigations/${encodeURIComponent(id)}/traces`);
+  }
+
+  listPatternsByImpact(domainId: string): Promise<unknown> {
+    return this.request("GET", `/api/v1/patterns?domain_id=${encodeURIComponent(domainId)}&sort=impact`);
+  }
+
+  listDataRequests(domainId: string): Promise<unknown> {
+    return this.request("GET", `/api/v1/data-requests?domain_id=${encodeURIComponent(domainId)}`);
+  }
+
+  listExperiments(domainId: string): Promise<unknown> {
+    return this.request("GET", `/api/v1/outcomes/experiments?domain_id=${encodeURIComponent(domainId)}`);
+  }
+
+  recordExperiment(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/outcomes/experiments", body);
+  }
+
+  listRollouts(domainId: string): Promise<unknown> {
+    return this.request("GET", `/api/v1/rollouts?domain_id=${encodeURIComponent(domainId)}`);
+  }
+
+  proposeRollout(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/rollouts", body);
+  }
+
+  startRollout(id: string): Promise<Json> {
+    return this.request("POST", `/api/v1/rollouts/${encodeURIComponent(id)}/start`, {});
+  }
+
+  observeRollout(id: string, rows: Json[]): Promise<Json> {
+    return this.request("POST", `/api/v1/rollouts/${encodeURIComponent(id)}/observe`, { rows });
+  }
+
+  stopRollout(id: string, reason = ""): Promise<Json> {
+    return this.request("POST", `/api/v1/rollouts/${encodeURIComponent(id)}/stop`, { reason });
+  }
+
   recordOutcome(body: Json): Promise<Json> {
     return this.request("POST", "/api/v1/outcomes", body);
   }

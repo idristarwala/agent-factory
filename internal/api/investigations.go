@@ -5,12 +5,16 @@ import (
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/engine"
+	"github.com/idristarwala/agent-factory/internal/model"
 )
 
 func (s *Server) investigations(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		rows, err := s.fac(r).ListInvestigations(r.URL.Query().Get("domain_id"))
+		for i := range rows {
+			rows[i] = withoutSealedRows(rows[i])
+		}
 		writeResult(w, rows, err)
 	case http.MethodPost:
 		if err := s.requireOwnerOrPolicy(r, "investigations require owner or policy authority"); err != nil {
@@ -23,10 +27,17 @@ func (s *Server) investigations(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		run, err := s.fac(r).StartInvestigationContext(r.Context(), in)
-		writeResult(w, run, err)
+		writeResult(w, withoutSealedRows(run), err)
 	default:
 		writeMethod(w, "GET or POST /api/investigations")
 	}
+}
+
+// withoutSealedRows leaves out the rows that were kept back to check the findings,
+// and the rows that wait for the intake. Agents read this API too.
+func withoutSealedRows(run model.InvestigationRun) model.InvestigationRun {
+	run.HoldoutRecords, run.IntakeRecords = nil, nil
+	return run
 }
 
 func (s *Server) investigationByID(w http.ResponseWriter, r *http.Request) {
@@ -39,7 +50,7 @@ func (s *Server) investigationByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		run, err := s.fac(r).CancelInvestigation(id)
-		writeResult(w, run, err)
+		writeResult(w, withoutSealedRows(run), err)
 	case "results":
 		if r.Method != http.MethodGet {
 			writeMethod(w, "GET /api/investigations/{id}/results")
@@ -82,6 +93,13 @@ func (s *Server) investigationByID(w http.ResponseWriter, r *http.Request) {
 		}
 		rows, err := s.fac(r).ListHypotheses(run.DomainID, id)
 		writeResult(w, rows, err)
+	case "tree":
+		if r.Method != http.MethodGet {
+			writeMethod(w, "GET /api/investigations/{id}/tree")
+			return
+		}
+		tree, err := s.fac(r).InvestigationTree(id)
+		writeResult(w, tree, err)
 	case "rounds":
 		if r.Method != http.MethodGet {
 			writeMethod(w, "GET /api/investigations/{id}/rounds")
@@ -109,7 +127,7 @@ func (s *Server) investigationByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		run, err := s.fac(r).GetInvestigation(id)
-		writeResult(w, run, err)
+		writeResult(w, withoutSealedRows(run), err)
 	}
 }
 

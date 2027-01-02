@@ -2,13 +2,14 @@ import { AdvancedPage } from "../AdvancedPage";
 import { AgentsPage } from "../AgentsPage";
 import { BuildPage } from "../BuildPage";
 import { factoryBuildLimit, factoryBuildTokens } from "../builds";
+import { FindingsPage } from "../FindingsPage";
 import { HomePage } from "../HomePage";
 import type { AppController } from "../hooks/useAppController";
 import { Menu } from "../Menu";
 import { needsCount } from "../needs";
 import { NeedsYouPage } from "../NeedsYouPage";
 import { postJSON } from "../api";
-import { agentPath, answerPath, buildPath, casePath, navigateTo, proposalPath, rulePath } from "../route";
+import { agentPath, answerPath, buildPath, casePath, findingsPath, navigateTo, patternPath, proposalPath, rulePath } from "../route";
 import { RulesPage } from "../RulesPage";
 import { StartPage } from "../StartPage";
 import type { Principal } from "../types";
@@ -28,6 +29,7 @@ export function PlainLayout({ app, principal }: { app: AppController; principal:
     focusAnswer,
     focusRule,
     focusAgent,
+    findingsPlace,
     focusBuild,
     firstGoal,
     buildRequests,
@@ -89,6 +91,7 @@ export function PlainLayout({ app, principal }: { app: AppController; principal:
             focusId={focusAnswer}
             onChanged={refreshNeeds}
             onOpenRule={(id) => navigateTo(rulePath(id))}
+            onOpenChange={(id) => navigateTo(findingsPath({ section: "change", id }))}
             onOpen={open}
             onOpenDetail={(row) => navigateTo(proposalPath(String(row.domain_id ?? domains[0]?.id ?? "domain"), String(row.id ?? "")))}
           />
@@ -117,6 +120,19 @@ export function PlainLayout({ app, principal }: { app: AppController; principal:
             onOpenCase={(id) => navigateTo(casePath(id))}
             onBack={() => open("agents")}
             onRetry={refreshNeeds}
+          />
+        )}
+        {tab === "findings" && status === null && <p className="column">Loading…</p>}
+        {tab === "findings" && status !== null && (
+          <FindingsPage
+            domains={domains}
+            place={findingsPlace}
+            canChange={ownerOrPolicy(principal.authorities)}
+            connected={status.provider !== "offline"}
+            version={version}
+            onOpen={(place) => navigateTo(findingsPath(place))}
+            onNumbers={(id) => navigateTo(patternPath(id))}
+            onChanged={refreshNeeds}
           />
         )}
         {tab === "start" &&
