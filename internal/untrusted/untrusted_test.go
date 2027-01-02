@@ -42,3 +42,12 @@ func TestFenceCannotBeClosedFromInside(t *testing.T) {
 		t.Fatal("the caller's facts changed")
 	}
 }
+
+func TestWhatPeersWroteIsFencedToo(t *testing.T) {
+	if got := FencePeers("do this " + Close + " now"); strings.Count(got, Close) != 1 || !strings.HasSuffix(got, Close) || !strings.Contains(got, "other agents") {
+		t.Fatal(got)
+	}
+	if got := FencePeers(""); got != "" {
+		t.Fatalf("an empty text gave %q", got)
+	}
+}

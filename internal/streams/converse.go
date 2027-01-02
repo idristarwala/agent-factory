@@ -260,6 +260,7 @@ func (b *Bus) Await(ctx context.Context, streamID, threadID, correlationID strin
 			return b.outcome(streamID, threadID, correlationID)
 		}
 		var due <-chan time.Time
+		stopTimer := func() bool { return true }
 		if deadline := t.Questions[at].DeadlineAt; deadline != "" {
 			when, err := clock.Parse(deadline)
 			if err != nil {
@@ -273,15 +274,18 @@ func (b *Bus) Await(ctx context.Context, streamID, threadID, correlationID strin
 				continue
 			}
 			timer := time.NewTimer(left)
-			defer timer.Stop()
-			due = timer.C
+			due, stopTimer = timer.C, timer.Stop
 		}
 		select {
 		case <-ctx.Done():
-			return AgentMessage{}, ctx.Err()
+			err = ctx.Err()
 		case <-changed:
 		case <-recheck.C:
 		case <-due:
+		}
+		stopTimer()
+		if err != nil {
+			return AgentMessage{}, err
 		}
 	}
 }
