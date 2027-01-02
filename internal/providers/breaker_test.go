@@ -1,6 +1,10 @@
 package providers
 
 import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -78,4 +82,43 @@ func TestCircuitBreakerConcurrentRace(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+func TestCancelledCallsDoNotOpenTheBreaker(t *testing.T) {
+	arrived := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		arrived <- struct{}{}
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	t.Setenv("AGENT_FACTORY_PROVIDER", "openai-compatible")
+	t.Setenv("OPENAI_COMPATIBLE_BASE_URL", server.URL)
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "test")
+	t.Setenv("OPENAI_COMPATIBLE_MODEL", "test-model-cancelled-calls")
+	p := SelectFromEnv()
+	call := func(run func(context.Context) error) {
+		t.Helper()
+		for range 6 {
+			ctx, cancel := context.WithCancel(context.Background())
+			go func() {
+				<-arrived
+				cancel()
+			}()
+			if err := run(ctx); err == nil {
+				t.Fatal("a cancelled call succeeded")
+			}
+		}
+		if stats := DefaultBreaker("openai:test-model-cancelled-calls").Stats(); stats.State != BreakerClosed || stats.Failures != 0 {
+			t.Fatalf("%+v", stats)
+		}
+	}
+	call(func(ctx context.Context) error {
+		_, err := p.Complete(ctx, Request{})
+		return err
+	})
+	call(func(ctx context.Context) error {
+		_, err := p.(Streamer).Stream(ctx, Request{}, func(string) {})
+		return err
+	})
 }

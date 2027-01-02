@@ -543,6 +543,14 @@ func (r *run) tryDesigns(ctx context.Context, feedback map[string]any) {
 			return
 		}
 		r.checkPractice(ctx, &score, &r.bestScore)
+		if why := r.stopWhy(ctx); why != "" {
+			// Without the checks this score may rest on wrong past answers, so a
+			// resumed build tries the round again.
+			record.Error = why
+			r.build.Rounds = append(r.build.Rounds, record)
+			r.build.Reason = why
+			return
+		}
 		all := score.all()
 		if err := answered(&all); err != nil {
 			// Most cases got no answer, so this try is not a finished round.

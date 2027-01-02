@@ -1,6 +1,8 @@
 package providers
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -146,6 +148,17 @@ func (b *CircuitBreaker) Failure() {
 	b.mu.Unlock()
 	if from != to {
 		fireHooks(hooks, b.name, from, to, stats)
+	}
+}
+
+// record counts the result of one call. A call that its caller cancelled says
+// nothing about the provider, so it must not stop anyone else's calls.
+func (b *CircuitBreaker) record(ctx context.Context, err error) {
+	switch {
+	case err == nil:
+		b.Success()
+	case !errors.Is(ctx.Err(), context.Canceled):
+		b.Failure()
 	}
 }
 
