@@ -13,6 +13,8 @@ benchmarks/phase13/sealed/
 **/*.sealed.json
 **/__pycache__/
 *.pyc
+coverage.out
+coverage-*.out
 web/node_modules/
 web/dist/
 sdk/ts/node_modules/
