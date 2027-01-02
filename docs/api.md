@@ -64,7 +64,7 @@
 | GET | `/api/wiki/lint` | List persisted wiki citation lint results, including flagged claims |
 | POST | `/api/wiki/answer` | Answer from wiki pages, pull cited sources, and mark flagged claims unverified |
 | POST | `/api/mcp` | JSON-RPC `resources/list` and `resources/read` for `memory://` URIs |
-| GET/POST | `/api/domains/{id}/triggers` | List or save schedule and webhook triggers |
+| GET/POST | `/api/domains/{id}/triggers` | List or save schedule and webhook triggers. Responses show `has_secret`, never the secret |
 | GET | `/api/trigger-runs` `/api/domains/{id}/triggers/runs` | List trigger runs |
 | GET/POST | `/api/domains/{id}/pipelines` | Read or replace downstream pipeline links |
 | GET/POST | `/api/addons` `/api/addons/{name}` | List, install, or inspect versioned add-ons |

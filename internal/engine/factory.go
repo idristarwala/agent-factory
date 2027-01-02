@@ -318,8 +318,11 @@ func (f *Factory) WithTenant(ctx context.Context) *Factory {
 	if f.Store != nil {
 		clone.Store = f.Store.For(ctx)
 	}
-	if local, ok := f.Streams.(*streams.Local); ok {
-		clone.Streams = local.For(ctx)
+	switch backend := f.Streams.(type) {
+	case *streams.Local:
+		clone.Streams = backend.For(ctx)
+	case *streams.HTTP:
+		clone.Streams = backend.For(clone.currentTenant())
 	}
 	return &clone
 }

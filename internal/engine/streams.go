@@ -21,7 +21,7 @@ func (f *Factory) initStreams() {
 		return
 	}
 	if remote := streams.FromEnv(); remote != nil {
-		f.Streams = remote
+		f.Streams = remote.For(f.currentTenant())
 		return
 	}
 	f.Streams = streams.NewLocal(f.Store)

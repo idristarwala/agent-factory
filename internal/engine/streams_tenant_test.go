@@ -2,7 +2,11 @@ package engine
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/store"
@@ -57,5 +61,39 @@ func TestTenantStreamsStayIsolated(t *testing.T) {
 		if err == nil && strings.Contains(string(defaultEvents.Body), "tenant_probe") {
 			t.Fatalf("%s default tenant received tenant event: %s", dsn, defaultEvents.Body)
 		}
+	}
+}
+
+func TestTenantEventsUseTheirOwnRemoteStreams(t *testing.T) {
+	var mu sync.Mutex
+	posts := map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		defer mu.Unlock()
+		posts[r.URL.Path] += string(raw)
+	}))
+	defer srv.Close()
+	t.Setenv("AGENT_FACTORY_DURABLE_STREAMS_URL", srv.URL)
+	f := openSecurityFactory(t, "")
+	f.WithTenant(store.WithTenant(context.Background(), "a")).event("probe_a", nil)
+	f.WithTenant(store.WithTenant(context.Background(), "b")).event("probe_b", nil)
+	f.event("probe_default", nil)
+	mu.Lock()
+	defer mu.Unlock()
+	found := map[string]string{}
+	for path, body := range posts {
+		for _, probe := range []string{"probe_a", "probe_b", "probe_default"} {
+			if strings.Contains(body, probe) {
+				if found[probe] != "" {
+					t.Fatalf("%s reached two streams: %#v", probe, posts)
+				}
+				found[probe] = path
+			}
+		}
+	}
+	if found["probe_default"] != "/events" || found["probe_a"] == "" || found["probe_b"] == "" ||
+		found["probe_a"] == found["probe_b"] || found["probe_a"] == "/events" || found["probe_b"] == "/events" {
+		t.Fatalf("events went to %#v", found)
 	}
 }

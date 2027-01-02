@@ -3,6 +3,7 @@ package streams
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -20,6 +21,7 @@ type HTTP struct {
 	BaseURL string
 	APIKey  string
 	Client  *http.Client
+	tenant  string
 }
 
 func NewHTTP(baseURL, apiKey string) *HTTP {
@@ -39,8 +41,39 @@ func FromEnv() *HTTP {
 	return NewHTTP(base, os.Getenv("AGENT_FACTORY_DURABLE_STREAMS_KEY"))
 }
 
-func (h *HTTP) streamURL(id string) string {
-	return h.BaseURL + "/" + strings.TrimPrefix(id, "/")
+// remoteTenantPrefix holds every stream that belongs to a named tenant.
+const remoteTenantPrefix = "tenants/"
+
+// For returns a view that keeps its streams under tenant on the shared server.
+// The default tenant keeps the plain stream ids.
+func (h *HTTP) For(tenant string) *HTTP {
+	if h == nil {
+		return nil
+	}
+	clone := *h
+	clone.tenant = tenant
+	return &clone
+}
+
+// streamURL maps a stream id to its address. The tenant is encoded, so no tenant
+// name can spell another tenant's path. Ids that could climb out are refused.
+func (h *HTTP) streamURL(id string) (string, error) {
+	id = strings.TrimPrefix(id, "/")
+	if h.tenant == "" && strings.HasPrefix(id, remoteTenantPrefix) {
+		return "", fmt.Errorf("stream id is reserved")
+	}
+	parts := strings.Split(id, "/")
+	for i, part := range parts {
+		if part == "." || part == ".." {
+			return "", fmt.Errorf("stream id is invalid")
+		}
+		parts[i] = url.PathEscape(part)
+	}
+	prefix := ""
+	if h.tenant != "" {
+		prefix = remoteTenantPrefix + base64.RawURLEncoding.EncodeToString([]byte(h.tenant)) + "/"
+	}
+	return h.BaseURL + "/" + prefix + strings.Join(parts, "/"), nil
 }
 
 func (h *HTTP) do(ctx context.Context, method, rawURL string, body []byte, headers map[string]string) (*http.Response, error) {
@@ -69,7 +102,11 @@ func (h *HTTP) Create(ctx context.Context, id, contentType string, closed bool, 
 	if closed {
 		headers["Stream-Closed"] = "true"
 	}
-	resp, err := h.do(ctx, http.MethodPut, h.streamURL(id), body, headers)
+	target, err := h.streamURL(id)
+	if err != nil {
+		return model.DurableStream{}, false, err
+	}
+	resp, err := h.do(ctx, http.MethodPut, target, body, headers)
 	if err != nil {
 		return model.DurableStream{}, false, err
 	}
@@ -86,7 +123,11 @@ func (h *HTTP) Ensure(ctx context.Context, id, contentType string) (model.Durabl
 }
 
 func (h *HTTP) Head(ctx context.Context, id string) (model.DurableStream, error) {
-	resp, err := h.do(ctx, http.MethodHead, h.streamURL(id), nil, nil)
+	target, err := h.streamURL(id)
+	if err != nil {
+		return model.DurableStream{}, err
+	}
+	resp, err := h.do(ctx, http.MethodHead, target, nil, nil)
 	if err != nil {
 		return model.DurableStream{}, err
 	}
@@ -114,7 +155,11 @@ func (h *HTTP) Append(ctx context.Context, id string, body []byte, opts model.St
 		headers["Producer-Epoch"] = fmt.Sprintf("%d", opts.Epoch)
 		headers["Producer-Seq"] = fmt.Sprintf("%d", opts.Seq)
 	}
-	resp, err := h.do(ctx, http.MethodPost, h.streamURL(id), body, headers)
+	target, err := h.streamURL(id)
+	if err != nil {
+		return model.StreamAppendResult{}, err
+	}
+	resp, err := h.do(ctx, http.MethodPost, target, body, headers)
 	if err != nil {
 		return model.StreamAppendResult{}, err
 	}
@@ -139,7 +184,10 @@ func (h *HTTP) Append(ctx context.Context, id string, body []byte, opts model.St
 }
 
 func (h *HTTP) Read(ctx context.Context, id, offset string, _ int) (ReadResult, error) {
-	u := h.streamURL(id)
+	u, err := h.streamURL(id)
+	if err != nil {
+		return ReadResult{}, err
+	}
 	if offset != "" {
 		u += "?offset=" + url.QueryEscape(offset)
 	}
@@ -156,7 +204,11 @@ func (h *HTTP) Read(ctx context.Context, id, offset string, _ int) (ReadResult, 
 }
 
 func (h *HTTP) Wait(ctx context.Context, id, offset string, timeout time.Duration) (ReadResult, error) {
-	u := h.streamURL(id) + "?live=long-poll"
+	target, err := h.streamURL(id)
+	if err != nil {
+		return ReadResult{}, err
+	}
+	u := target + "?live=long-poll"
 	if offset != "" {
 		u += "&offset=" + url.QueryEscape(offset)
 	}
