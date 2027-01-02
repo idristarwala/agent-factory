@@ -32,6 +32,7 @@ type evalState struct {
 	ctx             context.Context
 	allow           map[string]bool
 	host            Host
+	embedder        TextEmbedder
 	calls           []map[string]any
 	maxCalls        int
 	maxAlloc        int
@@ -189,6 +190,7 @@ func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, h
 		ctx:             ctx,
 		allow:           allow,
 		host:            host,
+		embedder:        limits.Embedder,
 		maxCalls:        DefaultMaxCallCount,
 		maxAlloc:        limits.MemoryMB * 1024 * 1024,
 		maxRows:         limits.MaxRows,
@@ -219,9 +221,25 @@ func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, h
 	}()
 
 	predeclared := starlark.StringDict{
+		"range": starlark.NewBuiltin("range", boundedRange(DefaultMaxRange)),
+	}
+	allModules := map[string]starlark.Value{
 		"stats":   statsModule(state),
 		"pattern": patternModule(state),
-		"range":   starlark.NewBuiltin("range", boundedRange(DefaultMaxRange)),
+		"retail":  retailModule(state),
+		"text":    textModule(state),
+	}
+	if len(limits.GrantedModules) == 0 {
+		for name, mod := range allModules {
+			predeclared[name] = mod
+		}
+	} else {
+		for _, rawName := range limits.GrantedModules {
+			name := strings.TrimSpace(rawName)
+			if mod, ok := allModules[name]; ok {
+				predeclared[name] = mod
+			}
+		}
 	}
 	predeclared["sum"] = starlark.NewBuiltin("sum", state.statSum)
 	if vars == nil {

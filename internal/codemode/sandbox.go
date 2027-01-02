@@ -5,15 +5,21 @@ import (
 	"time"
 )
 
+// TextEmbedder turns a batch of redacted texts into embedding vectors for
+// optional embedding-backed theme clustering (reusing Factory.Embedder).
+type TextEmbedder func(ctx context.Context, texts []string) ([][]float64, error)
+
 // Limits cap one sandboxed CodeMode run.
 type Limits struct {
-	Timeout    time.Duration
-	CPUSeconds int
-	MemoryMB   int
-	MaxSteps   int
-	MaxScript  int
-	MaxRows    int
-	Analytics  bool
+	Timeout        time.Duration
+	CPUSeconds     int
+	MemoryMB       int
+	MaxSteps       int
+	MaxScript      int
+	MaxRows        int
+	Analytics      bool
+	GrantedModules []string
+	Embedder       TextEmbedder
 }
 
 func (l Limits) withDefaults() Limits {
