@@ -5,12 +5,13 @@ import (
 	"fmt"
 	"math"
 	"sort"
+
+	"github.com/idristarwala/agent-factory/internal/worklimit"
 )
 
 const (
 	DefaultMaxLag = 3
 	DefaultAlpha  = 0.05
-	hardMaxRows   = 20000
 	graphMethod   = "lagged_partial_correlation"
 	// MaxVars is the most series one graph accepts.
 	MaxVars = 24
@@ -86,8 +87,15 @@ func DiscoverGraph(series map[string][]float64, maxLag int, alpha float64) (Grap
 	if len(nodes) > MaxVars {
 		return Graph{}, fmt.Errorf("a causal graph accepts at most %d series", MaxVars)
 	}
-	if n > hardMaxRows {
-		return Graph{}, fmt.Errorf("a causal graph accepts at most %d rows", hardMaxRows)
+	lim, err := worklimit.Load()
+	if err != nil {
+		return Graph{}, err
+	}
+	if err := lim.CheckRecords("a causal graph", n); err != nil {
+		return Graph{}, err
+	}
+	if err := lim.CheckOperations("a causal graph", worklimit.CausalGraphOps(n, len(nodes), maxLag)); err != nil {
+		return Graph{}, err
 	}
 	if n < maxLag+8 {
 		return Graph{Nodes: nodes, MaxLag: maxLag, Alpha: alpha, N: n, Method: graphMethod, Edges: []Edge{}}, nil
@@ -143,6 +151,13 @@ func estimateEffect(series map[string][]float64, treatment, outcome string, cont
 	x := series[treatment]
 	if len(y) == 0 || len(x) == 0 || len(y) != len(x) {
 		return Effect{}, fmt.Errorf("treatment and outcome series are required and aligned")
+	}
+	lim, err := worklimit.Load()
+	if err != nil {
+		return Effect{}, err
+	}
+	if err := lim.CheckRecords("a causal effect", len(y)); err != nil {
+		return Effect{}, err
 	}
 	tried := 1.0
 	if lag < 0 {

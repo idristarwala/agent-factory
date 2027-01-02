@@ -95,6 +95,12 @@ func Parse(script string) error {
 // Every global the script set is returned, except functions it defined. When the
 // script sets result, a helper variable that is too large to copy out is left out.
 func EvalPure(ctx context.Context, script string, vars map[string]any, limits Limits) (Result, error) {
+	return EvalGlobals(ctx, script, vars, nil, nil, limits)
+}
+
+// EvalGlobals is EvalPure for a script that may also use call() to reach the named
+// read-only tools of a host. What a tool returns counts against the memory cap.
+func EvalGlobals(ctx context.Context, script string, vars map[string]any, tools []string, host Host, limits Limits) (Result, error) {
 	limits = limits.withDefaults()
 	script = strings.TrimSpace(script)
 	if script == "" {
@@ -108,7 +114,7 @@ func EvalPure(ctx context.Context, script string, vars map[string]any, limits Li
 	}
 	ctx, cancel := context.WithTimeout(ctx, limits.Timeout)
 	defer cancel()
-	got, state, globals, err := evalStarlarkGlobals(ctx, script, nil, nil, limits, vars)
+	got, state, globals, err := evalStarlarkGlobals(ctx, script, tools, host, limits, vars)
 	if err != nil {
 		return Result{}, err
 	}

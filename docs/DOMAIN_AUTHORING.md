@@ -301,13 +301,17 @@ Outcome autonomy is on by default in an `autonomous` domain; set `disabled: true
 
 ## Governance and tool permissions
 
-`governance_mode` decides when a person must act:
+`governance_mode` decides when a person must act. A new domain that does not set it is `autonomous`, or `hybrid` when it declares `person_required` or `deferred_policy`. If only `memory.governance_mode` is set, the domain uses that. A domain that is already loaded keeps its mode until its definition names another one, or adds `person_required` or `deferred_policy` to an autonomous domain, which makes it `hybrid`.
 
 | Mode | Behavior |
 | --- | --- |
-| `autonomous` | Never waits for a person. A separate agent approves or refuses new rules and changed MCP tools. Destructive actions follow `destructive_policy`. Unset policy is `deny`. `allow` and `approve` are explicit grants. `approve` means the owner already approved that class of action. `arbitrate` requires a real arbiter model verdict and fails closed |
-| `hybrid` (default) | Waits for a person until `deferred_policy.timeout_seconds`, then applies `deferred_policy.fallback`: `deny`, `escalate`, or `auto_arbitrate`. With `auto_arbitrate` the arbiter model decides, and a missing or failed arbiter means no |
+| `autonomous` (default) | Rules, tool calls, and trust changes do not wait for a person. Answers and outside actions still use the review queue unless a standing permission covers them. A separate agent approves or refuses new rules and changed MCP tools. Destructive actions follow `destructive_policy`. Unset policy is `deny`. `allow` and `approve` are explicit grants. `approve` means the owner already approved that class of action. `arbitrate` requires a real arbiter model verdict and fails closed |
+| `hybrid` | Waits for a person until `deferred_policy.timeout_seconds`, then applies `deferred_policy.fallback`: `deny`, `escalate`, or `auto_arbitrate`. With `auto_arbitrate` the arbiter model decides, and a missing or failed arbiter means no |
 | `human_governed` | Waits for a person |
+
+`agent-factory domain waits ID` lists everything that can still wait for a person in a domain, and the setting that removes each wait.
+
+Because an unset `destructive_policy` is `deny`, a new domain that should send, pay, or delete needs a `trust_ladder.destructive_policy` or another `governance_mode`. Outcome autonomy is also on in autonomous mode, so a standing permission to act needs `outcome_autonomy.higher_is_better`.
 
 These optional blocks add control. [Optional runtime fields](#optional-runtime-fields) shows their syntax.
 
@@ -383,12 +387,20 @@ specialist_policy:
   max_turns_per_specialist: 4
   max_wall_time_seconds: 30
   max_concurrency: 3
+  allowed_model_tiers: [worker, steward]
 specialists:
   - id: reader
     role: evidence-reader
     prompt: Summarize the snapshot facts
     tools: [lookup]
+    model_tier: worker
+    permissions: [read]
+    limits:
+      max_turns: 6
+      max_tokens: 4000
 ```
+
+`model_tier`, `permissions`, and `limits` are optional for each agent. `model_tier` names one of the model roles you configured. `permissions` narrows the agent's tools to `read` (read the case and calculate), `script` (run sandboxed scripts), or `web` (search the web). `limits` takes `max_turns`, `max_tokens`, `max_cost_usd`, and `max_wall_time_seconds` for one case, checked before each turn. An agent that is woken to answer a teammate gets its turns again, while its tokens, cost, and time add up over the case. The team's totals for tokens, cost, and time hold as well. `allowed_model_tiers` says which roles an agent that is added during a case may use; the default is worker, steward, arbiter, and critic.
 
 Specialist-team mode stays gated by a replay against the single-agent baseline unless an owner override is recorded. Caps stop spawning cleanly and write a `budget_exhausted` event. Keep field names and specialist prompts in the domain folder.
 

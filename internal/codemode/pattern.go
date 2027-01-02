@@ -6,12 +6,11 @@ import (
 	"github.com/idristarwala/agent-factory/internal/causal"
 	"github.com/idristarwala/agent-factory/internal/rca"
 	"github.com/idristarwala/agent-factory/internal/timeseries"
+	"github.com/idristarwala/agent-factory/internal/worklimit"
 	"go.starlark.net/starlark"
 )
 
 const (
-	// patternMaxPoints matches the limit of the engine's pattern tools.
-	patternMaxPoints = 4096
 	// patternOpsPerStep converts inner-loop operations into execution steps.
 	patternOpsPerStep = 64
 	// patternCellBytes is the memory one copied record cell takes.
@@ -61,8 +60,10 @@ func (s *evalState) billedNumbers(limit int, values ...starlark.Value) ([][]floa
 	if err := s.chargePattern(total, 0); err != nil {
 		return nil, err
 	}
-	if limit > 0 && longest > limit {
-		return nil, fmt.Errorf("series longer than %d", limit)
+	if limit > 0 {
+		if err := (worklimit.Limits{Points: limit}).CheckPoints(longest); err != nil {
+			return nil, err
+		}
 	}
 	out := make([][]float64, len(values))
 	for i, v := range values {
@@ -75,9 +76,18 @@ func (s *evalState) billedNumbers(limit int, values ...starlark.Value) ([][]floa
 	return out, nil
 }
 
+// patternNumbers reads series that each fit the limit on points.
+func (s *evalState) patternNumbers(values ...starlark.Value) ([][]float64, error) {
+	lim, err := worklimit.Load()
+	if err != nil {
+		return nil, err
+	}
+	return s.billedNumbers(lim.Points, values...)
+}
+
 // patternSeries reads one bounded series. ops returns the work for n points.
 func (s *evalState) patternSeries(v starlark.Value, ops func(n int) int) ([]float64, error) {
-	got, err := s.billedNumbers(patternMaxPoints, v)
+	got, err := s.patternNumbers(v)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +140,7 @@ func (s *evalState) patternScoreAnomalies(_ *starlark.Thread, _ *starlark.Builti
 	if err := starlark.UnpackArgs("score_anomalies", args, kwargs, "xs", &series); err != nil {
 		return nil, err
 	}
-	xs, err := s.patternSeries(series, func(n int) int { return n * 512 })
+	xs, err := s.patternSeries(series, worklimit.ChangepointOps)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +154,7 @@ func (s *evalState) patternDetectChangepoints(_ *starlark.Thread, _ *starlark.Bu
 	if err := starlark.UnpackArgs("detect_changepoints", args, kwargs, "xs", &series, "method?", &method); err != nil {
 		return nil, err
 	}
-	xs, err := s.patternSeries(series, func(n int) int { return n * 512 })
+	xs, err := s.patternSeries(series, worklimit.ChangepointOps)
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +172,7 @@ func (s *evalState) patternScoreSubsequences(_ *starlark.Thread, _ *starlark.Bui
 		return nil, err
 	}
 	// Every pair of windows is compared.
-	xs, err := s.patternSeries(series, func(n int) int { return n * n / 2 * 8 })
+	xs, err := s.patternSeries(series, func(n int) int { return worklimit.SubsequenceOps(n, 0) })
 	if err != nil {
 		return nil, err
 	}
@@ -186,9 +196,7 @@ func (s *evalState) patternLocalize(_ *starlark.Thread, _ *starlark.Builtin, arg
 		return nil, err
 	}
 	// Records are grouped once for every set of one, two, or three dimensions.
-	d := len(dims)
-	groupings := d + d*(d-1)/2 + d*(d-1)*(d-2)/6
-	if err := s.chargePattern(0, len(recs)*groupings*64); err != nil {
+	if err := s.chargePattern(0, worklimit.LocalizeOps(len(recs), len(dims))); err != nil {
 		return nil, err
 	}
 	got, err := rca.Localize(recs, rca.Options{Dimensions: dims, KPI: kpi, Numerator: numerator, Denominator: denominator})
@@ -207,8 +215,7 @@ func (s *evalState) patternDiscoverCausal(_ *starlark.Thread, _ *starlark.Builti
 	if err != nil {
 		return nil, err
 	}
-	v, n := len(parsed), longestSeries(parsed)
-	if err := s.chargePattern(0, causal.DefaultMaxLag*causal.DefaultMaxLag*v*v*(n+v*v*v)); err != nil {
+	if err := s.chargePattern(0, worklimit.CausalGraphOps(longestSeries(parsed), len(parsed), causal.DefaultMaxLag)); err != nil {
 		return nil, err
 	}
 	got, err := causal.DiscoverGraph(parsed, causal.DefaultMaxLag, causal.DefaultAlpha)
@@ -233,7 +240,7 @@ func (s *evalState) patternEstimateCausal(_ *starlark.Thread, _ *starlark.Builti
 	if err != nil {
 		return nil, err
 	}
-	if err := s.chargePattern(0, longestSeries(parsed)*(1024+64*(len(names)+1)*(len(names)+1))); err != nil {
+	if err := s.chargePattern(0, worklimit.CausalEffectOps(longestSeries(parsed), len(names))); err != nil {
 		return nil, err
 	}
 	got, err := causal.EstimateEffect(parsed, treatment, outcome, names)
@@ -282,7 +289,7 @@ func (s *evalState) patternVUS(_ *starlark.Thread, _ *starlark.Builtin, args sta
 	if err := starlark.UnpackArgs("vus", args, kwargs, "scores", &scores, "labels", &labels); err != nil {
 		return nil, err
 	}
-	got, err := s.billedNumbers(patternMaxPoints, scores, labels)
+	got, err := s.patternNumbers(scores, labels)
 	if err != nil {
 		return nil, err
 	}
@@ -380,7 +387,7 @@ func (s *evalState) starlarkSeries(v starlark.Value) (map[string][]float64, erro
 		names = append(names, name)
 		values = append(values, pair[1])
 	}
-	got, err := s.billedNumbers(patternMaxPoints, values...)
+	got, err := s.patternNumbers(values...)
 	if err != nil {
 		return nil, err
 	}

@@ -68,7 +68,17 @@ func TestCLICommandsCoverStatusQueueAndAdminPaths(t *testing.T) {
 	}
 	runCode(1, "", "serve", "--addr", "not-an-address")
 	runCode(1, "", "generality")
-	runCode(1, "outcome autonomy is not enabled", "outcome-loop", "--domain", "product-grouping")
+	runOK("outcome-loop", "--domain", "product-grouping")
+	runOK("load-domain", filepath.Join(root, "examples", "exception-sensing"))
+	runCode(1, "outcome autonomy is not enabled", "outcome-loop", "--domain", "exception-sensing")
+	if out := runOK("domain", "waits", "product-grouping"); !strings.Contains(out, `"governance_mode": "autonomous"`) || strings.Contains(out, "human approval") {
+		t.Fatalf("domain waits %s", out)
+	}
+	if out := runOK("domain", "waits", "exception-sensing"); !strings.Contains(out, "person_required") {
+		t.Fatalf("domain waits %s", out)
+	}
+	runCode(2, "usage", "domain", "waits")
+	runCode(1, "", "domain", "waits", "no-such-domain")
 	runCode(1, "baseline gate", "promote-specialists", "--domain", "product-grouping")
 	runOK("diagnose", "--domain", "product-grouping")
 	runOK("drift", "--domain", "product-grouping")

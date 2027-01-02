@@ -40,6 +40,8 @@ type Tool struct {
 	// Outside is set for a tool on an MCP server. It gets only the arguments the
 	// agent wrote, never the records, and its answer is text to read, not a finding.
 	Outside bool
+	// Remote is set for a built-in tool that sends data to another service.
+	Remote bool
 }
 
 // Host is the narrow engine surface the discovery loop needs: a worker model,

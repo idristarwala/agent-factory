@@ -67,6 +67,7 @@ Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Nobody
 
 ## Contribution rules
 
+- New features in `internal/governance`, `internal/decide`, and `internal/lessons` are frozen (#863). Only bug fixes, safety fixes, and work that removes a wait for a person go there.
 - Keep `LICENSE` as MIT, Copyright (c) 2026 Idris Tarwala.
 - Do not add a proprietary domain-pack API.
 - Add tests for refusal rules and for both storage backends when you change a strict boundary.

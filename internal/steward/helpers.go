@@ -467,7 +467,7 @@ func specialistsFromParsed(parsed map[string]any) []model.SpecialistTemplate {
 		}
 		spec := model.SpecialistTemplate{
 			ID: asString(m["id"]), Role: asString(m["role"]), Prompt: asString(m["prompt"]),
-			Tools: stringSlice(m["tools"]), ModelTier: asString(m["model_tier"]),
+			Tools: stringSlice(m["tools"]), ModelTier: asString(m["model_tier"]), Permissions: loweredNames(m["permissions"]), Limits: limitsFromParsed(m["limits"]),
 		}
 		if spec.ID == "" {
 			spec.ID = spec.Role
@@ -481,6 +481,41 @@ func specialistsFromParsed(parsed map[string]any) []model.SpecialistTemplate {
 		out = append(out, spec)
 	}
 	return out
+}
+
+func loweredNames(raw any) []string {
+	var out []string
+	for _, name := range stringSlice(raw) {
+		if name = strings.ToLower(strings.TrimSpace(name)); name != "" && !contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// limitsFromParsed reads an agent's own limits. It returns nothing when the design
+// left them all at zero.
+func limitsFromParsed(raw any) *model.SpecialistLimits {
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return nil
+	}
+	number := func(key string) float64 {
+		v, _ := m[key].(float64)
+		if n, ok := m[key].(int); ok {
+			v = float64(n)
+		}
+		return v
+	}
+	// A whole number far outside any limit would not survive the conversion.
+	whole := func(key string) int { return int(math.Max(-1, math.Min(number(key), math.MaxInt32))) }
+	out := model.SpecialistLimits{
+		MaxTurns: whole("max_turns"), MaxTokens: whole("max_tokens"), MaxCostUSD: number("max_cost_usd"), MaxWallTimeSeconds: number("max_wall_time_seconds"),
+	}
+	if out == (model.SpecialistLimits{}) {
+		return nil
+	}
+	return &out
 }
 
 func grantable(names, grants []string) []string {

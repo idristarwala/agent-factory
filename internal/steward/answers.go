@@ -101,6 +101,10 @@ func (r *run) checkAnswers(ctx context.Context, reserve float64, groups ...grade
 	}
 	wg.Wait()
 	r.build.TotalTokens += int(r.checkTokens.Swap(0))
+	if r.stopWhy(ctx) != "" {
+		// A check that was cut off says nothing, so a resumed build asks again.
+		return
+	}
 	for i, check := range found[:last] {
 		r.asked[doubtKey(doubts[i])] = true
 		if check != nil {

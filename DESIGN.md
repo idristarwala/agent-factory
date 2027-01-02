@@ -97,6 +97,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Why:** Being listed does not make a tool safe.
 
+### New domains are autonomous
+
+**Decision:** A new domain that sets no `governance_mode` is `autonomous`. It is `hybrid` when it declares `person_required` or `deferred_policy`, which only mean something when a person acts. Loading a saved domain again keeps its mode unless its definition names another or adds one of those two blocks. `agent-factory domain waits` lists what can still wait for a person.
+
+**Why:** A goal should be enough to start. Changing the mode of a domain that is already in use would remove approvals its owner relies on.
+
 ### Destructive actions fail closed
 
 **Decision:** In autonomous mode an unset `destructive_policy` is `deny`. `allow` and `approve` are explicit operator grants and do not call a model. `approve` means the owner already approved that class of action for autonomous running. `arbitrate` asks the configured arbiter model for a structured verdict (`approve` or `reject`, with a reason and confidence) using the case, the proposed action, the domain rules, and the evidence. Any model error, timeout, budget exhaustion, unparseable verdict, or missing arbiter configuration rejects the action. `offline_verdict` is honored only when the arbiter provider is offline, for tests and fixtures. The same arbiter answers a tool call that is paused for a person, both in autonomous mode and when a hybrid pause times out with `auto_arbitrate`. A verdict written in the tool's own payload never counts.

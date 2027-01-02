@@ -108,7 +108,7 @@ func (f *Factory) SetMemoryConfig(domainID, actorID string, enabled bool, mode s
 			return model.Domain{}, f.refuse("SetMemoryConfig", "memory.governance_mode must be autonomous, hybrid, or human_governed")
 		}
 	} else if d.Memory.GovernanceMode == "" {
-		d.Memory.GovernanceMode = model.GovernanceHybrid
+		d.Memory.GovernanceMode = domainGovernanceMode(d)
 	}
 	if err := f.save("domain", d.ID, d); err != nil {
 		return model.Domain{}, err
@@ -156,7 +156,7 @@ func (f *Factory) SetDecisionMemory(domainID, actorID string, enabled bool, topK
 	if enabled {
 		d.Memory.Enabled = true
 		if d.Memory.GovernanceMode == "" {
-			d.Memory.GovernanceMode = model.GovernanceHybrid
+			d.Memory.GovernanceMode = domainGovernanceMode(d)
 		}
 	}
 	if err := f.save("domain", d.ID, d); err != nil {
@@ -750,12 +750,13 @@ func tokenSet(text string) map[string]bool {
 	return out
 }
 
-func normalizeMemoryConfig(mem model.MemoryConfig, decision model.DecisionMemoryConfig) model.MemoryConfig {
-	if decision.Enabled {
+func normalizeMemoryConfig(d model.Domain) model.MemoryConfig {
+	mem := d.Memory
+	if d.DecisionMemory.Enabled {
 		mem.Enabled = true
 	}
 	if mem.Enabled && strings.TrimSpace(mem.GovernanceMode) == "" {
-		mem.GovernanceMode = model.GovernanceHybrid
+		mem.GovernanceMode = domainGovernanceMode(d)
 	}
 	return mem
 }
