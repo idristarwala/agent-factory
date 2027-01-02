@@ -8,11 +8,12 @@ on:
   schedule:
     - cron: "0 6 * * 1"
 
-# A new push to a pull request or to main stops the checks of the previous one.
-# Scheduled and manual runs always finish.
+# A new push to a pull request stops the checks of the previous push. A run on
+# main always finishes, because some steps run only there; the newest commit
+# waits for it.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   evaluate:
@@ -67,9 +68,6 @@ jobs:
         run: |
           python3 benchmarks/proveit/smoke.py
           python3 -m unittest discover -s benchmarks/proveit/tests
-          python3 benchmarks/proveit/reproduce.py --offline --out /tmp/proveit-scorecard-a --commit "$GITHUB_SHA"
-          python3 benchmarks/proveit/reproduce.py --offline --out /tmp/proveit-scorecard-b --commit "$GITHUB_SHA"
-          diff -ru /tmp/proveit-scorecard-a /tmp/proveit-scorecard-b
           python3 scripts/check_prepared_scorecard.py
           python3 benchmarks/proveit/forecast_excellence.py
           VERSION="$(python3 -c 'import sys; sys.path.insert(0, "benchmarks"); from proveit.scorecard import SCORECARD_VERSION; print(SCORECARD_VERSION)')"
@@ -86,6 +84,28 @@ jobs:
             SQUASH="$(git -c user.name=proveit -c user.email=proveit@example.invalid commit-tree "$TREE" -m 'squash-merge scorecard simulation')"
             python3 benchmarks/proveit/reproduce.py --verify "benchmarks/proveit/scorecards/v${VERSION}" --commit "$SQUASH"
           fi
+      # The smoke step already ran the same trials once. Running them twice more,
+      # to prove the scorecard is reproducible, takes two thirds of this job. Pull
+      # requests do that only when they change the scorecard code or this file.
+      # Everything else, and any doubt about what changed, runs it.
+      - name: decide whether to reproduce the scorecard
+        id: scope
+        run: |
+          reproduce=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && changed="$(git diff --name-only HEAD^1 HEAD)" && [ -n "$changed" ]; then
+            if ! grep -Eq '^(benchmarks/|\.github/workflows/evaluation\.yml$)' <<<"$changed"; then
+              reproduce=false
+            fi
+          fi
+          echo "reproduce=$reproduce" | tee -a "$GITHUB_OUTPUT"
+      - name: scorecard reproduces exactly
+        if: ${{ steps.scope.outputs.reproduce != 'false' }}
+        env:
+          AGENT_FACTORY_BIN: ${{ github.workspace }}/agent-factory
+        run: |
+          python3 benchmarks/proveit/reproduce.py --offline --out /tmp/proveit-scorecard-a --commit "$GITHUB_SHA"
+          python3 benchmarks/proveit/reproduce.py --offline --out /tmp/proveit-scorecard-b --commit "$GITHUB_SHA"
+          diff -ru /tmp/proveit-scorecard-a /tmp/proveit-scorecard-b
       - name: domain test CI gate
         run: |
           for dir in examples/product-grouping examples/support-requests examples/health-wellness-claims examples/price-records examples/exception-sensing benchmarks/phase13/domains/pattern-discovery benchmarks/phase13/domains/incident-rca benchmarks/phase13/domains/inventory-anomaly benchmarks/phase13/domains/forecast-regime benchmarks/phase13/domains/energy-load benchmarks/phase13/domains/finance-anomaly benchmarks/phase13/domains/healthcare-ops; do

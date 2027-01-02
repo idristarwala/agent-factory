@@ -5,7 +5,7 @@
 // and are packed with the rest. Usage:
 //
 //	go run scripts/engine_shard.go check <shard-count>
-//	go run scripts/engine_shard.go check-workflow <shard-count>
+//	go run scripts/engine_shard.go check-workflow <linux-shard-count> <windows-shard-count>
 //	go run scripts/engine_shard.go regex <shard-index> <shard-count>
 //	go run scripts/engine_shard.go summary <shard-count>
 //	go run scripts/engine_shard.go run <shard-index> <shard-count>
@@ -52,14 +52,18 @@ func main() {
 		}
 		fmt.Printf("engine shards ok: %d tests across %d shards\n", len(tests), total)
 	case "check-workflow":
-		if len(os.Args) != 3 {
-			fail("usage: engine_shard check-workflow <shard-count>")
+		if len(os.Args) != 4 {
+			fail("usage: engine_shard check-workflow <linux-shard-count> <windows-shard-count>")
 		}
-		total := mustCount(os.Args[2])
-		if err := checkWorkflow(total); err != nil {
+		linux := mustCount(os.Args[2])
+		windows := mustCount(os.Args[3])
+		if err := checkWorkflow(".github/workflows/ci.yml", "go-engine", linux); err != nil {
 			fail(err.Error())
 		}
-		fmt.Printf("engine shard workflow ok: both matrices list 0..%d\n", total-1)
+		if err := checkWorkflow(".github/workflows/windows.yml", "windows-engine", windows); err != nil {
+			fail(err.Error())
+		}
+		fmt.Printf("engine shard workflows ok: Linux lists 0..%d, Windows lists 0..%d\n", linux-1, windows-1)
 	case "regex":
 		if len(os.Args) != 4 {
 			fail("usage: engine_shard regex <shard-index> <shard-count>")
@@ -111,23 +115,20 @@ func main() {
 	}
 }
 
-func checkWorkflow(total int) error {
-	body, err := os.ReadFile(".github/workflows/ci.yml")
+func checkWorkflow(path, job string, total int) error {
+	body, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	text := string(body)
-	for _, job := range []string{"go-engine", "windows-engine"} {
-		shards, count, err := workflowShardPlan(text, job)
-		if err != nil {
-			return err
-		}
-		if count != total {
-			return fmt.Errorf("%s passes shard count %d, want %d", job, count, total)
-		}
-		if err := exactShardList(shards, total); err != nil {
-			return fmt.Errorf("%s matrix: %w", job, err)
-		}
+	shards, count, err := workflowShardPlan(string(body), job)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	if count != total {
+		return fmt.Errorf("%s: %s passes shard count %d, want %d", path, job, count, total)
+	}
+	if err := exactShardList(shards, total); err != nil {
+		return fmt.Errorf("%s: %s matrix: %w", path, job, err)
 	}
 	return nil
 }
@@ -139,7 +140,7 @@ func workflowShardPlan(text, job string) ([]int, int, error) {
 		if strings.HasPrefix(text, "  "+job+":\n") {
 			start = 0
 		} else {
-			return nil, 0, fmt.Errorf("ci.yml has no %s job", job)
+			return nil, 0, fmt.Errorf("no %s job", job)
 		}
 	}
 	rest := text[start+1:]
