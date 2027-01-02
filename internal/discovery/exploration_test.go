@@ -86,7 +86,7 @@ func TestTheLoopLooksThenTestsAndStopsWhenTheEvidenceIsIn(t *testing.T) {
 		t.Fatalf("stop %s after %d turns with %d findings", plan.StopReason, len(prov.seen), len(found))
 	}
 	text := func(turn int, key string) string {
-		raw, _ := json.Marshal(prov.seen[turn-1].Snapshot[key])
+		raw, _ := json.Marshal(dataIn(prov.seen[turn-1])[key])
 		return string(raw)
 	}
 	if !strings.Contains(text(2, "observations"), "AVG(wait_minutes)") || !strings.Contains(text(2, "observations"), "west") {
@@ -95,8 +95,8 @@ func TestTheLoopLooksThenTestsAndStopsWhenTheEvidenceIsIn(t *testing.T) {
 	if ledger := text(3, "ledger"); !strings.Contains(ledger, "waits rose") || !strings.Contains(ledger, `"open`) && !strings.Contains(ledger, "open") {
 		t.Fatalf("open ideas must be carried forward: %s", ledger)
 	}
-	if !strings.Contains(fmt.Sprint(prov.seen[4].Snapshot["previous_error"]), "still open") {
-		t.Fatalf("an open idea must be pointed out before the run ends: %v", prov.seen[4].Snapshot["previous_error"])
+	if !strings.Contains(fmt.Sprint(dataIn(prov.seen[4])["previous_error"]), "still open") {
+		t.Fatalf("an open idea must be pointed out before the run ends: %v", dataIn(prov.seen[4])["previous_error"])
 	}
 	names := map[string]bool{}
 	for _, check := range found[0].Checks {
@@ -184,7 +184,7 @@ func TestPromptsStayWithinTheirLimitOverALongRun(t *testing.T) {
 			"findings":   []any{map[string]any{"mechanism": fmt.Sprint("guess_", turn), "slice": map[string]any{"label_03": fmt.Sprintf("value number %d", turn%8)}, "measure": "amount_03"}},
 		}
 	}}
-	x := &exploration{loop: loopWith(prov), req: Request{MaxPromptTokens: limit, Budget: NewBudget(0, 2_000_000, nil)}, records: records, family: newTestFamily(), asked: map[string]bool{}, turns: discoveryLoopMaxTurns, measure: "amount_00", keys: []string{"label_00"}}
+	x := &exploration{loop: loopWith(prov), req: Request{MaxPromptTokens: limit, Budget: NewBudget(0, 2_000_000, nil)}, records: records, family: newTestFamily(), asked: map[string]int{}, turns: discoveryLoopMaxTurns, measure: "amount_00", keys: []string{"label_00"}}
 	x.describe()
 	for turn := 1; turn <= discoveryLoopMaxTurns; turn++ {
 		resp, spend, err := x.ask(context.Background(), turn)
@@ -198,7 +198,7 @@ func TestPromptsStayWithinTheirLimitOverALongRun(t *testing.T) {
 			t.Errorf("turn %d sent %d tokens", i+1, size)
 		}
 	}
-	last, _ := json.Marshal(prov.seen[len(prov.seen)-1].Snapshot["ledger"])
+	last, _ := json.Marshal(dataIn(prov.seen[len(prov.seen)-1])["ledger"])
 	for turn := 1; turn < discoveryLoopMaxTurns; turn++ {
 		if !strings.Contains(string(last), fmt.Sprintf("open idea %d:", turn)) {
 			t.Errorf("open idea %d was lost", turn)
@@ -276,5 +276,24 @@ func TestEveryKindOfComparisonIsCounted(t *testing.T) {
 	family.add([]Pattern{{Slice: map[string]any{"clinic": "south-a", "site": "south"}, Measure: "visits"}}, records, "")
 	if family.total() <= one {
 		t.Fatal("a narrower comparison was not counted")
+	}
+}
+
+func TestTheEnginesOwnChecksRunOnManyRows(t *testing.T) {
+	records := make([]map[string]any, 0, 18000)
+	for i := 0; i < 18000; i++ {
+		records = append(records, map[string]any{"table": fmt.Sprintf("t%d", i%9), "id": fmt.Sprint(i), "ts": fmt.Sprintf("2026-01-%02d", 1+i/700), "store": fmt.Sprintf("s%d", i%20), "qty": float64(1 + i%7), "price": float64(i % 11), "note": "some text here"})
+	}
+	d := model.Domain{ID: "many", PatternVocab: model.PatternVocab{Detectors: []model.PatternDetector{
+		{Mechanism: "gone", GroupBy: []string{"store", "table"}, Metric: "qty", Rule: "zero_run", MinRun: 5},
+		{Mechanism: "moved", GroupBy: []string{"store"}, Metric: "price", Rule: "mean_shift", Threshold: 1},
+		{Mechanism: "burst", GroupBy: []string{"table"}, Metric: "qty", Rule: "threshold_cross", Threshold: 90, MinRun: 5},
+	}}}
+	if _, _, err := (&Loop{}).RunDetectorBaseline(context.Background(), d, Request{}, records); err != nil {
+		t.Fatal(err)
+	}
+	script, err := detectorScript(d.PatternVocab)
+	if err != nil || !engineScript(script) || engineScript(script+"\nx = [0] * 1000000") || engineScript("detectors = [0] * 99\n"+packDiscoveryStarlark()) {
+		t.Fatal("only the engine's exact script may use the larger limit")
 	}
 }

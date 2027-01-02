@@ -254,7 +254,7 @@ func (l *Loop) queryDiscovery(ctx context.Context, plan DiscoveryQueryPlan, d mo
 			"measure":       plan.Measure,
 			"time_fields":   timeFields,
 			"mechanism":     first(plan.Mechanism, "slice_difference"),
-		}, codemode.Limits{Timeout: 15 * time.Second, MaxSteps: codemode.HardAnalyticsMaxSteps, MemoryMB: 64, MaxRows: source.CatalogSQLMaxRows, MaxScript: discoveryMaxScript, Analytics: true})
+		}, codemode.Limits{Timeout: 15 * time.Second, MaxSteps: codemode.HardAnalyticsMaxSteps, MemoryMB: starlarkMemoryMB(script, len(records)), MaxRows: source.CatalogSQLMaxRows, MaxScript: discoveryMaxScript, Analytics: true})
 		if err != nil {
 			return nil, plan, fmt.Errorf("%s", redactDiscoveryError(err))
 		}
@@ -264,6 +264,33 @@ func (l *Loop) queryDiscovery(ctx context.Context, plan DiscoveryQueryPlan, d mo
 		}
 	}
 	return raw, plan, nil
+}
+
+// starlarkMemoryMB is how much a script may allocate in all. It is counted over the
+// whole run and never given back, so it has to grow with the rows. The engine's own
+// script copies every row it reads and gets more than a script a model wrote.
+func starlarkMemoryMB(script string, rows int) int {
+	if engineScript(script) {
+		return max(64, min(1024, rows/20))
+	}
+	return max(64, min(256, rows/100))
+}
+
+// engineScript reports whether a script is the engine's own, with only data filled
+// in. The text has to match exactly, so a model cannot claim it.
+func engineScript(script string) bool {
+	head, body, ok := strings.Cut(strings.TrimSpace(script), "\n")
+	data, named := strings.CutPrefix(head, "detectors = ")
+	if !ok || !named || !json.Valid([]byte(data)) {
+		return false
+	}
+	body = strings.TrimSpace(body)
+	if body == strings.TrimSpace(packDiscoveryStarlark()) {
+		return true
+	}
+	tests, err := discoveryTestScript(nil)
+	_, want, _ := strings.Cut(tests, "\n")
+	return err == nil && body == strings.TrimSpace(want)
 }
 
 // ExecuteDiscoveryPlan runs a query that tests something, and scores the slices it
@@ -391,6 +418,8 @@ func parseDiscoveryFindings(raw any, plan DiscoveryQueryPlan) []Pattern {
 			Query:     DiscoveryPlanQuery(plan),
 			Measure:   first(asString(row["measure"]), plan.Measure),
 			SliceKeys: append([]string{}, plan.SliceKeys...),
+			Basis:     parseBasis(row),
+			Statement: clipDiscoveryText(first(asString(row["statement"]), asString(row["hypothesis"])), ledgerMaxStatement),
 		})
 	}
 	return out
@@ -428,7 +457,9 @@ func findingsFromAny(raw any) []map[string]any {
 func scoreDiscoveryFindings(found []Pattern, records []map[string]any, plan DiscoveryQueryPlan) []Pattern {
 	out := make([]Pattern, 0, len(found))
 	panels := map[string]*seriesPanel{}
+	rowsGiven := records
 	for _, hit := range found {
+		records := hit.over(rowsGiven)
 		if hit.LevelShift {
 			fillShiftLevels(&hit, records, first(hit.Measure, plan.Measure))
 			out = append(out, hit)
@@ -452,10 +483,11 @@ func scoreDiscoveryFindings(found []Pattern, records []map[string]any, plan Disc
 				continue
 			}
 		}
-		if panels[measure] == nil {
-			panels[measure] = newSeriesPanel(records, measure, plan.TimeFields)
+		from := measure + "\x00" + hit.Basis.identity()
+		if panels[from] == nil {
+			panels[from] = newSeriesPanel(records, measure, plan.TimeFields)
 		}
-		hit.PValue = panelSlicePValue(panels[measure], hit, records, measure, plan.TimeFields...)
+		hit.PValue = panelSlicePValue(panels[from], hit, records, measure, plan.TimeFields...)
 		if hit.LevelShift {
 			fillShiftLevels(&hit, records, measure)
 		}
@@ -858,6 +890,9 @@ func restorediscoverySQLAliases(row map[string]any, aliases map[string]string) {
 func (l *Loop) ReplicateDiscoveryHoldout(plan DiscoveryQueryPlan, cand Pattern, holdout []map[string]any, d model.Domain, req Request) (bool, Pattern, error) {
 	if len(holdout) == 0 {
 		return false, cand, nil
+	}
+	if cand.Basis != nil {
+		return l.basisHoldout(context.Background(), cand, d, req, holdout)
 	}
 	if !PlanHasQuery(plan) {
 		return HoldoutSupportsSlice(cand, holdout), cand, nil

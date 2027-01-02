@@ -216,29 +216,39 @@ func TestConfirmDiscoveryScansFullPartitionIncludingLaterTables(t *testing.T) {
 	}
 }
 
-func TestDiscoverySpecialistRecoversInvalidStarlarkWithToolScan(t *testing.T) {
-	f := openFactory(t)
-	scripted := scriptedDiscoveryProvider{plan: map[string]any{
-		"kind":     "starlark",
-		"starlark": "import statistics\nresult = statistics.mean(records)",
-		"measure":  "sales_qty",
+// brokenThenProvider answers with a script that cannot run, and then with good.
+func brokenThenProvider(script string, good map[string]any) *recordingDiscoveryProvider {
+	return &recordingDiscoveryProvider{handler: func(n int, req providers.Request) (providers.Response, error) {
+		plan := map[string]any{"kind": "starlark", "starlark": script, "measure": "sales_qty"}
+		if req.Purpose != "discovery_specialist" {
+			plan = map[string]any{"answer": "complete"}
+		} else if n > 1 && good != nil {
+			plan = good
+		}
+		raw, _ := json.Marshal(plan)
+		return providers.Response{Text: string(raw), Parsed: plan}, nil
 	}}
-	f.Provider = scripted
-	f.Roles.Worker = scripted
+}
+
+func TestDiscoverySpecialistRecoversInvalidStarlark(t *testing.T) {
+	f := openFactory(t)
 	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"store_id", "sku"}, Mechanisms: []string{"phantom_inventory"}})
-	plan, found, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "find phantom inventory", Measures: []string{"sales_qty"}, GroupBy: []string{"store_id", "sku"}}, discoveryStarlarkFixtureRecords(), "all")
+	run := func(good map[string]any) (engine.DiscoveryQueryPlan, int, error) {
+		prov := brokenThenProvider("import statistics\nresult = statistics.mean(records)", good)
+		f.Provider, f.Roles.Worker = prov, prov
+		plan, found, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "find phantom inventory", Measures: []string{"sales_qty"}, GroupBy: []string{"store_id", "sku"}}, discoveryStarlarkFixtureRecords(), "all")
+		return plan, len(found), err
+	}
+	// The general scan flags the planted slice, but a scan is not an answer.
+	if plan, found, err := run(nil); err == nil || found != 0 || !strings.Contains(err.Error(), "starlark preflight") {
+		t.Fatalf("an agent that never ran anything found nothing: %d findings, %v, %#v", found, err, plan)
+	}
+	plan, found, err := run(map[string]any{"findings": []any{map[string]any{"mechanism": "phantom_inventory", "slice": map[string]any{"store_id": "S2", "sku": "SKU-G1"}, "measure": "sales_qty"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The scan already found the planted slice, so the pack detector is not needed.
-	if !plan.Recovered || plan.Recovery != "tool_scan" || plan.Path != "tool_scan" || plan.Fallback != "execution_error" {
-		t.Fatalf("expected tool scan recovery, got %#v", plan)
-	}
-	if !strings.Contains(plan.OriginalError, "starlark preflight") {
-		t.Fatalf("recovery must record the original execution error, got %q", plan.OriginalError)
-	}
-	if len(found) == 0 {
-		t.Fatal("tool scan recovery should still return findings")
+	if !plan.Recovered || plan.Recovery != "repair_retry" || plan.Path != "repair_retry" || found != 1 {
+		t.Fatalf("the next answer must recover the run: %d findings, %#v", found, plan)
 	}
 	events, err := f.Store.Events()
 	if err != nil {
@@ -246,10 +256,7 @@ func TestDiscoverySpecialistRecoversInvalidStarlarkWithToolScan(t *testing.T) {
 	}
 	seen := false
 	for _, event := range events {
-		if event.Kind == "discovery_plan_recovered" {
-			seen = true
-			break
-		}
+		seen = seen || event.Kind == "discovery_plan_recovered"
 	}
 	if !seen {
 		t.Fatal("recovery must be recorded as a discovery_plan_recovered event")
@@ -282,12 +289,8 @@ func discoveryStarlarkFixtureRecords() []map[string]any {
 
 func TestSwarmInvestigationRecoversInvalidDiscoveryPlan(t *testing.T) {
 	f := openFactory(t)
-	scripted := scriptedDiscoveryProvider{plan: map[string]any{
-		"kind":     "starlark",
-		"starlark": "try:\n    result = []",
-	}}
-	f.Provider = scripted
-	f.Roles.Worker = scripted
+	prov := brokenThenProvider("try:\n    result = []", map[string]any{"findings": []any{}})
+	f.Provider, f.Roles.Worker = prov, prov
 	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"store_id", "sku"}, Mechanisms: []string{"phantom_inventory"}})
 	run, err := f.StartInvestigation(engine.InvestigationRequest{
 		DomainID: d.ID, Question: "recover swarm", Records: discoveryStarlarkFixtureRecords(),

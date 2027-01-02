@@ -30,6 +30,7 @@ const (
 	DefaultRunTokens = 1_000_000
 
 	discoveryLoopMaxTools  = 32
+	shortAnswerTokens      = 8192
 	discoveryFindingCap    = 8
 	discoveryGenericCap    = 3
 	discoveryLoopPurpose   = discoverySpecialistPurpose
@@ -83,12 +84,14 @@ type exploration struct {
 	supported []Pattern
 	judged    []Pattern
 	traces    []HypothesisTrace
-	asked     map[string]bool
+	asked     map[string]int
 	lastErr   error
 	// ran is set once anything the agent asked for has run, and worked once it
 	// has led to a supported finding.
 	ran, worked bool
 	failures    int
+	// answerRoom is the longest answer limit that was needed so far.
+	answerRoom int
 }
 
 // runDiscoveryHypothesisLoop lets the agent look at the data, form ideas, and
@@ -101,7 +104,7 @@ func (l *Loop) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain, r
 	if l != nil && !l.RetainCatalogs {
 		defer l.CloseCatalogs()
 	}
-	x := &exploration{loop: l, domain: d, req: req, records: records, partition: partition, family: newTestFamily(), asked: map[string]bool{}}
+	x := &exploration{loop: l, domain: d, req: req, records: records, partition: partition, family: newTestFamily(), asked: map[string]int{}}
 	x.keys = discoverySliceKeys(d, req, records)
 	x.measure = inferMeasure(req, records, d.PatternVocab)
 	x.plan = DiscoveryQueryPlan{SliceKeys: x.keys, Measure: x.measure, Kind: "starlark", Path: discoveryPathLoop, TimeFields: d.PatternVocab.TimeFields}
@@ -109,17 +112,19 @@ func (l *Loop) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain, r
 	if req.Budget.Enforced() {
 		x.turns = discoveryLoopMaxTurns
 	}
+	// The general scan compares slices without knowing what is normal. What it
+	// reports are leads for the agent, and only the agent can make one a finding.
 	scanned, notes := l.scanDiscoveryTools(d, req, records, x.keys, x.measure)
 	x.scan = notes
 	x.family.add(scanned, records, x.measure)
 	for i := range scanned {
 		scanned[i].Path = discoveryPathToolScan
-		x.ledger.add(ledgerFromPattern(scanned[i], ledgerTested, 0))
+		x.ledger.add(ledgerFromPattern(scanned[i], ledgerLead, 0))
 	}
 	x.describe()
 
 	err := x.run(ctx)
-	return x.finish(ctx, scanned, err)
+	return x.finish(ctx, err)
 }
 
 func (x *exploration) describe() {
@@ -273,7 +278,7 @@ func (x *exploration) turn(ctx context.Context, turn int, resp providers.Respons
 	out.ran = out.ran || tried && (err == nil || len(hits) > 0)
 
 	from := len(x.traces)
-	out.tested, out.fresh = x.judge(turn, found, parsed, spend)
+	out.tested, out.fresh = x.judge(ctx, turn, found, parsed, spend)
 	out.repeated = tried && out.tested == 0 && out.looked == 0 && len(x.judged) > 0
 	shareTurnSpend(x.traces[from:], spend.cost, spend.tokens)
 	if src != nil {
@@ -347,15 +352,23 @@ func (x *exploration) look(ctx context.Context, turn int, raw any, plan Discover
 	return looked, errors.Join(errs...)
 }
 
-// observe keeps one result. The same query twice teaches nothing new.
+// observe keeps one result. A query that ran before moves to the end, so the agent
+// sees its result in full again. That counts as a look only when the earlier result
+// may have been shortened since, or the agent could ask the same thing forever.
 func (x *exploration) observe(item observation) bool {
 	key := item.Kind + "\x00" + strings.Join(strings.Fields(item.Query), " ")
-	if x.asked[key] {
-		return false
+	last, known := x.asked[key]
+	x.asked[key] = item.Turn
+	if known {
+		for i, old := range x.seen {
+			if old.Kind+"\x00"+strings.Join(strings.Fields(old.Query), " ") == key {
+				x.seen = append(x.seen[:i:i], x.seen[i+1:]...)
+				break
+			}
+		}
 	}
-	x.asked[key] = true
 	x.seen = append(x.seen, item)
-	return true
+	return !known || item.Turn > last+1
 }
 
 // clipObservation keeps the first rows that fit, and says how many there were.
@@ -392,7 +405,7 @@ func clipObservation(raw any) (any, int) {
 
 // judge tests what a turn found and writes the verdict, with its reasons, into
 // the ledger. It returns how many ideas were new and how many were supported.
-func (x *exploration) judge(turn int, found []Pattern, parsed DiscoveryQueryPlan, spend turnSpend) (tested, fresh int) {
+func (x *exploration) judge(ctx context.Context, turn int, found []Pattern, parsed DiscoveryQueryPlan, spend turnSpend) (tested, fresh int) {
 	x.family.add(found, x.records, parsed.Measure)
 	path := discoveryPathModelPlan
 	switch {
@@ -418,6 +431,16 @@ func (x *exploration) judge(turn int, found []Pattern, parsed DiscoveryQueryPlan
 			hit.Checks = verdict.Checks
 			if !verdict.Passed {
 				status, reasons = ledgerRejected, verdict.Reasons
+				break
+			}
+			if hit.Basis != nil && hit.Basis.Query != "" {
+				made := x.loop.queryMakesTheDifference(ctx, hit, x.domain, x.req, x.records)
+				reason := ""
+				if made {
+					reason = "the values query shows the same difference on rows dealt out at random, so the query makes it: remove filters on the result, special cases, and running totals"
+					status, reasons = ledgerRejected, []string{reason}
+				}
+				hit.Checks = append(hit.Checks, FindingCheck{Name: "query_bias", Passed: !made, Reason: reason})
 			}
 		}
 		x.judged = append(x.judged, hit)
@@ -449,7 +472,7 @@ func (x *exploration) judge(turn int, found []Pattern, parsed DiscoveryQueryPlan
 // gets one name.
 func (x *exploration) known(hit Pattern) bool {
 	for _, old := range x.judged {
-		if fmt.Sprint(old.Slice) != fmt.Sprint(hit.Slice) {
+		if fmt.Sprint(old.Slice) != fmt.Sprint(hit.Slice) || old.Basis.identity() != hit.Basis.identity() {
 			continue
 		}
 		sameChange := old.LevelShift && hit.LevelShift && old.Measure == hit.Measure && changeKind(old.Mechanism) == changeKind(hit.Mechanism)
@@ -462,24 +485,13 @@ func (x *exploration) known(hit Pattern) bool {
 
 // finish puts the surviving ideas through the final gates together, counted
 // against every comparison the run made.
-func (x *exploration) finish(ctx context.Context, scanned []Pattern, runErr error) (DiscoveryQueryPlan, []Pattern, error) {
+func (x *exploration) finish(ctx context.Context, runErr error) (DiscoveryQueryPlan, []Pattern, error) {
 	if runErr != nil {
 		stampPlanSpend(&x.plan, x.req, x.traces)
 		return x.plan, nil, runErr
 	}
 	x.plan.HypothesesTested = x.family.total()
-	// A slice the agent named and the general scan also flagged is one finding. The
-	// agent's version says what it is.
 	combined := append([]Pattern{}, x.supported...)
-	for _, hit := range scanned {
-		named := false
-		for _, mine := range x.supported {
-			named = named || !hit.LevelShift && !mine.LevelShift && hit.Measure == mine.Measure && sameRows(hit.Slice, mine.Slice, x.records)
-		}
-		if !named {
-			combined = append(combined, hit)
-		}
-	}
 	combined = filterDiscoveryFindings(combined, x.records, x.plan)
 	combined = x.loop.criticDiscoveryFindings(ctx, x.domain, x.req, combined, x.scan, x.signals)
 	combined, rejected := verifyDiscoveryFindings(combined, x.records, x.plan)
@@ -490,13 +502,6 @@ func (x *exploration) finish(ctx context.Context, scanned []Pattern, runErr erro
 			x.plan.Fallback = first(x.plan.Fallback, discoveryFallbackReason(x.lastErr))
 			if x.lastErr != nil {
 				x.plan.OriginalError = x.lastErr.Error()
-			}
-		}
-		if len(combined) > 0 {
-			x.plan.Path = discoveryPathToolScan
-			if x.failures > 0 {
-				x.plan.Recovered, x.plan.Recovery = true, discoveryPathToolScan
-				x.loop.recordDiscoveryRecovery(x.domain.ID, x.partition, x.plan)
 			}
 		}
 	}
@@ -578,7 +583,7 @@ func (x *exploration) prompt(ctx context.Context, turn int) (providers.Response,
 			Tools:               tools,
 			JSONSchema:          discoveryPlanSchema(),
 			JSONSchemaName:      "discovery_query_plan",
-			MaxTokens:           8192,
+			MaxTokens:           x.answerTokens(),
 			Temperature:         x.req.Temperature,
 			TemperatureSet:      x.req.TemperatureSet || x.req.Temperature != nil,
 			Seed:                x.req.Seed,
@@ -588,21 +593,31 @@ func (x *exploration) prompt(ctx context.Context, turn int) (providers.Response,
 	if err != nil {
 		return providers.Response{}, err
 	}
-	return x.loop.completeDiscoveryTurn(ctx, provider, req, x.req.Budget)
+	resp, used, err := x.loop.completeDiscoveryTurn(ctx, provider, req, x.req.Budget)
+	// An answer that needed more room will need it again. Asking for it up front
+	// saves sending the whole prompt twice.
+	x.answerRoom = max(x.answerRoom, used)
+	return resp, err
 }
 
-// sameRows reports whether two slices name the same rows. One may carry a column
-// that the other leaves out because it follows from the rest.
-func sameRows(a, b map[string]any, records []map[string]any) bool {
-	if !sliceContains(a, b) && !sliceContains(b, a) {
-		return false
+func (x *exploration) modelID() string {
+	if x.loop == nil || x.loop.Host == nil {
+		return ""
 	}
-	for _, rec := range records {
-		if SliceMatches(a, rec) != SliceMatches(b, rec) {
-			return false
-		}
+	return providers.ModelOf(x.loop.Host.WorkerProvider())
+}
+
+// answerTokens is how long the next answer may be. A longer limit costs nothing
+// until it is used, but the budget has to set it aside, so a small one gets less.
+func (x *exploration) answerTokens() int {
+	room := max(x.answerRoom, providers.MaxTokensCap)
+	if limit := x.req.Budget.MaxTokens(); limit > 0 && limit-x.req.Budget.CommittedTokens() < 8*room {
+		room = shortAnswerTokens
 	}
-	return true
+	if limit := x.req.Budget.MaxCost(); limit > 0 && limit-x.req.Budget.CommittedCost() < 8*WorstCaseCost(x.modelID(), 0, room, budgetUnitCosts(x.req.Budget)) {
+		room = shortAnswerTokens
+	}
+	return room
 }
 
 func stampPlanSpend(plan *DiscoveryQueryPlan, req Request, traces []HypothesisTrace) {
@@ -679,9 +694,16 @@ func (l *Loop) runDiscoveryTurn(ctx context.Context, plan DiscoveryQueryPlan, re
 	}
 	if named := findingsFromModelResponse(resp, plan); hasSliceFindings(named) {
 		tried = true
-		for i := range named {
-			named[i].QueryKind, named[i].Query = discoveryKindClaim, ""
+		ready := named[:0]
+		for _, hit := range named {
+			hit.QueryKind, hit.Query = discoveryKindClaim, ""
+			if err := l.readyClaim(ctx, &hit, d, req, records); err != nil {
+				errs = append(errs, fmt.Sprintf("finding %s %v: %s", hit.Mechanism, hit.Slice, redactDiscoveryError(err)))
+				continue
+			}
+			ready = append(ready, hit)
 		}
+		named = ready
 		// Queries come first. The same slice found by a query keeps the query, which
 		// the holdout can repeat even when the event is over by then.
 		found = append(found, scoreDiscoveryFindings(named, records, plan)...)
@@ -690,6 +712,29 @@ func (l *Loop) runDiscoveryTurn(ctx context.Context, plan DiscoveryQueryPlan, re
 		return found, tried, fmt.Errorf("%s", strings.Join(errs, "; "))
 	}
 	return found, tried, nil
+}
+
+// readyClaim settles how a named slice is measured before it is tested. A name for
+// a change is tested as a change, against the slice's own past.
+func (l *Loop) readyClaim(ctx context.Context, hit *Pattern, d model.Domain, req Request, records []map[string]any) error {
+	if !sliceHasValues(hit.Slice) {
+		return nil
+	}
+	if hit.Basis != nil {
+		return l.measureBasis(ctx, hit, d, req, records, computedMinRows)
+	}
+	if !anyMeasure(records, hit.Measure) {
+		return fmt.Errorf("no row has a number in the column %q: for a value that has to be computed, add the query that computes it under values", hit.Measure)
+	}
+	if changeKind(hit.Mechanism) == "" {
+		return nil
+	}
+	change := *hit
+	change.Basis = &Basis{Past: true}
+	if err := l.measureBasis(ctx, &change, d, req, records, computedMinRows); err == nil {
+		*hit = change
+	}
+	return nil
 }
 
 func discoveryResponseMap(resp providers.Response) map[string]any {
@@ -727,40 +772,36 @@ var ErrDidNotRun = errors.New("discovery did not run")
 
 var errTruncatedAnswer = errors.New("truncated discovery response")
 
-func (l *Loop) completeDiscoveryTurn(ctx context.Context, provider providers.Provider, req providers.Request, budget *Budget) (providers.Response, error) {
+// completeDiscoveryTurn asks for one answer. One that is cut off gets a second try
+// with more room. It also returns the limit that was enough.
+func (l *Loop) completeDiscoveryTurn(ctx context.Context, provider providers.Provider, req providers.Request, budget *Budget) (providers.Response, int, error) {
 	if provider == nil {
-		return providers.Response{}, fmt.Errorf("discovery provider is unavailable")
+		return providers.Response{}, 0, fmt.Errorf("discovery provider is unavailable")
 	}
 	resp, err := budgetedComplete(ctx, provider, req, budget)
-	if err != nil {
-		return resp, err
-	}
-	if !truncatedAnswer(resp) {
-		return resp, nil
+	if err != nil || !truncatedAnswer(resp) {
+		return resp, req.MaxTokens, err
 	}
 	retry := req
 	retry.SkipTruncationRetry = true
-	retry.MaxTokens = providers.EscalateMaxTokens(req.MaxTokens, false)
+	retry.MaxTokens = providers.EscalateMaxTokens(req.MaxTokens, true)
 	resp, err = budgetedComplete(ctx, provider, retry, budget)
-	if err != nil {
-		return resp, err
-	}
-	if !truncatedAnswer(resp) {
-		return resp, nil
+	if err != nil || !truncatedAnswer(resp) {
+		return resp, retry.MaxTokens, err
 	}
 	compact := req
 	compact.SkipTruncationRetry = true
 	compact.ReasoningEffort = "none"
 	compact.MaxTokens = 2048
-	compact.Instructions = strings.TrimSpace(req.Instructions + "\nReturn one compact JSON object with kind, starlark, sql, measure, mechanism, and slice_keys. Do not add commentary.")
+	compact.Instructions = strings.TrimSpace(req.Instructions + "\nYour last answer was too long. Return one short JSON object with at most two explore queries and two findings. Do not add commentary.")
 	resp, err = budgetedComplete(ctx, provider, compact, budget)
 	if err != nil {
-		return resp, err
+		return resp, retry.MaxTokens, err
 	}
 	if truncatedAnswer(resp) {
-		return resp, errTruncatedAnswer
+		return resp, retry.MaxTokens, errTruncatedAnswer
 	}
-	return resp, nil
+	return resp, retry.MaxTokens, nil
 }
 
 func budgetedComplete(ctx context.Context, provider providers.Provider, req providers.Request, budget *Budget) (providers.Response, error) {
@@ -1063,15 +1104,10 @@ func firstPresentMeasure(records []map[string]any, names ...string) string {
 }
 
 func findingsFromForecastResult(tool string, raw any, records []map[string]any, keys []string, measure string) []Pattern {
-	payload, _ := raw.(map[string]any)
-	if payload == nil {
-		encoded, err := json.Marshal(raw)
-		if err != nil {
-			return nil
-		}
-		_ = json.Unmarshal(encoded, &payload)
-	}
-	if payload == nil {
+	// A tool answers with types of its own inside the map, so read it as JSON.
+	var payload map[string]any
+	encoded, err := json.Marshal(raw)
+	if err != nil || json.Unmarshal(encoded, &payload) != nil || payload == nil {
 		return nil
 	}
 	slice := forecastSeriesSlice(records, keys, measure)
@@ -1368,7 +1404,7 @@ func filterDiscoveryFindings(found []Pattern, records []map[string]any, plan Dis
 		if !sliceHasValues(hit.Slice) {
 			continue
 		}
-		key := hit.Mechanism + "|" + hit.Measure + "|" + fmt.Sprint(hit.Slice)
+		key := hit.Mechanism + "|" + hit.Measure + "|" + fmt.Sprint(hit.Slice) + "|" + hit.Basis.identity()
 		if seen[key] {
 			continue
 		}
@@ -1449,7 +1485,7 @@ func verifyDiscoveryFindings(found []Pattern, records []map[string]any, plan Dis
 			drop(hit, "the finding did not clear the effect-size floor")
 			continue
 		}
-		hit.EventOver = endedEvent(hit, records, first(hit.Measure, plan.Measure), plan.TimeFields...)
+		hit.EventOver = endedEvent(hit, hit.over(records), first(hit.Measure, plan.Measure), plan.TimeFields...)
 		if hit.EventOver && changeKind(hit.Mechanism) == "level" {
 			// The slice went back to normal, so its level did not shift.
 			drop(hit, "the slice went back to normal, so its level did not shift")
@@ -1482,6 +1518,7 @@ func (l *Loop) recordRejectedFindings(rejected []RejectedFinding) {
 // on the series before and after the change, and a slice with fewer than two
 // comparison rows is underpowered rather than passed.
 func DiscoveryEffectPasses(hit Pattern, records []map[string]any, measure string) bool {
+	records = hit.over(records)
 	if hit.LevelShift {
 		return levelShiftEffectPasses(hit, records, measure)
 	}

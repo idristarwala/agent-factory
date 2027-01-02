@@ -309,11 +309,12 @@ func (f *Factory) confirmCandidates(ctx context.Context, trial confirmTrial, pla
 		cand.Measure = first(cand.Measure, plan.Measure)
 		path := first(cand.Path, trial.path)
 		checks := append([]findingCheck{}, cand.Checks...)
+		queryKind, query := cand.EvidenceQuery()
 		row := map[string]any{
 			"mechanism": cand.Mechanism, "slice": cand.Slice, "measure": cand.Measure, "onset": cand.Onset,
 			"support": cand.Support, "effect": cand.Effect, "raw_p": raw[i], "adjusted_p": adjusted[i],
 			"correction": discoveryCorrection, "hypotheses_tested": tested, "confirmed": false,
-			"query_kind": first(cand.QueryKind, plan.Kind), "query": cand.Query, "path": path, "source": discoveryFindingSource(path),
+			"query_kind": first(queryKind, plan.Kind), "query": query, "statement": cand.Statement, "path": path, "source": discoveryFindingSource(path),
 			"checks": checks,
 		}
 		rows = append(rows, row)
@@ -343,7 +344,7 @@ func (f *Factory) confirmCandidates(ctx context.Context, trial confirmTrial, pla
 			continue
 		}
 		subject := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)
-		f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: trial.holdout, Vocab: trial.domain.PatternVocab, SliceKeys: plan.SliceKeys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: cand.Measure, Effect: holdCand.Effect, LevelShift: cand.LevelShift || holdCand.BeforeLevel != holdCand.AfterLevel, EventOver: cand.EventOver, SQLSchema: cand.SQLSchema, BeforeLevel: holdCand.BeforeLevel, AfterLevel: holdCand.AfterLevel})
+		f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: trial.holdout, Vocab: trial.domain.PatternVocab, SliceKeys: plan.SliceKeys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: cand.Measure, Effect: holdCand.Effect, LevelShift: cand.LevelShift || holdCand.BeforeLevel != holdCand.AfterLevel, EventOver: cand.EventOver, SQLSchema: cand.SQLSchema, BeforeLevel: holdCand.BeforeLevel, AfterLevel: holdCand.AfterLevel, Finding: computedFinding(holdCand)})
 		gate, gateErr := f.RunReplicationGate(domainID, "pattern", subject, 1, true)
 		row["replication"] = gate
 		if !check("replication", gateErr == nil && gate.Passed, replicationRefuseReason(gate)) {
@@ -397,6 +398,15 @@ func (f *Factory) patternVocab(domainID string) model.PatternVocab {
 		return model.PatternVocab{}
 	}
 	return loaded.PatternVocab
+}
+
+// computedFinding keeps a whole finding when its readings come from a query, and
+// nothing for one about a plain column.
+func computedFinding(cand detectedPattern) *detectedPattern {
+	if cand.Basis == nil {
+		return nil
+	}
+	return &cand
 }
 
 // patternRawP returns the p-value the detector tested. A candidate without one

@@ -50,7 +50,7 @@ func TestDiscoveryNeedsOnlyAGoalAndFindsSeveralPatterns(t *testing.T) {
 	if !got["regime_shiftmap[site:west]"] || !got["zero_runmap[clinic:south-a site:south]"] {
 		t.Fatalf("one answer must be able to carry several patterns: %v", got)
 	}
-	snap := prov.seen[0].Snapshot
+	snap := dataIn(prov.seen[0])
 	if len(snap["tables"].([]map[string]any)) != 2 || len(snap["signals"].([]map[string]any)) == 0 {
 		t.Fatalf("the model must see every table and the leads: %v", snap)
 	}
@@ -61,7 +61,7 @@ func TestDiscoveryKeepsWhatWorkedAndRetriesWhatFailed(t *testing.T) {
 	late := map[string]any{"mechanism": "zero_run", "slice": map[string]any{"site": "south", "clinic": "south-a"}, "measure": "visits", "rule": "zero_run", "min_run": 12}
 	prov := &replyProvider{replies: []map[string]any{{"findings": []any{good}, "starlark": "import os"}, {"tests": []any{late}}}}
 	_, found := discoverWith(t, prov, model.Domain{ID: "goal-only"}, clinicRecords(true))
-	if len(prov.seen) < 2 || !strings.Contains(fmt.Sprint(prov.seen[1].Snapshot["previous_error"]), "starlark") {
+	if len(prov.seen) < 2 || !strings.Contains(fmt.Sprint(dataIn(prov.seen[1])["previous_error"]), "starlark") {
 		t.Fatalf("the failed part must be reported back once, got %d calls", len(prov.seen))
 	}
 	names := map[string]bool{}

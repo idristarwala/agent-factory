@@ -27,9 +27,21 @@ func (l *Loop) RunDetectorBaseline(ctx context.Context, d model.Domain, req Requ
 		return plan, nil, err
 	}
 	plan.Starlark = script
-	found, err := l.ExecuteDiscoveryPlan(ctx, plan, d, req, records)
-	if err != nil {
-		return plan, nil, fmt.Errorf("detector baseline: %w", err)
+	// One check at a time, so that many checks on many rows stay within what one
+	// script may do, and each finding carries only the check it came from.
+	found := []Pattern{}
+	for _, det := range d.PatternVocab.Detectors {
+		one := d.PatternVocab
+		one.Detectors = []model.PatternDetector{det}
+		single := plan
+		if single.Starlark, err = detectorScript(one); err != nil {
+			return plan, nil, err
+		}
+		hits, err := l.ExecuteDiscoveryPlan(ctx, single, d, req, records)
+		if err != nil {
+			return plan, nil, fmt.Errorf("detector baseline: %w", err)
+		}
+		found = append(found, hits...)
 	}
 	family := newTestFamily()
 	family.add(found, records, plan.Measure)

@@ -32,6 +32,7 @@ var leakColumns = map[string]bool{
 // out-of-sample stability, a placebo shuffle, and query faithfulness. It reads
 // only the records the agents were given.
 func VerifyFinding(hit Pattern, records []map[string]any, plan DiscoveryQueryPlan) FindingVerdict {
+	records = hit.over(records)
 	measure := first(hit.Measure, plan.Measure)
 	timeFields := plan.TimeFields
 	if len(timeFields) == 0 {
@@ -77,6 +78,11 @@ func VerifyFinding(hit Pattern, records []map[string]any, plan DiscoveryQueryPla
 		add("placebo", false, reason)
 	} else {
 		add("placebo", true, "")
+	}
+	if cols, normal := insideNormalSpread(hit, records, measure); normal {
+		add("normal_spread", false, "the others differ from each other as much as this one differs from them (compared by "+cols+"), so it looks like a usual difference; if it changed, compare it with its own past")
+	} else {
+		add("normal_spread", true, "")
 	}
 	return verdict
 }

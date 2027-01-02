@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/learning"
+	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
@@ -83,11 +85,15 @@ func TestSQLSliceSearchUsesSharedFDR(t *testing.T) {
 func TestConfirmDiscoveryUsesLedgerAndHoldout(t *testing.T) {
 	f := openProveIt(t)
 	discovery, holdout := plantedPhase13Records()
+	agent := &cannedProvider{reply: map[string]any{"findings": []any{map[string]any{
+		"mechanism": "phantom_inventory", "slice": map[string]any{"store_id": "S1", "sku": "SKU-D1"}, "measure": "sales_qty",
+		"compare_with": "others", "statement": "SKU-D1 stopped selling at S1.",
+	}}}}
+	f.Provider, f.Roles.Worker = agent, agent
 	result, err := f.ConfirmDiscovery("pattern-discovery", discovery, holdout)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The offline provider has no usable answer here, so the general scan does the work.
 	if !strings.HasPrefix(result.Detector, "engine.discovery.specialist") || strings.Contains(result.Detector, "pack_detector") {
 		t.Fatalf("detector %s", result.Detector)
 	}
@@ -98,6 +104,9 @@ func TestConfirmDiscoveryUsesLedgerAndHoldout(t *testing.T) {
 		}
 		if !checks["false_discovery"] || !checks["effect_size"] || !checks["holdout"] || !checks["replication"] {
 			t.Fatalf("a confirmed finding must record the checks behind it: %#v", row)
+		}
+		if row["statement"] != "SKU-D1 stopped selling at S1." {
+			t.Fatalf("a finding must say what the agent said: %v", row["statement"])
 		}
 		if row["path"] == discoveryPathDetector {
 			t.Fatalf("a built-in check was reported as a discovery: %#v", row)
@@ -313,4 +322,64 @@ func nullPhase13Records() []map[string]any {
 	}
 	_ = fmt.Sprintf("%d", len(rows))
 	return rows
+}
+
+// cannedProvider gives the same answer every time.
+type cannedProvider struct{ reply map[string]any }
+
+func (*cannedProvider) Name() string { return "canned" }
+
+func (p *cannedProvider) Complete(context.Context, providers.Request) (providers.Response, error) {
+	return providers.Response{Parsed: p.reply}, nil
+}
+
+// A rate made of two tables is measured the same way on the later rows, by the
+// holdout check, the replication, and the swarm.
+func TestAComputedFindingIsConfirmedOnLaterRows(t *testing.T) {
+	rows := func(from, to int, late float64) []map[string]any {
+		var out []map[string]any
+		start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		for day := from; day < to; day++ {
+			at := start.AddDate(0, 0, day).Format("2006-01-02")
+			for depot := 0; depot < 6; depot++ {
+				sent := float64(100 + 40*depot + (day*7+depot*3)%11)
+				rate := 0.05 + float64((day*5+depot*7)%9)/1000
+				if depot == 1 && day >= 50 {
+					rate += late
+				}
+				name := fmt.Sprintf("D%d", depot)
+				out = append(out, map[string]any{"table": "sent", "id": fmt.Sprintf("s%d-%d", day, depot), "ts": at, "depot": name, "parcels": sent},
+					map[string]any{"table": "late", "id": fmt.Sprintf("l%d-%d", day, depot), "ts": at, "depot": name, "parcels_late": sent * rate})
+			}
+		}
+		return out
+	}
+	query := "SELECT s.depot, s.ts AS day, l.parcels_late / s.parcels AS late_rate FROM sent s JOIN late l ON l.depot = s.depot AND l.ts = s.ts"
+	agent := &cannedProvider{reply: map[string]any{"findings": []any{map[string]any{
+		"mechanism": "late_deliveries", "slice": map[string]any{"depot": "D1"}, "measure": "late_rate", "compare_with": "past",
+		"statement": "D1 started delivering late.", "values": map[string]any{"sql": query},
+	}}}}
+	f := openProveIt(t)
+	f.Provider, f.Roles.Worker = agent, agent
+	for name, want := range map[string]struct {
+		later     float64
+		confirmed int
+	}{"it lasts": {0.1, 1}, "it is gone": {0, 0}} {
+		discovery, holdout := rows(0, 100, 0.1), rows(100, 125, want.later)
+		result, err := f.ConfirmDiscovery("pattern-discovery", discovery, holdout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Candidates) != 1 || len(result.Confirmed) != want.confirmed || result.Candidates[0]["query"] != query {
+			t.Fatalf("%s: %#v", name, result.Candidates)
+		}
+		_, found, err := f.RunDiscoverySpecialist(context.Background(), model.Domain{ID: "pattern-discovery"}, InvestigationRequest{Question: "what changed"}, discovery, "all")
+		if err != nil || len(found) != 1 {
+			t.Fatalf("%s: %#v %v", name, found, err)
+		}
+		verdicts := f.confirmSwarmPatternVerdicts(context.Background(), model.Domain{ID: "pattern-discovery"}, model.InvestigationRun{ID: "run-" + name, DomainID: "pattern-discovery"}, "snap-"+name, found, discovery, holdout, model.DatasetSnapshot{})
+		if len(verdicts) != 1 || verdicts[0]["confirmed"] != (want.confirmed == 1) {
+			t.Fatalf("%s: %#v", name, verdicts)
+		}
+	}
 }

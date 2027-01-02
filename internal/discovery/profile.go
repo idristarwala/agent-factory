@@ -588,7 +588,7 @@ func bestSplit(values []float64) int {
 func dropRedundantSlices(found []Pattern, records []map[string]any, fallbackMeasure string, timeFields ...string) []Pattern {
 	measureOf := func(hit Pattern) string { return first(hit.Measure, fallbackMeasure) }
 	inside := func(narrow, broad Pattern) bool {
-		return measureOf(narrow) == measureOf(broad) && len(narrow.Slice) > len(broad.Slice) && sliceContains(narrow.Slice, broad.Slice)
+		return narrow.Basis.identity() == broad.Basis.identity() && (broad.Basis == nil || !broad.Basis.Past) && measureOf(narrow) == measureOf(broad) && len(narrow.Slice) > len(broad.Slice) && sliceContains(narrow.Slice, broad.Slice)
 	}
 	// comparable is false when one side has too few rows to say anything.
 	differs := func(hit Pattern, rows []map[string]any) (different, comparable bool) {
@@ -605,7 +605,7 @@ func dropRedundantSlices(found []Pattern, records []map[string]any, fallbackMeas
 				continue
 			}
 			within := []map[string]any{}
-			for _, rec := range records {
+			for _, rec := range broad.over(records) {
 				if SliceMatches(broad.Slice, rec) {
 					within = append(within, rec)
 				}
@@ -626,7 +626,7 @@ func dropRedundantSlices(found []Pattern, records []map[string]any, fallbackMeas
 		if dropped[i] || len(narrower) == 0 {
 			continue
 		}
-		for _, rec := range records {
+		for _, rec := range broad.over(records) {
 			covered := false
 			for _, hit := range narrower {
 				covered = covered || SliceMatches(hit.Slice, rec)

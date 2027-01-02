@@ -459,14 +459,17 @@ func (f *Factory) confirmSwarmPatternVerdicts(ctx context.Context, d model.Domai
 			holdCand.Effect = meanDifferenceEffect(holdCand, discovery)
 		}
 		fillShiftLevels(&holdCand, discovery, holdCand.Measure)
-		if planHasQuery(plan) {
+		holdSupport := 0
+		if cand.Basis != nil {
+			ok, measured, holdErr := f.replicateDiscoveryHoldout(ctx, plan, holdCand, holdout, d, InvestigationRequest{})
+			holdOK, holdSupport = ok && holdErr == nil, measured.Support
+		} else if planHasQuery(plan) {
 			holdOK = holdoutSupportsQuery(holdCand, holdFound, holdout)
 		} else {
 			holdOK = holdoutSupportsSlice(holdCand, holdout)
 		}
-		holdSupport := 0
 		for _, rec := range holdout {
-			match := true
+			match := cand.Basis == nil
 			if !sliceMatches(cand.Slice, rec) {
 				match = false
 			}
@@ -512,17 +515,18 @@ func (f *Factory) confirmSwarmPatternVerdicts(ctx context.Context, d model.Domai
 		if row, err := f.Store.GetHypothesisByFingerprint(run.DomainID, snapHash, fp); err == nil && row != nil {
 			_ = f.markHypothesis(*row, status, cand.PValue, adjusted[i], nil)
 		}
+		queryKind, query := cand.EvidenceQuery()
 		item := map[string]any{
 			"slice": cand.Slice, "mechanism": cand.Mechanism, "measure": cand.Measure, "onset": cand.Onset, "support": cand.Support,
 			"effect_size": cand.Effect, "p_value": cand.PValue, "adjusted_p": adjusted[i], "hypothesis_count": family,
 			"validation_status": verdict, "confirmed": verdict == "confirmed", "reason": reason,
 			"holdout": holdOK, "harm_pass": harm.Pass, "path": cand.Path, "source": discoveryFindingSource(cand.Path), "e_value": learning.PToE(cand.PValue),
-			"correction": method, "event_over": cand.EventOver, "query": cand.Query, "query_kind": cand.QueryKind,
+			"correction": method, "event_over": cand.EventOver, "query": query, "query_kind": queryKind, "statement": cand.Statement,
 			"checks": append(append([]findingCheck{}, cand.Checks...), findingCheck{Name: "holdout", Passed: holdOK}),
 		}
 		if verdict == "confirmed" {
 			subject := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)
-			f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdout, Vocab: d.PatternVocab, SliceKeys: keys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: cand.Measure, Effect: holdCand.Effect, LevelShift: cand.LevelShift || holdCand.BeforeLevel != holdCand.AfterLevel, EventOver: cand.EventOver, SQLSchema: cand.SQLSchema, BeforeLevel: holdCand.BeforeLevel, AfterLevel: holdCand.AfterLevel})
+			f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdout, Vocab: d.PatternVocab, SliceKeys: keys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: cand.Measure, Effect: holdCand.Effect, LevelShift: cand.LevelShift || holdCand.BeforeLevel != holdCand.AfterLevel, EventOver: cand.EventOver, SQLSchema: cand.SQLSchema, BeforeLevel: holdCand.BeforeLevel, AfterLevel: holdCand.AfterLevel, Finding: computedFinding(holdCand)})
 			gate, gateErr := f.RunReplicationGate(run.DomainID, "pattern", subject, 1, true)
 			item["replication"] = gate
 			if gateErr != nil || !gate.Passed {

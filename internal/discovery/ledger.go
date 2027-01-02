@@ -8,7 +8,7 @@ import (
 
 const (
 	ledgerOpen      = "open"
-	ledgerTested    = "tested"
+	ledgerLead      = "lead"
 	ledgerSupported = "supported"
 	ledgerRejected  = "rejected"
 	ledgerDropped   = "dropped"
@@ -168,7 +168,7 @@ func sameSlice(a, b map[string]any) bool {
 }
 
 func ledgerFromPattern(hit Pattern, status string, round int) discoveryLedgerEntry {
-	return discoveryLedgerEntry{Hypothesis: hit.Mechanism + " " + fmt.Sprint(hit.Slice), Slice: hit.Slice, Mechanism: hit.Mechanism, Measure: hit.Measure, Status: status, PValue: hit.PValue, Effect: hit.Effect, Support: hit.Support, Path: hit.Path, Round: round}
+	return discoveryLedgerEntry{Hypothesis: first(hit.Statement, hit.Mechanism+" "+fmt.Sprint(hit.Slice)), Slice: hit.Slice, Mechanism: hit.Mechanism, Measure: hit.Measure, Status: status, PValue: hit.PValue, Effect: hit.Effect, Support: hit.Support, Path: hit.Path, Round: round}
 }
 
 // testFamily counts every comparison a run made or could have picked its
@@ -198,12 +198,12 @@ func (f *testFamily) add(hits []Pattern, records []map[string]any, measure strin
 		}
 		sort.Strings(cols)
 		of := first(hit.Measure, measure)
-		key := familyKey(cols, of, hit.LevelShift)
+		key := familyKey(cols, of+hit.Basis.identity(), hit.LevelShift)
 		if _, ok := f.sizes[key]; ok {
 			continue
 		}
 		groups := map[string]bool{}
-		for _, rec := range records {
+		for _, rec := range hit.pool(records) {
 			if _, ok := measureValue(rec, of); !ok {
 				continue
 			}

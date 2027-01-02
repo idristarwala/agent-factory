@@ -94,7 +94,7 @@ func TestDiscoveryFencesInjectedReturnReason(t *testing.T) {
 	if len(req.Tools) != 1 || req.Tools[0].Function.Name != "slice_drilldown" {
 		t.Fatalf("tool grants changed: %#v", req.Tools)
 	}
-	if req.MaxTokens != 8192 {
+	if req.MaxTokens != providers.MaxTokensCap {
 		t.Fatalf("budget changed: %d", req.MaxTokens)
 	}
 }
