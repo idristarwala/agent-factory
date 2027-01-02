@@ -13,6 +13,10 @@
 
 - Streaming model calls retry 429 and 5xx replies with backoff and `Retry-After`, as other calls do, and count them in the metrics. They never retry after the caller has seen a token. Long calls get the longer timeout they ask for, and a streamed reply is limited to 64 MiB. See #957.
 
+### Specialists
+
+- A specialist's tools obey the as-of cutoff and stop when the case is cancelled or runs out of time. A tool that needs approval is refused, with a message that says so, instead of handing the specialist a pause request. A specialist that spends every turn on tools ends as `budget_exhausted` with `max_turns_per_specialist`. See #954.
+
 ### Cases and intake
 
 - A case that waited for intake answers continues by itself once they are confirmed, unless it was admitted with `auto_advance` off. See #921.
@@ -23,6 +27,7 @@
 ### Operations
 
 - Each schedule window is claimed once across PostgreSQL nodes, a disabled trigger is never claimed, and concurrent duplicate trigger runs and idempotent results return the stored record. See #992.
+- Only one replica deletes expired records at a time, also in containers where every replica is process 1, and shutdown waits for that run before it closes the store. See #910.
 - The source cache and the list of claimed cases no longer grow without limit, and a single tool can be declared `not-yet`. See #958.
 
 ### Evaluation
