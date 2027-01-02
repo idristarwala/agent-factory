@@ -82,7 +82,7 @@
 | GET | `/api/cases` | List cases |
 | GET | `/api/cases/{id}` | One case, including conversation messages, tool-call traces, and `trace_id`. `trace_url` is there when `AGENT_FACTORY_TRACE_URL_TEMPLATE` is set |
 | GET | `/api/cases/{id}/lineage` | End-to-end case lineage across linked domains |
-| GET/POST | `/api/cases/{id}/board` | Append-only case board with `@mentions`. POST requires decide, policy, or owner authority |
+| GET/POST | `/api/cases/{id}/board` | Append-only case board with `@mentions`. Send `idempotency_key` to make a repeated POST safe. POST requires decide, policy, or owner authority |
 | GET | `/api/cases/{id}/board/stream` | Server-sent board updates |
 | GET | `/api/cases/{id}/roster` `/trajectory` | Specialist roster and convergence replay |
 | POST | `/api/cases/{id}/turns` | Append a user message and run the MCP tool loop |

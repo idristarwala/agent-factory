@@ -3,6 +3,7 @@ package streams
 import (
 	"context"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -150,12 +151,12 @@ func TestLocalWaitFromNowReturnsTheNextMessage(t *testing.T) {
 	}
 }
 
-// While the subscriber lock is held, Wait cannot subscribe. If it read first, it
+// While the subscription is held back, Wait cannot go on. If it read first, it
 // would report the stream as missing.
 func TestLocalWaitSubscribesOnceBeforeItReads(t *testing.T) {
 	local := openLocal(t)
 	ctx := context.Background()
-	local.mu.Lock()
+	hold, subscriptions := holdSubscribe(local)
 	type result struct {
 		got ReadResult
 		err error
@@ -167,26 +168,19 @@ func TestLocalWaitSubscribesOnceBeforeItReads(t *testing.T) {
 	}()
 	select {
 	case early := <-done:
-		local.mu.Unlock()
+		close(hold)
 		t.Fatalf("wait read before subscribing: %v", early.err)
 	case <-time.After(100 * time.Millisecond):
 	}
 	if _, _, err := local.Store.CreateStream("late", DefaultContentType, "", false, nil); err != nil {
-		local.mu.Unlock()
+		close(hold)
 		t.Fatal(err)
 	}
-	local.mu.Unlock()
+	close(hold)
 
 	deadline := time.Now().Add(time.Second)
-	for count := 0; count == 0 && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		local.mu.Lock()
-		for _, subs := range local.subs {
-			count += len(subs)
-		}
-		local.mu.Unlock()
-		if count > 1 {
-			t.Fatalf("wait subscribed %d times", count)
-		}
+	for local.Store.Watchers("stream", "late") == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
 	}
 	if _, err := local.Append(ctx, "late", []byte(`1`), model.StreamAppend{}); err != nil {
 		t.Fatal(err)
@@ -194,14 +188,15 @@ func TestLocalWaitSubscribesOnceBeforeItReads(t *testing.T) {
 	if got := <-done; got.err != nil || string(got.got.Body) != "[1]" {
 		t.Fatalf("wait %s, %v", got.got.Body, got.err)
 	}
-	local.mu.Lock()
-	defer local.mu.Unlock()
-	if len(local.subs) != 0 {
-		t.Fatalf("wait left subscribers behind: %d", len(local.subs))
+	if got := subscriptions.Load(); got != 1 {
+		t.Fatalf("wait subscribed %d times", got)
+	}
+	if got := local.Store.Watchers("stream", "late"); got != 0 {
+		t.Fatalf("wait left subscribers behind: %d", got)
 	}
 }
 
-// While the subscriber lock is held, Wait cannot subscribe. A message appended then
+// While the subscription is held back, Wait cannot go on. A message appended then
 // came after the wait started, so Wait must return it.
 func TestLocalWaitFromNowKeepsAMessageAppendedWhileItSubscribes(t *testing.T) {
 	local := openLocal(t)
@@ -209,7 +204,7 @@ func TestLocalWaitFromNowKeepsAMessageAppendedWhileItSubscribes(t *testing.T) {
 	if _, err := local.Append(ctx, "busy", []byte(`"old"`), model.StreamAppend{}); err != nil {
 		t.Fatal(err)
 	}
-	local.mu.Lock()
+	hold, _ := holdSubscribe(local)
 	type result struct {
 		got ReadResult
 		err error
@@ -221,11 +216,18 @@ func TestLocalWaitFromNowKeepsAMessageAppendedWhileItSubscribes(t *testing.T) {
 	}()
 	time.Sleep(200 * time.Millisecond)
 	_, err := local.Store.AppendStream("busy", []byte(`"new"`), model.StreamAppend{})
-	local.mu.Unlock()
+	close(hold)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := <-done; got.err != nil || string(got.got.Body) != `["new"]` {
 		t.Fatalf("wait from now returned %s, %v", got.got.Body, got.err)
 	}
+}
+
+// holdSubscribe keeps every subscription waiting until hold is closed, and counts them.
+func holdSubscribe(local *Local) (hold chan struct{}, count *atomic.Int32) {
+	hold, count = make(chan struct{}), &atomic.Int32{}
+	local.onSubscribe = func() { count.Add(1); <-hold }
+	return hold, count
 }

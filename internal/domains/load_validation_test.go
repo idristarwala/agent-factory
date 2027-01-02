@@ -63,6 +63,7 @@ func TestEveryLoadPathRunsTheSameValidation(t *testing.T) {
 		"zero expert time": {files: map[string]string{"policies.yaml": "expert_time_limit: 0\n"}, want: "expert time"},
 		"malformed policy": {files: map[string]string{"policies.yaml": "h_max: [\n"}, want: "policies.yaml"},
 		"malformed rules":  {files: map[string]string{"rules.json": "{"}, want: "rules.json"},
+		"topic name":       {extra: "swarm_policy:\n  subscriptions: [\"../events\"]\n", want: "swarm_policy.subscriptions"},
 		"text limit":       {files: map[string]string{"policies.yaml": "h_max: low\n"}, want: "h_max must be a number"},
 		"rules then bad policy": {files: map[string]string{
 			"rules.yaml": "offline_rules: []\n", "policies.yaml": "spending_limit: none\n",

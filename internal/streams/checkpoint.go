@@ -62,8 +62,6 @@ type StreamCheckpoint struct {
 	Decisions      []CheckpointEntry `json:"decisions,omitempty"`
 	Verdicts       []CheckpointEntry `json:"verdicts,omitempty"`
 
-	// BoardPosts counts the case board messages it covers.
-	BoardPosts int `json:"board_posts,omitempty"`
 	// ArchivePages counts the pages that hold older entries, numbered from 1.
 	ArchivePages int `json:"archive_pages,omitempty"`
 	// LeftOut counts the entries that did not fit this read, by section.
@@ -239,7 +237,6 @@ func (b *Bus) CompactCheckpoint(ctx context.Context, streamID, modelSummary stri
 		if err != nil {
 			return nil, err
 		}
-		b.Local.notify(streamID)
 		cp.Offset = got.NextOffset
 		_, cp.Seq, err = store.ParseStreamOffset(got.NextOffset)
 		return cp, err
@@ -283,9 +280,6 @@ func (cp *StreamCheckpoint) add(msg AgentMessage) {
 		Mentions: msg.Mentions, EvidenceRefs: msg.EvidenceRefs, Body: msg.Body, Payload: msg.Payload, Offset: msg.Offset, Seq: msg.Seq,
 	}
 	closed := isClosed(msg.Status)
-	if msg.BoardSeq > 0 {
-		cp.BoardPosts++
-	}
 	switch msg.Kind {
 	case KindFinding:
 		replaceKeyed(&cp.OpenFindings, entry, closed)

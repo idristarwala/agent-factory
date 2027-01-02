@@ -50,12 +50,12 @@ func (s *Store) recordKey(id string) string {
 }
 
 func (s *Store) GetStream(id string) (*model.DurableStream, error) {
-	query, args := s.bindTenant(`SELECT id, content_type, closed, next_seq, created_at, closed_at FROM durable_streams WHERE id = ?`, []any{s.streamKey(id)}, "", true)
+	query, args := s.bindTenant(`SELECT id, content_type, closed, next_seq, created_at, closed_at, pruned_through FROM durable_streams WHERE id = ?`, []any{s.streamKey(id)}, "", true)
 	row := s.reader().QueryRow(s.q(query), args...)
 	var rec model.DurableStream
 	var closed int
 	var closedAt sql.NullString
-	if err := row.Scan(&rec.ID, &rec.ContentType, &closed, &rec.NextSeq, &rec.CreatedAt, &closedAt); err != nil {
+	if err := row.Scan(&rec.ID, &rec.ContentType, &closed, &rec.NextSeq, &rec.CreatedAt, &closedAt, &rec.PrunedThrough); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
@@ -146,6 +146,14 @@ func (s *Store) CloseStream(id, at string) error {
 	return err
 }
 
+// ReopenStream lets a stream take messages again, for a case that goes on.
+func (s *Store) ReopenStream(id string) error {
+	return s.retryBusy(func() error {
+		_, err := s.db.Exec(s.q(`UPDATE durable_streams SET closed = 0, closed_at = NULL WHERE id = ? AND closed = 1 AND COALESCE(tenant_id, '') = ?`), s.streamKey(id), s.currentTenantID())
+		return err
+	})
+}
+
 func (s *Store) ListStreamMessages(streamID string, afterSeq int64, limit int) ([]model.StreamMessage, error) {
 	if limit <= 0 {
 		limit = 1000
@@ -233,7 +241,19 @@ func (s *Store) appendStreamTx(tx *sql.Tx, streamID string, body []byte, prod mo
 		}
 	}
 
-	if closed != 0 {
+	if prod.MessageID != "" {
+		var seq int64
+		err := tx.QueryRow(s.q(`SELECT seq FROM stream_messages WHERE tenant_id = ? AND stream_id = ? AND message_id = ?`), s.currentTenantID(), s.streamKey(streamID), prod.MessageID).Scan(&seq)
+		if err == nil {
+			result.Duplicate, result.NextOffset = true, FormatStreamOffset(seq)
+			return nil
+		}
+		if err != sql.ErrNoRows {
+			return err
+		}
+	}
+
+	if closed != 0 && prod.BoardSeq == 0 {
 		if prod.Close && len(body) == 0 {
 			result.Closed = true
 			result.NextOffset = FormatStreamOffset(nextSeq - 1)
@@ -261,8 +281,8 @@ func (s *Store) appendStreamTx(tx *sql.Tx, streamID string, body []byte, prod mo
 			epoch = prod.Epoch
 			seq = prod.Seq
 		}
-		if _, err := tx.Exec(s.q(`INSERT INTO stream_messages(stream_id, seq, offset_token, body, created_at, producer_id, producer_epoch, producer_seq, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-			s.streamKey(streamID), nextSeq, offset, string(body), at, producerID, epoch, seq, s.currentTenantID()); err != nil {
+		if _, err := tx.Exec(s.q(`INSERT INTO stream_messages(stream_id, seq, offset_token, body, created_at, producer_id, producer_epoch, producer_seq, tenant_id, message_id, board_seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+			s.streamKey(streamID), nextSeq, offset, string(body), at, producerID, epoch, seq, s.currentTenantID(), prod.MessageID, prod.BoardSeq); err != nil {
 			return err
 		}
 		nextSeq++

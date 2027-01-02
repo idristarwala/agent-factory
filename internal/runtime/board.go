@@ -1,17 +1,19 @@
 package runtime
 
 import (
+	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"regexp"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/obs"
-	"github.com/idristarwala/agent-factory/internal/store"
+	"github.com/idristarwala/agent-factory/internal/redact"
+	"github.com/idristarwala/agent-factory/internal/streams"
 )
 
 const (
@@ -62,7 +64,15 @@ func (r *Runner) ListBoard(caseID string) ([]model.CaseBoardMessage, error) {
 	if _, err := r.host.GetCase(caseID); err != nil {
 		return nil, err
 	}
-	return r.host.Store().ListBoardMessages(caseID)
+	return r.bus().Board(caseID, 0)
+}
+
+// bus is the host's message bus. It is never nil, because the board is on it.
+func (r *Runner) bus() *streams.Bus {
+	if bus := r.host.Bus(); bus != nil {
+		return bus
+	}
+	return streams.NewBus(streams.NewLocal(r.host.Store()))
 }
 
 func (r *Runner) CaseBoardView(caseID string) (model.CaseBoardView, error) {
@@ -70,7 +80,7 @@ func (r *Runner) CaseBoardView(caseID string) (model.CaseBoardView, error) {
 	if err != nil {
 		return model.CaseBoardView{}, err
 	}
-	messages, err := r.host.Store().ListBoardMessages(caseID)
+	messages, err := r.bus().Board(caseID, 0)
 	if err != nil {
 		return model.CaseBoardView{}, err
 	}
@@ -89,6 +99,9 @@ type BoardPostInput struct {
 	Mentions     []string
 	EvidenceRefs []string
 	TokenUsage   model.TokenUsage
+	// IdempotencyKey makes a post safe to send again. The same key from the same
+	// actor on the same case is one post.
+	IdempotencyKey string
 }
 
 func (r *Runner) PostBoardMessage(caseID string, in BoardPostInput) (model.CaseBoardMessage, error) {
@@ -121,24 +134,57 @@ func (r *Runner) PostBoardMessage(caseID string, in BoardPostInput) (model.CaseB
 	if body == "" {
 		return model.CaseBoardMessage{}, r.host.Refuse("Board", "board body is required")
 	}
-	msg, err := r.AppendBoard(c, d, in.ActorID, first(in.AuthorRole, "operator"), kind, body, in.Mentions, in.EvidenceRefs, in.TokenUsage, false)
-	if err != nil {
-		return model.CaseBoardMessage{}, err
+	id := ""
+	if key := strings.TrimSpace(in.IdempotencyKey); key != "" {
+		id = postID(c.ID, in.ActorID, key)
+		if old, err := r.bus().FindPost(c.ID, id); err != nil {
+			return model.CaseBoardMessage{}, err
+		} else if old != nil && (old.Kind != kind || old.Body != redact.Text(body)) {
+			return model.CaseBoardMessage{}, r.host.Refuse("Board", "this idempotency key was used for a different post")
+		}
 	}
-	if kind == model.BoardKindSteer || kind == model.BoardKindHandoff || len(msg.Mentions) > 0 {
-		_ = r.WakeMentioned(c, d, msg)
-	}
-	return msg, nil
+	return r.postBoard(c, d, newPost{
+		id: id, authorID: in.ActorID, role: first(in.AuthorRole, "operator"), kind: kind, body: body, mentions: in.Mentions, refs: in.EvidenceRefs, usage: in.TokenUsage, wake: true,
+	}, false)
 }
 
-func (r *Runner) appendBoard(c model.Case, d model.Domain, authorID, role, kind, body string, mentions, refs []string, usage model.TokenUsage, dryRun bool) (model.CaseBoardMessage, error) {
+// newPost is a post on its way to the board.
+type newPost struct {
+	id, authorID, role, kind, body string
+	mentions, refs                 []string
+	usage                          model.TokenUsage
+	// wake queues work for the case when the post names an agent of its team.
+	wake bool
+}
+
+// postID derives a stable id, so that the same step gives the same post.
+func postID(parts ...string) string {
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x1f")))
+	return "brd-" + hex.EncodeToString(sum[:16])
+}
+
+// appendBoard puts a post on the board once. A post with a known id returns the one
+// that is there, and neither counts nor wakes anyone again.
+func (r *Runner) appendBoard(c model.Case, d model.Domain, in newPost, dryRun bool) (model.CaseBoardMessage, error) {
 	r.swarmMu.Lock()
 	defer r.swarmMu.Unlock()
+	if in.id == "" && !dryRun {
+		in.id = r.replayID(c.ID, in)
+	}
+	if in.id != "" {
+		old, err := r.bus().FindPost(c.ID, in.id)
+		if err != nil {
+			return model.CaseBoardMessage{}, err
+		}
+		if old != nil {
+			return *old, nil
+		}
+	}
 	policy := NormalizeSwarmPolicy(d.SwarmPolicy, d.SpecialistPolicy)
 	state, _ := r.LoadSwarmState(c)
-	tokens := usage.TotalTokens
+	tokens := in.usage.TotalTokens
 	if tokens == 0 {
-		tokens = usage.PromptTokens + usage.CompletionTokens
+		tokens = in.usage.PromptTokens + in.usage.CompletionTokens
 	}
 	if state.Rounds >= policy.MaxBoardRounds {
 		state.CapReason = "max_board_rounds"
@@ -151,133 +197,70 @@ func (r *Runner) appendBoard(c model.Case, d model.Domain, authorID, role, kind,
 		return model.CaseBoardMessage{}, r.host.Refuse("Board", "max_case_tokens reached")
 	}
 	msg := model.CaseBoardMessage{
-		ID: ids.New("brd"), CaseID: c.ID, AuthorID: authorID, AuthorRole: role,
-		Mentions: ParseMentions(body, mentions), EvidenceRefs: append([]string{}, refs...),
-		Kind: kind, Body: body, TokenUsage: usage, CreatedAt: r.host.Clock().NowISO(),
+		ID: first(in.id, ids.New("brd")), CaseID: c.ID, AuthorID: in.authorID, AuthorRole: in.role,
+		Mentions: ParseMentions(in.body, in.mentions), EvidenceRefs: append([]string{}, in.refs...),
+		Kind: in.kind, Body: redact.Text(in.body), TokenUsage: in.usage, CreatedAt: r.host.Clock().NowISO(),
 	}
 	if dryRun {
 		msg.Seq = state.Rounds + 1
 		return msg, nil
 	}
-	saved, err := r.host.Store().AppendBoardMessage(msg)
-	if err != nil {
-		return model.CaseBoardMessage{}, err
+	var queue func(*sql.Tx) error
+	if in.wake && wakeRoster(&state, msg.Mentions) {
+		// The post and the work it asks for are saved together, so a crash in
+		// between cannot lose the wake and a repeated post cannot add one.
+		queue = func(tx *sql.Tx) error { return r.queueAdvance(tx, c.ID) }
 	}
-	state.Rounds++
+	saved, duplicate, err := r.bus().Post(r.live(c.ID), msg, c.DomainID, r.reportKey(msg), queue)
+	if err != nil || duplicate {
+		return saved, err
+	}
+	// Every post is one round, so the count heals when a crash cut off the last save.
+	state.Rounds = max(state.Rounds+1, saved.Seq)
 	state.Tokens += tokens
 	state.Telemetry.BoardRounds = state.Rounds
 	state.Telemetry.CaseTokens = state.Tokens
 	_ = r.SaveSwarmState(c, state, false)
 	r.host.Event("case_board", map[string]any{"case_id": c.ID, "seq": saved.Seq, "kind": saved.Kind, "author_role": saved.AuthorRole, "mentions": saved.Mentions})
-	r.publishBoardMessage(c, saved)
-	r.PublishBoard(c.ID, saved)
 	return saved, nil
 }
 
-// SubscribeBoard sends new board messages until cancel is called, then closes
-// the channel. The sending goroutine closes it, so a send never meets a closed
-// channel.
-func (r *Runner) SubscribeBoard(caseID string) (<-chan model.CaseBoardMessage, func()) {
-	ch := make(chan model.CaseBoardMessage, 16)
-	r.boardMu.Lock()
-	if r.boardSubs == nil {
-		r.boardSubs = map[string][]chan model.CaseBoardMessage{}
-	}
-	r.boardSubs[caseID] = append(r.boardSubs[caseID], ch)
-	r.boardMu.Unlock()
-	stop := make(chan struct{})
-	sending := r.host.Store() != nil
-	if sending {
-		scoped := r.host.Store()
-		if tenant := r.host.Store().CurrentTenant(); tenant != "" {
-			scoped = r.host.Store().For(store.WithTenant(r.live(caseID), tenant))
+// wakeRoster marks the named agents as running and reports whether there were any.
+func wakeRoster(state *model.SwarmState, mentions []string) bool {
+	woke := false
+	for i, entry := range state.Roster {
+		if contains(mentions, strings.ToLower(entry.ID)) || contains(mentions, strings.ToLower(entry.Role)) {
+			state.Roster[i].Parked, state.Roster[i].Status, state.Roster[i].ToolStatus = false, "running", "awake"
+			woke = true
 		}
-		peer, peerCancel := scoped.SubscribeNotify("board")
-		go func() {
-			defer close(ch)
-			defer peerCancel()
-			seen := 0
-			if msgs, err := scoped.ListBoardMessages(caseID); err == nil {
-				seen = len(msgs)
-			}
-			poll := time.NewTicker(200 * time.Millisecond)
-			defer poll.Stop()
-			flush := func() {
-				msgs, err := scoped.ListBoardMessages(caseID)
-				if err != nil {
-					return
-				}
-				if seen > len(msgs) {
-					seen = 0
-				}
-				for _, msg := range msgs[seen:] {
-					select {
-					case <-stop:
-						return
-					default:
-					}
-					select {
-					case ch <- msg:
-					default:
-					}
-				}
-				seen = len(msgs)
-			}
-			for {
-				select {
-				case <-stop:
-					return
-				case payload, ok := <-peer:
-					if !ok {
-						return
-					}
-					if payload.ID != "" && payload.ID != caseID {
-						continue
-					}
-					flush()
-				case <-poll.C:
-					if scoped.Dialect() != store.Postgres {
-						flush()
-					}
-				}
-			}
-		}()
 	}
-	var once sync.Once
-	cancel := func() {
-		once.Do(func() {
-			close(stop)
-			r.boardMu.Lock()
-			defer r.boardMu.Unlock()
-			subs := r.boardSubs[caseID]
-			kept := subs[:0]
-			for _, item := range subs {
-				if item != ch {
-					kept = append(kept, item)
-				}
-			}
-			if len(kept) == 0 {
-				delete(r.boardSubs, caseID)
-			} else {
-				r.boardSubs[caseID] = kept
-			}
-			if !sending {
-				close(ch)
-			}
-		})
-	}
-	return ch, cancel
+	return woke
 }
 
-func (r *Runner) PublishBoard(caseID string, msg model.CaseBoardMessage) {
-	if r.host.Store() != nil {
-		r.host.Store().Notify("board", caseID)
+func (r *Runner) queueAdvance(tx *sql.Tx, caseID string) error {
+	open, err := r.host.Store().HasOpenWorkTx(tx, caseID)
+	if err != nil || open {
+		return err
 	}
-	r.boardMu.Lock()
-	subs := append([]chan model.CaseBoardMessage{}, r.boardSubs[caseID]...)
-	r.boardMu.Unlock()
-	_ = msg
-	_ = subs
+	now := r.host.Clock().NowISO()
+	return r.host.Store().EnqueueWork(tx, model.WorkItem{
+		ID: ids.New("work"), CaseID: caseID, Kind: "advance", Status: "ready",
+		NextAttemptAt: now, CreatedAt: now, Trace: obs.Traceparent(r.host.CallContext(caseID)),
+	})
+}
+
+// SubscribeBoard sends each post made after the call, in order and as it happens,
+// until cancel is called. Then the channel closes.
+func (r *Runner) SubscribeBoard(caseID string) (<-chan model.CaseBoardMessage, func()) {
+	ctx, cancel := context.WithCancel(r.live(caseID))
+	posts, err := r.bus().WatchBoard(ctx, caseID)
+	if err != nil {
+		cancel()
+		closed := make(chan model.CaseBoardMessage)
+		close(closed)
+		return closed, func() {}
+	}
+	return posts, cancel
 }
 
 func (r *Runner) LoadSwarmState(c model.Case) (model.SwarmState, error) {
@@ -376,43 +359,6 @@ func (r *Runner) SpecialistIsMentioned(msg model.CaseBoardMessage, spec model.Sp
 	return false
 }
 
-func (r *Runner) WakeMentioned(c model.Case, d model.Domain, msg model.CaseBoardMessage) error {
-	r.swarmMu.Lock()
-	defer r.swarmMu.Unlock()
-	state, _ := r.LoadSwarmState(c)
-	changed := false
-	for i, entry := range state.Roster {
-		for _, mention := range msg.Mentions {
-			if mention == strings.ToLower(entry.ID) || mention == strings.ToLower(entry.Role) {
-				state.Roster[i].Parked = false
-				state.Roster[i].Status = "running"
-				state.Roster[i].ToolStatus = "awake"
-				changed = true
-			}
-		}
-	}
-	if !changed {
-		return nil
-	}
-	if err := r.SaveSwarmState(c, state, false); err != nil {
-		return err
-	}
-	open, err := r.host.Store().HasOpenWork(c.ID)
-	if err != nil {
-		return err
-	}
-	if open {
-		return nil
-	}
-	now := r.host.Clock().NowISO()
-	return r.host.Store().Tx(func(tx *sql.Tx) error {
-		return r.host.Store().EnqueueWork(tx, model.WorkItem{
-			ID: ids.New("work"), CaseID: c.ID, Kind: "advance", Status: "ready",
-			NextAttemptAt: now, CreatedAt: now, Trace: obs.Traceparent(r.host.CallContext(c.ID)),
-		})
-	})
-}
-
 func (r *Runner) RecordRosterUsage(c model.Case, spec model.SpecialistTemplate, usage model.TokenUsage, status, toolStatus string, dryRun bool) {
 	r.swarmMu.Lock()
 	defer r.swarmMu.Unlock()
@@ -428,24 +374,4 @@ func (r *Runner) RecordRosterUsage(c model.Case, spec model.SpecialistTemplate, 
 			return
 		}
 	}
-}
-
-func (r *Runner) BoardContextFor(c model.Case, spec model.SpecialistTemplate) string {
-	messages, err := r.host.Store().ListBoardMessages(c.ID)
-	if err != nil || len(messages) == 0 {
-		return ""
-	}
-	share := r.sharesFindings(c)
-	var lines []string
-	for _, msg := range messages {
-		if !boardRelevant(msg, spec, share) {
-			continue
-		}
-		lines = append(lines, msg.AuthorRole+" "+msg.Kind+": "+msg.Body)
-	}
-	limit := 16
-	if share && len(lines) > limit {
-		lines = lines[len(lines)-limit:]
-	}
-	return strings.Join(lines, "\n")
 }

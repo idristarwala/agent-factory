@@ -137,6 +137,12 @@ func (f *Factory) publishEventStreams(kind string, body map[string]any) {
 	}
 	// The board post itself is on the case stream already.
 	if caseID != "" && kind != "case_board" {
+		if kind == "reopen" {
+			// The case goes on, so its stream does too. A remote server cannot reopen one.
+			if err := f.Store.ReopenStream(StreamCaseID(caseID)); err != nil {
+				slog.Warn("case stream not reopened", "case_id", caseID, "err", err)
+			}
+		}
 		f.appendStream(ctx, StreamCaseID(caseID), payload)
 		if kind == "case_condition" {
 			cond := strings.TrimSpace(streamCondString(body["condition"]))

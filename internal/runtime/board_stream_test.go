@@ -48,7 +48,7 @@ func TestAnAgentReadsTheBoardFromItsOwnPlace(t *testing.T) {
 	postAs(t, r, d, c, "checker", model.BoardKindFinding, "a teammate's own view")
 	ctx := context.Background()
 	text, through := r.readBoard(ctx, c, busReader, false)
-	if text != "coordinator handoff: handoff @reader" || text != r.BoardContextFor(c, busReader) || through != 2 {
+	if text != "coordinator handoff: handoff @reader" || through != 2 {
 		t.Fatalf("first read %q through %d", text, through)
 	}
 	r.commitBoard(ctx, c, busReader, model.SpecialistRun{Status: "failed", ReadThrough: through})
@@ -66,23 +66,6 @@ func TestAnAgentReadsTheBoardFromItsOwnPlace(t *testing.T) {
 	}
 }
 
-func TestBoardFallsBackWhenTheStreamIsIncomplete(t *testing.T) {
-	host, r, d, c := busHost(t, nil, model.Domain{})
-	// A post from before the bus.
-	if _, err := host.Store().AppendBoardMessage(model.CaseBoardMessage{ID: "old", CaseID: c.ID, AuthorID: "owner-1", AuthorRole: "owner", Kind: model.BoardKindSteer, Body: "old steer", CreatedAt: host.NowISO()}); err != nil {
-		t.Fatal(err)
-	}
-	postAs(t, r, d, c, "owner-1", model.BoardKindSteer, "new steer")
-	if text, _ := r.readBoard(context.Background(), c, busReader, false); !strings.Contains(text, "old steer") || !strings.Contains(text, "new steer") {
-		t.Fatalf("board %q", text)
-	}
-	host.bus = nil
-	postAs(t, r, d, c, "owner-1", model.BoardKindSteer, "no bus")
-	if text, _ := r.readBoard(context.Background(), c, busReader, false); !strings.Contains(text, "no bus") {
-		t.Fatalf("board without a bus %q", text)
-	}
-}
-
 func TestABacktestDoesNotReadLaterPosts(t *testing.T) {
 	host, r, d, c := busHost(t, nil, model.Domain{})
 	c.CreatedAt = host.NowISO()
@@ -97,11 +80,6 @@ func TestABacktestDoesNotReadLaterPosts(t *testing.T) {
 	c.CreatedAt = clock.Format(now)
 	if text, _ := r.readBoard(context.Background(), c, busReader, false); !strings.Contains(text, "the answer is 7") {
 		t.Fatalf("the backtest's own case: %q", text)
-	}
-	host.bus = nil
-	c.CreatedAt = clock.Format(now.Add(-2 * time.Hour))
-	if text, _ := r.readBoard(context.Background(), c, busReader, false); text != "" {
-		t.Fatalf("the fallback ignored the cutoff: %q", text)
 	}
 }
 

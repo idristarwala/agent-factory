@@ -22,10 +22,13 @@ type NotifyPayload struct {
 type notifyHub struct {
 	mu   sync.Mutex
 	subs map[string][]chan NotifyPayload
+	// watch holds the waiters for one thing. Each has room for one signal, so a
+	// busy neighbour cannot crowd it out.
+	watch map[string]map[chan struct{}]bool
 }
 
 func newNotifyHub() *notifyHub {
-	return &notifyHub{subs: map[string][]chan NotifyPayload{}}
+	return &notifyHub{subs: map[string][]chan NotifyPayload{}, watch: map[string]map[chan struct{}]bool{}}
 }
 
 func (h *notifyHub) subscribe(kind string) (<-chan NotifyPayload, func()) {
@@ -58,9 +61,30 @@ func (h *notifyHub) subscribe(kind string) (<-chan NotifyPayload, func()) {
 	return ch, cancel
 }
 
+func watchKey(tenant, kind, id string) string { return tenant + "\x1f" + kind + "\x1f" + id }
+
+func signal(waiters map[chan struct{}]bool) {
+	for ch := range waiters {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// wakeAll signals every waiter, for when wakeups may have been missed.
+func (h *notifyHub) wakeAll() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, waiters := range h.watch {
+		signal(waiters)
+	}
+}
+
 func (h *notifyHub) publish(payload NotifyPayload) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	signal(h.watch[watchKey(payload.Tenant, payload.Kind, payload.ID)])
 	for _, kind := range []string{payload.Kind, "*"} {
 		for _, ch := range h.subs[kind] {
 			select {
@@ -115,6 +139,37 @@ func (s *Store) SubscribeNotify(kind string) (<-chan NotifyPayload, func()) {
 	return out, cancel
 }
 
+// Watch signals when something of this tenant changes, here or on a peer node. A
+// signal says to read again. Several changes can share one.
+func (s *Store) Watch(kind, id string) (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	if s == nil || s.hub == nil {
+		return ch, func() {}
+	}
+	key := watchKey(s.currentTenantID(), kind, id)
+	s.hub.mu.Lock()
+	defer s.hub.mu.Unlock()
+	if s.hub.watch[key] == nil {
+		s.hub.watch[key] = map[chan struct{}]bool{}
+	}
+	s.hub.watch[key][ch] = true
+	return ch, func() {
+		s.hub.mu.Lock()
+		defer s.hub.mu.Unlock()
+		delete(s.hub.watch[key], ch)
+		if len(s.hub.watch[key]) == 0 {
+			delete(s.hub.watch, key)
+		}
+	}
+}
+
+// Watchers counts the open watches of one thing.
+func (s *Store) Watchers(kind, id string) int {
+	s.hub.mu.Lock()
+	defer s.hub.mu.Unlock()
+	return len(s.hub.watch[watchKey(s.currentTenantID(), kind, id)])
+}
+
 func (s *Store) startListener() {
 	if s == nil || s.dialect != Postgres || strings.TrimSpace(s.dsn) == "" {
 		return
@@ -159,6 +214,10 @@ func (s *Store) listenOnce(ctx context.Context) error {
 	defer conn.Close(context.Background())
 	if _, err := conn.Exec(ctx, "LISTEN "+notifyChannel); err != nil {
 		return err
+	}
+	if s.hub != nil {
+		// Changes made while nobody listened sent their signal to no one.
+		s.hub.wakeAll()
 	}
 	for {
 		notification, err := conn.WaitForNotification(ctx)

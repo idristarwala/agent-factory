@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 )
 
@@ -14,18 +15,25 @@ var keys = map[string]bool{
 	"latent_demand": true, "expected": true, "expected_answer": true,
 	"answer_key": true, "gold": true, "gold_answer": true, "oracle": true,
 	"confirmed_answer": true, "correct": true, "is_correct": true,
-	"holdout": true, "holdout_label": true, "holdout_labels": true, "holdout_records": true,
-	"sealed_label": true, "sealed_labels": true,
 }
 
 // Key reports whether name holds an answer that only the scorer may read.
 func Key(name string) bool {
-	name = strings.ToLower(strings.TrimSpace(name))
-	return keys[strings.NewReplacer("-", "_", " ", "_").Replace(name)]
+	return keys[normal(name)]
 }
 
-// Find returns the first answer key at any depth of a JSON document, also inside
-// text that is itself JSON. It refuses a document it cannot parse.
+func normal(name string) string {
+	return strings.NewReplacer("-", "_", " ", "_").Replace(strings.ToLower(strings.TrimSpace(name)))
+}
+
+// heldOut names more fields that must not leave the domain that holds them back.
+// The data of an evaluated system may have such a column for another reason, so Key
+// leaves them alone.
+var heldOut = regexp.MustCompile(`^(holdout|holdout_labels?|holdout_records|sealed_labels?)$`)
+
+// Find returns the first answer key or held-out field at any depth of a JSON
+// document, also inside text that is itself JSON. It refuses a document it cannot
+// parse.
 func Find(raw []byte) (string, error) {
 	v, err := decode(raw)
 	if err != nil {
@@ -38,7 +46,7 @@ func find(v any) string {
 	switch t := v.(type) {
 	case map[string]any:
 		for name, item := range t {
-			if Key(name) {
+			if Key(name) || heldOut.MatchString(normal(name)) {
 				return name
 			}
 			if inner := find(item); inner != "" {

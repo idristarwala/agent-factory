@@ -2012,6 +2012,8 @@ type DurableStream struct {
 	TailOffset  string `json:"tail_offset"`
 	CreatedAt   string `json:"created_at"`
 	ClosedAt    string `json:"closed_at,omitempty"`
+	// PrunedThrough is the last message that retention deleted.
+	PrunedThrough int64 `json:"-"`
 }
 
 // StreamMessage is one durable stream record.
@@ -2034,6 +2036,10 @@ type StreamAppend struct {
 	HasProducer bool
 	Close       bool
 	At          string
+	// MessageID makes an append safe to repeat: the stream keeps one message of each id.
+	MessageID string
+	// BoardSeq numbers a case board post. A closed stream still takes posts.
+	BoardSeq int
 }
 
 // StreamAppendResult is the durable outcome of an append or close.

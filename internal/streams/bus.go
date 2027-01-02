@@ -65,6 +65,7 @@ type AgentMessage struct {
 	Mentions     []string          `json:"mentions,omitempty"`
 	EvidenceRefs []string          `json:"evidence_refs,omitempty"`
 	Body         string            `json:"body,omitempty"`
+	TokenUsage   *model.TokenUsage `json:"token_usage,omitempty"`
 	Payload      map[string]any    `json:"payload,omitempty"`
 	Checkpoint   *StreamCheckpoint `json:"checkpoint,omitempty"`
 	CreatedAt    string            `json:"created_at,omitempty"`
@@ -139,7 +140,8 @@ func (b *Bus) ready() bool { return b != nil && b.Local != nil && b.Local.Store 
 
 var errNoBus = errors.New("the agent message bus has no store")
 
-// Publish appends one message. The store refuses answer keys and held-out data on
+// Publish appends one message. Publishing the same ID on a stream again changes
+// nothing, so a step that is repeated after a crash is safe. The store refuses answer keys and held-out data on
 // streams that domains share.
 func (b *Bus) Publish(ctx context.Context, streamID string, msg AgentMessage) (model.StreamAppendResult, error) {
 	if !b.ready() {
@@ -161,18 +163,25 @@ func (b *Bus) Publish(ctx context.Context, streamID string, msg AgentMessage) (m
 	if err != nil {
 		return model.StreamAppendResult{}, err
 	}
-	got, err := b.Local.Append(ctx, streamID, raw, model.StreamAppend{At: msg.CreatedAt})
-	if err != nil || b.Mirror == nil {
-		return got, err
+	got, err := b.Local.Append(ctx, streamID, raw, model.StreamAppend{At: msg.CreatedAt, MessageID: msg.ID})
+	if err == nil && !got.Duplicate {
+		b.mirror(ctx, streamID, raw, msg.CreatedAt)
 	}
-	_, err = b.Mirror.Ensure(ctx, streamID, DefaultContentType)
+	return got, err
+}
+
+// mirror copies a message to the remote stream server, if there is one.
+func (b *Bus) mirror(ctx context.Context, streamID string, raw []byte, at string) {
+	if b.Mirror == nil {
+		return
+	}
+	_, err := b.Mirror.Ensure(ctx, streamID, DefaultContentType)
 	if err == nil {
-		_, err = b.Mirror.Append(ctx, streamID, raw, model.StreamAppend{At: msg.CreatedAt})
+		_, err = b.Mirror.Append(ctx, streamID, raw, model.StreamAppend{At: at})
 	}
 	if err != nil {
 		slog.WarnContext(ctx, "agent message not copied to the remote stream server", "stream", streamID, "error", err)
 	}
-	return got, nil
 }
 
 // Commit records that the consumer has acted on everything up to seq.
@@ -228,13 +237,7 @@ func (b *Bus) ReadForConsumer(ctx context.Context, streamID, consumerID string, 
 	if err != nil {
 		return res, err
 	}
-	earliest, stored, err := st.EarliestStreamSeq(streamID)
-	if err != nil {
-		return res, err
-	}
-	if !stored {
-		earliest = stream.NextSeq
-	}
+	earliest := stream.PrunedThrough + 1
 	through := int64(0)
 	if cp != nil {
 		through, res.CheckpointOffset = cp.ThroughSeq, cp.Offset
@@ -250,7 +253,7 @@ func (b *Bus) ReadForConsumer(ctx context.Context, streamID, consumerID string, 
 	withCheckpoint := cp != nil && (committed == nil || opts.Replay)
 	if earliest > after+1 || committed != nil && earliest > committed.Seq+1 {
 		res.Truncated, withCheckpoint = true, cp != nil
-		after = max(after, through, earliest-1)
+		after = max(after, through)
 	}
 	res.StartOffset = store.FormatStreamOffset(after)
 	if opts.ContextBudgetBytes > 0 {
@@ -268,8 +271,11 @@ func (b *Bus) ReadForConsumer(ctx context.Context, streamID, consumerID string, 
 		return res, err
 	}
 	res.NextSeq = after
+	if len(raw) < limit {
+		res.NextSeq = max(after, earliest-1)
+	}
 	for _, item := range raw {
-		res.NextSeq = item.Seq
+		res.NextSeq = max(res.NextSeq, item.Seq)
 		if msg, ok := decodeAgentMessage(item); ok && msg.Kind != KindCheckpoint {
 			res.Messages = append(res.Messages, msg)
 		}
@@ -287,7 +293,7 @@ func (b *Bus) ReadForConsumer(ctx context.Context, streamID, consumerID string, 
 // left out is never only skipped.
 func (b *Bus) readBudget(ctx context.Context, res ConsumerReadResult, stream model.DurableStream, cp *StreamCheckpoint, withCheckpoint bool, after int64, opts ReadOptions) (ConsumerReadResult, error) {
 	budget := opts.ContextBudgetBytes
-	msgs, last, complete, err := b.tail(res.StreamID, after, opts, budget)
+	msgs, last, complete, err := b.tail(res.StreamID, after, max(after, stream.PrunedThrough), opts, budget)
 	if err != nil {
 		return res, err
 	}
@@ -322,9 +328,9 @@ func (b *Bus) readBudget(ctx context.Context, res ConsumerReadResult, stream mod
 }
 
 // tail returns the newest messages after a position, oldest first, and the last
-// sequence number it saw. It stops early once they no longer fit the budget.
-func (b *Bus) tail(streamID string, after int64, opts ReadOptions, budget int) (msgs []AgentMessage, last int64, complete bool, err error) {
-	last = after
+// sequence number it saw, or from when there is none. It stops early once they no longer fit the budget.
+func (b *Bus) tail(streamID string, after, from int64, opts ReadOptions, budget int) (msgs []AgentMessage, last int64, complete bool, err error) {
+	last = from
 	seen := map[string]bool{}
 	size, scanned := 0, 0
 	for before := int64(0); ; {

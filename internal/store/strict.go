@@ -761,9 +761,18 @@ func (s *Store) ConsumeStanding(tx *sql.Tx, permID string, amount float64, now s
 
 func (s *Store) HasOpenWork(caseID string) (bool, error) {
 	var n int
-	err := s.reader().QueryRow(s.q(`SELECT COUNT(*) FROM work_queue WHERE case_id = ? AND status IN ('ready', 'leased') AND COALESCE(tenant_id, '') = ?`), caseID, s.currentTenantID()).Scan(&n)
+	err := s.reader().QueryRow(s.q(openWorkSQL), caseID, s.currentTenantID()).Scan(&n)
 	return n > 0, err
 }
+
+// HasOpenWorkTx is HasOpenWork inside a transaction.
+func (s *Store) HasOpenWorkTx(tx *sql.Tx, caseID string) (bool, error) {
+	var n int
+	err := tx.QueryRow(s.q(openWorkSQL), caseID, s.currentTenantID()).Scan(&n)
+	return n > 0, err
+}
+
+const openWorkSQL = `SELECT COUNT(*) FROM work_queue WHERE case_id = ? AND status IN ('ready', 'leased') AND COALESCE(tenant_id, '') = ?`
 
 // workClaimSuffix is the claim lock clause. PostgreSQL requires LIMIT before
 // FOR UPDATE SKIP LOCKED.

@@ -380,7 +380,7 @@ func TestStoreUncoveredSurface(t *testing.T) {
 		if err := st.ReleaseLease("lease-"+suffix, "holder", "fence"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := st.BoardMessageCount(caseID); err != nil {
+		if _, err := st.LastBoardSeq("cases/" + caseID); err != nil {
 			t.Fatal(err)
 		}
 		ch, cancel := st.SubscribeNotify("work")

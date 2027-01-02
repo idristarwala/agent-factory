@@ -78,8 +78,6 @@ type Factory struct {
 	Fallback           providers.Provider
 	VerifierProvider   providers.Provider
 	EscalationProvider providers.Provider
-	boardMu            *sync.Mutex
-	boardSubs          map[string][]chan model.CaseBoardMessage
 	Embedder           Embedder
 	Streams            streams.Backend
 	CrashAfterSteps    int
@@ -293,13 +291,13 @@ func openWith(st *store.Store, provider providers.Provider, clk clock.Clock) (*F
 		People: map[string]model.Person{}, Domains: map[string]LoadedDomain{},
 		Checker: map[string]map[string]int{}, Families: map[string]string{},
 		FinalIDs: map[string]bool{}, AssessUse: map[string]int{},
-		mcpSess: map[string]*mcpSession{}, boardSubs: map[string][]chan model.CaseBoardMessage{},
+		mcpSess:    map[string]*mcpSession{},
 		tokenSinks: map[string]providers.TokenHandler{}, runtimeReady: map[string]bool{},
 		investCancel: map[string]context.CancelFunc{},
 		investBudget: map[string]*investigate.Budget{},
 		investLoops:  map[string]*discovery.Loop{},
 		ruleMu:       &sync.Mutex{}, designMu: &sync.Mutex{},
-		mcpMu: &sync.Mutex{}, mu: &sync.RWMutex{}, boardMu: &sync.Mutex{}, tokenMu: &sync.Mutex{}, loopMu: &sync.Mutex{},
+		mcpMu: &sync.Mutex{}, mu: &sync.RWMutex{}, tokenMu: &sync.Mutex{}, loopMu: &sync.Mutex{},
 		lessonsMu: &sync.Mutex{}, lessonsState: lessons.NewState(),
 		oauthMu: &sync.Mutex{}, investMu: &sync.Mutex{}, swarmMu: &sync.Mutex{},
 		criticMu: &sync.Mutex{}, redactMu: &sync.Mutex{}, tokenRedactors: map[string]*redact.StreamRedactor{},
@@ -403,13 +401,6 @@ func (f *Factory) shareRuntimeMaps() {
 			f.investBudget = map[string]*investigate.Budget{}
 		}
 		f.investMu.Unlock()
-	}
-	if f.boardMu != nil {
-		f.boardMu.Lock()
-		if f.boardSubs == nil {
-			f.boardSubs = map[string][]chan model.CaseBoardMessage{}
-		}
-		f.boardMu.Unlock()
 	}
 	if f.tokenMu != nil {
 		f.tokenMu.Lock()

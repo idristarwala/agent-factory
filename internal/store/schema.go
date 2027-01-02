@@ -464,6 +464,7 @@ func schemaV12SQL() []string {
 			created_at TEXT NOT NULL,
 			closed_at TEXT,
 			tenant_id TEXT NOT NULL DEFAULT '',
+			pruned_through BIGINT NOT NULL DEFAULT 0,
 			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS stream_messages (
@@ -476,6 +477,8 @@ func schemaV12SQL() []string {
 			producer_epoch INTEGER,
 			producer_seq INTEGER,
 			tenant_id TEXT NOT NULL DEFAULT '',
+			message_id TEXT NOT NULL DEFAULT '',
+			board_seq INTEGER NOT NULL DEFAULT 0,
 			PRIMARY KEY (tenant_id, stream_id, seq)
 		)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_stream_messages_offset

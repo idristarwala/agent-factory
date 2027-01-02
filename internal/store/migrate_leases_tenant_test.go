@@ -193,14 +193,14 @@ func TestStrictTenantIsolationAcrossTables(t *testing.T) {
 	if len(events) != 0 {
 		t.Fatalf("events leaked: %#v", events)
 	}
-	msg, err := a.AppendBoardMessage(model.CaseBoardMessage{ID: "bm-1", CaseID: "shared-case", AuthorID: "owner", AuthorRole: "owner", Kind: "finding", Body: "secret", CreatedAt: "2026-12-28T00:00:00.000000000Z"})
+	msg, err := appendPost(a, "shared-case", "bm-1", "secret", "2026-12-28T00:00:00.000000000Z")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if msg.Seq == 0 {
 		t.Fatal("expected board seq")
 	}
-	board, err := b.ListBoardMessages("shared-case")
+	board, err := b.ListBoardPosts("cases/shared-case", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +239,7 @@ func TestStrictTenantIsolationAcrossTables(t *testing.T) {
 	}
 
 	for _, table := range []string{
-		"records", "events", "case_board_messages", "api_tokens", "durable_streams", "deferred_tool_requests",
+		"records", "events", "stream_messages", "api_tokens", "durable_streams", "deferred_tool_requests",
 	} {
 		var n int
 		if err := st.DB().QueryRow(`SELECT COUNT(*) FROM `+table+` WHERE tenant_id = ?`, "tenant-a").Scan(&n); err != nil {

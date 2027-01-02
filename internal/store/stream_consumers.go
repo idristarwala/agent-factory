@@ -150,16 +150,6 @@ func (s *Store) DeactivateStreamConsumers(streamID string, consumerIDs ...string
 	return nil
 }
 
-// EarliestStreamSeq returns the oldest message that is still stored.
-func (s *Store) EarliestStreamSeq(streamID string) (int64, bool, error) {
-	var seq sql.NullInt64
-	err := s.reader().QueryRow(
-		s.q(`SELECT MIN(seq) FROM stream_messages WHERE stream_id = ? AND COALESCE(tenant_id, '') = ?`),
-		s.streamKey(streamID), s.currentTenantID(),
-	).Scan(&seq)
-	return seq.Int64, seq.Valid, err
-}
-
 // ListStreamMessagesAsOf lists messages after afterSeq. With asOf it leaves out
 // what was written later, so a backtest never sees the future.
 func (s *Store) ListStreamMessagesAsOf(streamID string, afterSeq int64, asOf string, limit int) ([]model.StreamMessage, error) {
@@ -342,7 +332,7 @@ func (s *Store) streamWatermark(streamID string, idleBefore string) (mark int64,
 }
 
 // retainStreamMessages archives and deletes expired messages below each stream's
-// watermark. A consumer that has not committed for the idle time no longer counts.
+// watermark, except board posts, which stay with their case. A consumer that has not committed for the idle time no longer counts.
 // Its next read says what it missed.
 func (s *Store) retainStreamMessages(cutoff string, policy RetentionPolicy, now time.Time) (ArchiveResult, error) {
 	const kind = "stream_messages"
@@ -352,7 +342,7 @@ func (s *Store) retainStreamMessages(cutoff string, policy RetentionPolicy, now 
 	}
 	idleBefore := clock.Format(now.Add(-idle))
 	expired := map[string]int64{}
-	query, args := s.bindTenant(`SELECT stream_id, MAX(seq) FROM stream_messages WHERE created_at < ?`, []any{cutoff}, "", true)
+	query, args := s.bindTenant(`SELECT stream_id, MAX(seq) FROM stream_messages WHERE board_seq = 0 AND created_at < ?`, []any{cutoff}, "", true)
 	rows, err := s.db.Query(s.q(query+` GROUP BY stream_id`), args...)
 	if err != nil {
 		return ArchiveResult{}, err
@@ -374,7 +364,7 @@ func (s *Store) retainStreamMessages(cutoff string, policy RetentionPolicy, now 
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	enc := json.NewEncoder(gz)
-	count := 0
+	count, gone := 0, map[string]int64{}
 	for id, last := range expired {
 		mark, held, err := s.streamWatermark(id, idleBefore)
 		if err != nil {
@@ -382,16 +372,15 @@ func (s *Store) retainStreamMessages(cutoff string, policy RetentionPolicy, now 
 		}
 		if held {
 			last = min(last, mark-1)
-			expired[id] = last
 		}
 		for after := int64(0); after < last; {
-			page, err := s.queryStream(`SELECT seq, offset_token, body, created_at FROM stream_messages WHERE stream_id = ? AND seq > ? AND seq <= ? AND created_at < ? AND COALESCE(tenant_id, '') = ? ORDER BY seq LIMIT 1000`,
+			page, err := s.queryStream(`SELECT seq, offset_token, body, created_at FROM stream_messages WHERE stream_id = ? AND seq > ? AND seq <= ? AND created_at < ? AND board_seq = 0 AND COALESCE(tenant_id, '') = ? ORDER BY seq LIMIT 1000`,
 				id, id, after, last, cutoff, s.currentTenantID())
 			if err != nil {
 				return ArchiveResult{}, err
 			}
 			for _, msg := range page {
-				after = msg.Seq
+				after, gone[id] = msg.Seq, msg.Seq
 				if err := enc.Encode(redactArchiveItem(map[string]any{"stream_id": id, "seq": msg.Seq, "offset_token": msg.Offset, "body": msg.Body, "created_at": msg.CreatedAt})); err != nil {
 					return ArchiveResult{}, err
 				}
@@ -413,8 +402,11 @@ func (s *Store) retainStreamMessages(cutoff string, policy RetentionPolicy, now 
 		return ArchiveResult{}, err
 	}
 	err = s.Tx(func(tx *sql.Tx) error {
-		for id, last := range expired {
-			if _, err := tx.Exec(s.q(`DELETE FROM stream_messages WHERE stream_id = ? AND seq <= ? AND created_at < ? AND COALESCE(tenant_id, '') = ?`), id, last, cutoff, s.currentTenantID()); err != nil {
+		for id, last := range gone {
+			if _, err := tx.Exec(s.q(`UPDATE durable_streams SET pruned_through = ? WHERE id = ? AND pruned_through < ? AND COALESCE(tenant_id, '') = ?`), last, id, last, s.currentTenantID()); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(s.q(`DELETE FROM stream_messages WHERE stream_id = ? AND seq <= ? AND created_at < ? AND board_seq = 0 AND COALESCE(tenant_id, '') = ?`), id, last, cutoff, s.currentTenantID()); err != nil {
 				return err
 			}
 		}

@@ -426,8 +426,8 @@ func busRetentionKeepsUnreadAndReportsWhatIsGone(t *testing.T, st *store.Store, 
 		if _, err := st.Retain(policy, now); err != nil {
 			t.Fatal(err)
 		}
-		if got, _, err := st.EarliestStreamSeq(sid); err != nil || got != want {
-			t.Fatalf("oldest stored message = %d, want %d (%v)", got, want, err)
+		if got, err := st.GetStream(sid); err != nil || got.PrunedThrough+1 != want {
+			t.Fatalf("deleted through %d, want everything before %d (%v)", got.PrunedThrough, want, err)
 		}
 	}
 	commit("active", 2, now)
@@ -461,7 +461,9 @@ func TestBusReportsAStreamWhoseMessagesAreAllGone(t *testing.T) {
 	sid := streams.DomainStreamID("empty")
 	old := finding(1)
 	old.CreatedAt = clock.Format(busStart)
-	publish(t, bus, sid, old, old)
+	newer := finding(2)
+	newer.CreatedAt = old.CreatedAt
+	publish(t, bus, sid, old, newer)
 	if _, err := st.Retain(store.RetentionPolicy{EventsTTL: time.Hour, ArchiveDir: t.TempDir()}, busStart.Add(48*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -641,6 +643,7 @@ func TestPostgresBus(t *testing.T) {
 		"retention":  busRetentionKeepsUnreadAndReportsWhatIsGone,
 		"as of":      busAsOfNeverShowsTheFuture,
 		"tenants":    busKeepsTenantsApart,
+		"board":      func(t *testing.T, _ *store.Store, bus *streams.Bus) { boardPostsAtTheSameTimeKeepTheirNumbers(t, bus) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			st := base.For(store.WithTenant(context.Background(), fmt.Sprintf("bus-%d", time.Now().UnixNano())))

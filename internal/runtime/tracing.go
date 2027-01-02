@@ -267,9 +267,13 @@ func (r *Runner) ResolveDeferred(id, actorID string, result model.DeferredToolRe
 
 // AppendBoard posts one message to the case board.
 func (r *Runner) AppendBoard(c model.Case, d model.Domain, authorID, role, kind, body string, mentions, refs []string, usage model.TokenUsage, dryRun bool) (model.CaseBoardMessage, error) {
+	return r.postBoard(c, d, newPost{authorID: authorID, role: role, kind: kind, body: body, mentions: mentions, refs: refs, usage: usage}, dryRun)
+}
+
+func (r *Runner) postBoard(c model.Case, d model.Domain, in newPost, dryRun bool) (model.CaseBoardMessage, error) {
 	_, span := obs.Start(r.live(c.ID), "board.publish", obs.WithKind(obs.KindProducer), obs.WithAttrs(
-		"agent_factory.board.kind", kind, "agent_factory.agent.role", role, "agent_factory.board.mentions", mentions))
-	msg, err := r.appendBoard(c, d, authorID, role, kind, body, mentions, refs, usage, dryRun)
+		"agent_factory.board.kind", in.kind, "agent_factory.agent.role", in.role, "agent_factory.board.mentions", in.mentions))
+	msg, err := r.appendBoard(c, d, in, dryRun)
 	span.Set("agent_factory.board.seq", msg.Seq)
 	endStep(span, err)
 	return msg, err

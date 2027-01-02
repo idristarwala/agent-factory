@@ -389,9 +389,9 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 ### Agents talk over durable streams
 
-**Decision:** Agents read each other from Durable Streams in the factory's own database. Each agent has a saved place in a stream and moves it only after its report is stored. A reader that is new or far behind gets a checkpoint and the newest messages. Code builds the checkpoint from the messages and never drops a decision or a verdict. Text that a model adds to it is labelled. Streams that domains share refuse answer keys and holdout data.
+**Decision:** Agents read each other from Durable Streams in the factory's own database. Each agent has a saved place in a stream and moves it only after its report is stored. A reader that is new or far behind gets a checkpoint and the newest messages. Code builds the checkpoint from the messages and never drops a decision or a verdict. Text that a model adds to it is labelled. Streams that domains share refuse answer keys and holdout data. The case board is the posts on the case's stream, with no second copy. New posts are pushed to whoever watches.
 
-**Why:** An agent that restarts should go on where it stopped, and a long history should fit a small context without losing what was decided.
+**Why:** An agent that restarts should go on where it stopped, and a long history should fit a small context without losing what was decided. Two stores for the same posts could disagree, and a repeated step must not post or wake anyone twice.
 
 ### Vendor-neutral agent tracing
 

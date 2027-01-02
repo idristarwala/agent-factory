@@ -13,7 +13,7 @@ import (
 
 // PostgreSQL has no poll to fall back on, so an append that is missed while Wait
 // subscribes would leave it waiting for the whole timeout. Holding the
-// subscriber lock keeps Wait at that point while the message is committed.
+// subscription back keeps Wait at that point while the message is committed.
 func TestPostgresWaitKeepsAnAppendMadeWhileItSubscribes(t *testing.T) {
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
@@ -36,7 +36,7 @@ func TestPostgresWaitKeepsAnAppendMadeWhileItSubscribes(t *testing.T) {
 		took time.Duration
 	}
 	done := make(chan result, 1)
-	local.mu.Lock()
+	hold, _ := holdSubscribe(local)
 	go func() {
 		began := time.Now()
 		got, err := local.Wait(ctx, id, "-1", 5*time.Second)
@@ -45,7 +45,7 @@ func TestPostgresWaitKeepsAnAppendMadeWhileItSubscribes(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	_, err = st.AppendStream(id, []byte(`1`), model.StreamAppend{})
 	time.Sleep(200 * time.Millisecond)
-	local.mu.Unlock()
+	close(hold)
 	if err != nil {
 		t.Fatal(err)
 	}

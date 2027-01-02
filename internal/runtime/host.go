@@ -30,8 +30,6 @@ type Runner struct {
 	tokenSinks     map[string]providers.TokenHandler
 	redactMu       *sync.Mutex
 	tokenRedactors map[string]*redact.StreamRedactor
-	boardMu        *sync.Mutex
-	boardSubs      map[string][]chan model.CaseBoardMessage
 	swarmMu        *sync.Mutex
 	escalateMu     *sync.Mutex
 	caseEscalation map[string]*EscalatingModel
@@ -45,8 +43,6 @@ func New(host Host) *Runner {
 		tokenSinks:     map[string]providers.TokenHandler{},
 		redactMu:       &sync.Mutex{},
 		tokenRedactors: map[string]*redact.StreamRedactor{},
-		boardMu:        &sync.Mutex{},
-		boardSubs:      map[string][]chan model.CaseBoardMessage{},
 		swarmMu:        &sync.Mutex{},
 		escalateMu:     &sync.Mutex{},
 		caseEscalation: map[string]*EscalatingModel{},
@@ -63,8 +59,6 @@ func (r *Runner) BindState(state *Runner) {
 	r.tokenSinks = state.tokenSinks
 	r.redactMu = state.redactMu
 	r.tokenRedactors = state.tokenRedactors
-	r.boardMu = state.boardMu
-	r.boardSubs = state.boardSubs
 	r.swarmMu = state.swarmMu
 	r.escalateMu = state.escalateMu
 	r.caseEscalation = state.caseEscalation

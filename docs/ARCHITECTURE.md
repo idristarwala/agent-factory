@@ -399,7 +399,7 @@ Physical tables are defined in `internal/store`, in `schema.go` and the migratio
 | `addons` | `(tenant_id, id)` | Installed versioned add-on packages |
 | `addon_pins` | `(tenant_id, id)` | Domain pins of `name@version` add-ons |
 | `governance_state` | `(tenant_id, key)` | Persisted lesson families, final case ids, and assessment-use counts |
-| `case_board_messages` | `(tenant_id, id)` | Append-only case board rows with monotonic `seq` per case |
+| `case_board_messages` | `(tenant_id, id)` | Case boards from before schema 30, kept for a rollback. Boards are now on the `cases/<id>` streams |
 | `memories` | `(tenant_id, id)` | Virtual `/memories` files with trust tier, quarantine, and utility counters |
 | `anti_precedents` | `(tenant_id, id)` | Rejected proposed values and human correction rationales |
 | `memory_embeddings` | `(tenant_id, id)` | Optional precedent vectors |
@@ -409,7 +409,7 @@ Physical tables are defined in `internal/store`, in `schema.go` and the migratio
 | `oidc_states` | `(tenant_id, id)` | One-time OIDC login state, nonce, and PKCE verifier |
 | `force_overrides` | `(tenant_id, id)` | Two-person force-override quorum records |
 | `durable_streams` | `(tenant_id, id)` | URL-addressable Durable Streams metadata and closure |
-| `stream_messages` | `(tenant_id, stream_id, seq)` | Append-only stream payloads with lexicographic offsets |
+| `stream_messages` | `(tenant_id, stream_id, seq)` | Append-only stream payloads with lexicographic offsets. `message_id` is unique in a stream, and `board_seq` numbers case board posts |
 | `stream_producers` | `(tenant_id, stream_id, producer_id)` | Idempotent producer epoch and sequence fencing |
 | `deferred_tool_requests` | `(tenant_id, id)` | Paused tool calls waiting for a person, quorum, or webhook |
 | `step_checkpoints` | `(tenant_id, id)` | Per-turn LLM and tool-step checkpoints for crash recovery |

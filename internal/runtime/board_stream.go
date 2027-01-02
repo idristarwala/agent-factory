@@ -54,31 +54,17 @@ func mentions(names []string, spec model.SpecialistTemplate) bool {
 	return false
 }
 
-// publishBoardMessage puts a board post on the case stream, where the other agents
-// read it. The board keeps the post when this fails, and readers fall back to it.
-func (r *Runner) publishBoardMessage(c model.Case, msg model.CaseBoardMessage) {
-	bus := r.host.Bus()
-	if bus == nil {
-		return
+// reportKey is the key of an agent's own report. An agent reports again in full, so
+// its latest report stands. A person's posts each say something else.
+func (r *Runner) reportKey(msg model.CaseBoardMessage) string {
+	if msg.Kind != model.BoardKindFinding && msg.Kind != model.BoardKindReply {
+		return ""
 	}
-	key := ""
-	if msg.Kind == model.BoardKindFinding || msg.Kind == model.BoardKindReply {
-		// An agent reports again in full, so its latest report stands. A person's
-		// posts each say something else.
-		if _, err := r.host.Person(msg.AuthorID); err != nil {
-			key = streams.FindingKeyPrefix + msg.AuthorID
-		}
+	if _, err := r.host.Person(msg.AuthorID); err == nil {
+		return ""
 	}
-	_, err := bus.Publish(r.live(c.ID), streams.CaseStreamID(c.ID), streams.AgentMessage{
-		ID: msg.ID, Kind: msg.Kind, Key: key, CaseID: c.ID, DomainID: c.DomainID, AuthorID: msg.AuthorID, AuthorRole: msg.AuthorRole,
-		BoardSeq: msg.Seq, Mentions: msg.Mentions, EvidenceRefs: msg.EvidenceRefs, Body: redact.Text(msg.Body), CreatedAt: msg.CreatedAt,
-	})
-	if err != nil {
-		slog.Warn("board message not published to the case stream", "case_id", c.ID, "seq", msg.Seq, "err", err)
-	}
+	return streams.FindingKeyPrefix + msg.AuthorID
 }
-
-var errBoardIncomplete = errors.New("the case stream does not hold the whole board")
 
 // readBoardStream returns the posts one agent should see, and the last message it
 // covers. A trial run works as if the case were new, so it sees none.
@@ -86,16 +72,11 @@ func (r *Runner) readBoardStream(ctx context.Context, c model.Case, spec model.S
 	if dryRun {
 		return "", 0
 	}
-	asOf := r.boardCutoff(ctx, c)
-	text, through, err := r.boardFromStream(ctx, c, spec, asOf)
-	if err == nil {
-		return text, through
+	text, through, err := r.BoardContextFor(ctx, c, spec, r.boardCutoff(ctx, c))
+	if err != nil {
+		slog.Warn("case board not read", "case_id", c.ID, "agent", first(spec.ID, spec.Role), "err", err)
 	}
-	if asOf != "" {
-		// The board has no cutoff, so a backtest goes without.
-		return "", 0
-	}
-	return r.BoardContextFor(c, spec), through
+	return text, through
 }
 
 // boardCutoff is the backtest cutoff for a case that is older than it. A case the
@@ -113,23 +94,17 @@ func (r *Runner) boardCutoff(ctx context.Context, c model.Case) string {
 	return cutoff
 }
 
-func (r *Runner) boardFromStream(ctx context.Context, c model.Case, spec model.SpecialistTemplate, asOf string) (string, int64, error) {
-	bus := r.host.Bus()
-	if bus == nil {
-		return "", 0, errBoardIncomplete
+// BoardContextFor renders the board for one agent: the newest checkpoint, the posts
+// after it, and which of them are new to the agent.
+func (r *Runner) BoardContextFor(ctx context.Context, c model.Case, spec model.SpecialistTemplate, asOf string) (string, int64, error) {
+	got, err := r.bus().ReadForConsumer(ctx, streams.CaseStreamID(c.ID), boardConsumer(spec), streams.ReadOptions{ContextBudgetBytes: boardBudget, AsOf: asOf, Replay: true})
+	if errors.Is(err, streams.ErrNoStream) {
+		return "", 0, nil // Nobody has posted yet.
 	}
-	got, err := bus.ReadForConsumer(ctx, streams.CaseStreamID(c.ID), boardConsumer(spec), streams.ReadOptions{ContextBudgetBytes: boardBudget, AsOf: asOf, Replay: true})
 	if err != nil {
 		return "", 0, err
 	}
-	posts, covered := boardPosts(got)
-	if asOf == "" {
-		// A case from before the bus, or a post that did not reach the stream.
-		board, err := r.host.Store().ListBoardMessages(c.ID)
-		if err != nil || len(board) != covered {
-			return "", got.NextSeq, errors.Join(err, errBoardIncomplete)
-		}
-	}
+	posts := boardPosts(got)
 	share := r.sharesFindings(c)
 	var old, fresh []string
 	for _, post := range posts {
@@ -154,21 +129,13 @@ type boardPost struct {
 	msg model.CaseBoardMessage
 }
 
-// boardPosts joins the checkpoint and the messages after it in stream order, and
-// counts the board posts that both cover.
-func boardPosts(got streams.ConsumerReadResult) ([]boardPost, int) {
+// boardPosts joins the checkpoint and the messages after it in stream order.
+func boardPosts(got streams.ConsumerReadResult) []boardPost {
 	var posts []boardPost
 	seen := map[int64]bool{}
-	covered, through := 0, int64(0)
-	if got.Checkpoint != nil {
-		covered, through = got.Checkpoint.BoardPosts, got.Checkpoint.ThroughSeq
-	}
 	for _, msg := range got.Messages {
 		if msg.BoardSeq == 0 {
 			continue
-		}
-		if msg.Seq > through {
-			covered++
 		}
 		seen[msg.Seq] = true
 		posts = append(posts, boardPost{msg.Seq, model.CaseBoardMessage{AuthorID: msg.AuthorID, AuthorRole: msg.AuthorRole, Kind: msg.Kind, Body: msg.Body, Mentions: msg.Mentions}})
@@ -179,7 +146,7 @@ func boardPosts(got streams.ConsumerReadResult) ([]boardPost, int) {
 		}
 	}
 	sort.SliceStable(posts, func(i, j int) bool { return posts[i].seq < posts[j].seq })
-	return posts, covered
+	return posts
 }
 
 // commitBoard records what an agent had read, once its report is on the board. An
@@ -205,7 +172,7 @@ func (r *Runner) unreadMentions(ctx context.Context, c model.Case, spec model.Sp
 		return nil
 	}
 	id := first(spec.ID, spec.Role)
-	posts, _ := boardPosts(got)
+	posts := boardPosts(got)
 	var asks []model.TeamQuestion
 	for _, post := range posts {
 		named := post.msg.Mentions

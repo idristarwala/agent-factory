@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,7 +29,38 @@ var (
 )
 
 // BindWorkContext stores the worker/request context for a case.
-func BindWorkContext(caseID string, ctx context.Context) { obs.BindCase(caseID, ctx) }
+func BindWorkContext(caseID string, ctx context.Context) {
+	if ctx != nil {
+		ctx = context.WithValue(ctx, attemptPostsKey{}, &attemptPosts{last: map[string]string{}})
+	}
+	obs.BindCase(caseID, ctx)
+}
+
+type attemptPostsKey struct{}
+
+// attemptPosts holds each author's last post in one attempt at a work item.
+type attemptPosts struct {
+	mu   sync.Mutex
+	last map[string]string
+}
+
+// replayID gives a post made during queued work an id that the next attempt at the
+// same work gives it too. Each id builds on the author's post before it, so an
+// attempt that takes another turn posts anew from there. It is empty outside
+// queued work, which nothing repeats.
+func (r *Runner) replayID(caseID string, in newPost) string {
+	ctx := r.host.CallContext(caseID)
+	posts, ok := ctx.Value(attemptPostsKey{}).(*attemptPosts)
+	work := obs.WorkID(ctx)
+	if !ok || work == "" {
+		return ""
+	}
+	posts.mu.Lock()
+	defer posts.mu.Unlock()
+	id := postID(caseID, work, in.authorID, posts.last[in.authorID], in.kind, in.body, strings.Join(in.mentions, ","), strings.Join(in.refs, ","))
+	posts.last[in.authorID] = id
+	return id
+}
 
 // UnbindWorkContext drops what was stored for a case when its work finishes,
 // fails or pauses: the context, and a claim that never led to a proposal.

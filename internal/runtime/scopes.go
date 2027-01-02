@@ -187,7 +187,7 @@ func (r *Runner) ProposalSetOwnershipConflict(proposalIDs []string) error {
 		if err != nil {
 			return err
 		}
-		messages, err := r.host.Store().ListBoardMessages(c.ID)
+		messages, err := r.bus().Board(c.ID, 0)
 		if err != nil {
 			return err
 		}
