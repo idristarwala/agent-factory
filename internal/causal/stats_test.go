@@ -208,3 +208,89 @@ func TestAnEffectAboveFivePercentDoesNotSurvive(t *testing.T) {
 		t.Fatal("no seed gave a p-value between 0.05 and 0.1")
 	}
 }
+
+// inverseCorr is the same calculation with the whole inverse written out. It is
+// slow and serves as the reference for partialCorr.
+func inverseCorr(gram [][]float64, withNow []float64, nowNow float64, at int) float64 {
+	inverse := invertGram(gram)
+	own := 1 / inverse[at][at]
+	if own <= 1e-10 {
+		return 0
+	}
+	beta, residual := 0.0, nowNow
+	for i := range gram {
+		beta += inverse[at][i] * withNow[i]
+		for j := range gram {
+			residual -= withNow[i] * inverse[i][j] * withNow[j]
+		}
+	}
+	without := math.Max(residual, 0) + beta*beta*own
+	if without <= 1e-10*nowNow {
+		return 0
+	}
+	return math.Max(-1, math.Min(1, beta*math.Sqrt(own/without)))
+}
+
+func invertGram(gram [][]float64) [][]float64 {
+	n := len(gram)
+	m := make([][]float64, n)
+	for i := range m {
+		m[i] = append(append([]float64{}, gram[i]...), make([]float64, n)...)
+		m[i][i] += 1e-11
+		m[i][n+i] = 1
+	}
+	for i := range m {
+		div := m[i][i]
+		for c := range m[i] {
+			m[i][c] /= div
+		}
+		for r := range m {
+			if f := m[r][i]; r != i {
+				for c := range m[r] {
+					m[r][c] -= f * m[i][c]
+				}
+			}
+		}
+	}
+	for i := range m {
+		m[i] = m[i][n:]
+	}
+	return m
+}
+
+func TestPartialCorrelationMatchesTheFullInverse(t *testing.T) {
+	const columns, rows = 12, 60
+	for seed := int64(0); seed < 20; seed++ {
+		rng := rand.New(rand.NewSource(seed))
+		cols := make([][]float64, columns)
+		for i := range cols {
+			values := autoregressive(rng, rows, 0.5)
+			if i > 0 {
+				for k := range values {
+					values[k] += float64(seed%3) * cols[i-1][k] // seeds differ in how related the columns are
+				}
+			}
+			cols[i] = unit(values)
+		}
+		cols[4], cols[5] = cols[3], make([]float64, rows) // a repeated and a constant column
+		outcome := autoregressive(rng, rows, 0.5)
+		for k := range outcome {
+			outcome[k] += 2 * cols[0][k]
+		}
+		now := unit(outcome)
+		gram, withNow, all := make([][]float64, columns), make([]float64, columns), make([]int, columns)
+		for i := range cols {
+			all[i], withNow[i], gram[i] = i, dot(cols[i], now), make([]float64, columns)
+			for j := range cols {
+				gram[i][j] = dot(cols[i], cols[j])
+			}
+		}
+		factor := factorGram(gram, all)
+		for at := range cols {
+			got, _ := partialCorr(forwardUnit(factor, at), forwardSolve(factor, withNow), dot(now, now), rows-1-columns)
+			if want := inverseCorr(gram, withNow, dot(now, now), at); math.Abs(got-want) > 1e-6 {
+				t.Errorf("seed %d column %d: %v, want %v", seed, at, got, want)
+			}
+		}
+	}
+}
