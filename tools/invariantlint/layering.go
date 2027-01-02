@@ -70,7 +70,7 @@ var allowedImports = map[string]string{
 	"secrets":     "egress redact",
 	"source":      "egress model obs untrusted",
 	"steward":     "canonical clock domains errs ids images learning model obs providers redact",
-	"store":       "canonical clock errs ids model obs redact secrets",
+	"store":       "canonical clock egress errs ids model obs redact secrets",
 	"streams":     "model obs store",
 	"supply":      "",
 	"target":      "",

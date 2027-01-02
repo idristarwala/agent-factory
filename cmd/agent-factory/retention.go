@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -17,6 +18,30 @@ const (
 	retentionInterval = time.Hour
 )
 
+// retainAllTenants runs retention independently for every tenant in the store so
+// no tenant's expired rows are skipped and archives remain tenant-partitioned.
+func retainAllTenants(st *store.Store, policy store.RetentionPolicy, now time.Time) ([]store.ArchiveResult, error) {
+	tenants, err := st.DistinctTenants()
+	if err != nil {
+		return nil, err
+	}
+	var all []store.ArchiveResult
+	var firstErr error
+	for _, tid := range tenants {
+		ts := st.For(store.WithTenant(context.Background(), tid))
+		res, retainErr := ts.Retain(policy, now)
+		if retainErr != nil {
+			slog.Error("retention failed for tenant", "tenant_id", tid, "err", retainErr)
+			if firstErr == nil {
+				firstErr = retainErr
+			}
+			continue
+		}
+		all = append(all, res...)
+	}
+	return all, firstErr
+}
+
 // retentionHolderID names this process. The process id alone is not enough,
 // because in containers every replica is usually process 1.
 func retentionHolderID() string {
@@ -31,7 +56,17 @@ func retentionHolderID() string {
 // the result before closing the store.
 func startRetention(st *store.Store, stop <-chan struct{}) *sync.WaitGroup {
 	return goRetention(st, retentionInterval, stop, func() error {
-		_, err := st.Retain(store.RetentionFromEnv(), time.Now().UTC())
+		_, err := retainAllTenants(st, store.RetentionFromEnv(), time.Now().UTC())
+		return err
+	})
+}
+
+func runRetentionLoopWithConfig(st *store.Store, stop <-chan struct{}, interval time.Duration, policyFn func() store.RetentionPolicy, onTick func(error)) {
+	runRetentionLoop(st, retentionHolderID(), interval, stop, func() error {
+		_, err := retainAllTenants(st, policyFn(), time.Now().UTC())
+		if onTick != nil {
+			onTick(err)
+		}
 		return err
 	})
 }

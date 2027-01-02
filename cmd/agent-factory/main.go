@@ -1293,7 +1293,7 @@ func runDB(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "backed up to %s\n", *out)
 		return 0
 	case "retain":
-		results, err := st.Retain(store.RetentionFromEnv(), time.Now().UTC())
+		results, err := retainAllTenants(st, store.RetentionFromEnv(), time.Now().UTC())
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
