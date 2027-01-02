@@ -10,6 +10,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/mcp"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/store"
+	"github.com/idristarwala/agent-factory/internal/untrusted"
 )
 
 const (
@@ -133,7 +134,7 @@ func (f *Factory) handleMCPResourceTool(d model.Domain, name string, args map[st
 				})
 			}
 		}
-		raw, _ := json.Marshal(listed)
+		raw, _ := json.Marshal(untrusted.Scrub(listed))
 		return string(raw), true, nil
 	}
 	uri := strings.TrimSpace(fmt.Sprint(args["uri"]))
@@ -148,7 +149,11 @@ func (f *Factory) handleMCPResourceTool(d model.Domain, name string, args map[st
 		if server != "" && server != "<nil>" && server != serverName {
 			continue
 		}
-		if allowed := sess.advertised[client]; allowed != nil && !allowed[uri] {
+		// An unknown list (nil) allows nothing.
+		f.mcpMu.Lock()
+		allowed := sess.advertised[client][uri]
+		f.mcpMu.Unlock()
+		if !allowed {
 			if server != "" && server != "<nil>" {
 				return nil, true, fmt.Errorf("resource %s is not advertised", uri)
 			}
@@ -161,7 +166,7 @@ func (f *Factory) handleMCPResourceTool(d model.Domain, name string, args map[st
 			}
 			continue
 		}
-		return mcp.ResourceText(contents), true, nil
+		return untrusted.ScrubText(mcp.ResourceText(contents)), true, nil
 	}
 	return nil, true, fmt.Errorf("resource %s was not found", uri)
 }
@@ -182,7 +187,9 @@ func (f *Factory) StartMCPOAuth(domainID, server, redirectURL string) (map[strin
 	if err != nil {
 		return nil, err
 	}
-	client, err := f.mcpOAuthClient(d, server)
+	// A blank name picks the first server with OAuth. Its real name keys the
+	// stored tokens.
+	client, server, err := f.mcpOAuthClient(d, server)
 	if err != nil {
 		return nil, err
 	}
@@ -280,21 +287,25 @@ func (f *Factory) attachStoredOAuth(domainID, server string, client *mcp.Client)
 	f.oauthMu.Lock()
 	stored := f.oauthClients[oauthClientKey(tenant, domainID, server)]
 	f.oauthMu.Unlock()
-	if stored == nil || stored.OAuth == nil {
+	if stored == nil {
+		return
+	}
+	cfg := stored.OAuthSnapshot()
+	if cfg == nil {
 		return
 	}
 	if client.OAuth == nil {
-		client.OAuth = stored.OAuth
-	} else if stored.OAuth.RefreshToken != "" {
-		client.OAuth.RefreshToken = stored.OAuth.RefreshToken
-		if stored.OAuth.TokenURL != "" {
-			client.OAuth.TokenURL = stored.OAuth.TokenURL
+		client.OAuth = cfg
+	} else if cfg.RefreshToken != "" {
+		client.OAuth.RefreshToken = cfg.RefreshToken
+		if cfg.TokenURL != "" {
+			client.OAuth.TokenURL = cfg.TokenURL
 		}
 	}
 }
 
-func (f *Factory) mcpOAuthClient(d model.Domain, server string) (*mcp.Client, error) {
-	loaded := f.loadedDomain(d.ID)
+func (f *Factory) mcpOAuthClient(d model.Domain, server string) (*mcp.Client, string, error) {
+	loaded := f.mcpDomain(d)
 	servers := loaded.MCP
 	if len(servers) == 0 {
 		for _, item := range d.MCP {
@@ -316,14 +327,14 @@ func (f *Factory) mcpOAuthClient(d model.Domain, server string) (*mcp.Client, er
 		f.oauthMu.Lock()
 		if existing := f.oauthClients[key]; existing != nil {
 			f.oauthMu.Unlock()
-			return existing, nil
+			return existing, item.Name, nil
 		}
 		f.oauthMu.Unlock()
 		client, err := mcpClientFromServer(item, toolTimeout(d, loaded), first(loaded.Dir, d.DomainDir), f.EgressPolicy(), !loaded.OperatorLoaded)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		return client, nil
+		return client, item.Name, nil
 	}
-	return nil, f.refuse("oauth", "MCP server OAuth is not configured")
+	return nil, "", f.refuse("oauth", "MCP server OAuth is not configured")
 }

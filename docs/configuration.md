@@ -126,6 +126,7 @@ The chosen spending limit is stored on the build record and becomes the new doma
 | Variable | Purpose |
 | --- | --- |
 | `AGENT_FACTORY_BOOTSTRAP_TOKEN` | Owner token for the first start. It stays with the same owner across restarts |
+| `AGENT_FACTORY_ARTIFACT_ROOT` | Folder that `artifact` done-criteria checks read from, one subfolder per case or investigation. Default `.agent-factory/artifacts` |
 | `AGENT_FACTORY_ALLOWED_ROOT` | Folder that HTTP callers may load files from. Unset means inline payloads only |
 | `AGENT_FACTORY_ALLOWED_ORIGINS` | Extra browser origins that may change data |
 | `AGENT_FACTORY_EGRESS_ALLOWLIST` | Private hosts that tools, add-ons, and HTTP action targets may reach |

@@ -45,6 +45,9 @@ func validateCron(expr string) error {
 	}
 	bounds := [][2]int{{0, 59}, {0, 23}, {1, 31}, {1, 12}, {0, 7}}
 	for i, field := range fields {
+		if i == 4 {
+			field = normalizeDOW(field)
+		}
 		if err := validateCronField(field, bounds[i][0], bounds[i][1]); err != nil {
 			return err
 		}
@@ -117,8 +120,7 @@ func cronMatches(expr string, t time.Time) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	dow := int(t.Weekday())
-	dowOK, err := cronFieldMatches(normalizeDOW(fields[4]), dow, 0, 6)
+	dowOK, err := dowMatches(fields[4], t.Weekday())
 	if err != nil {
 		return false, err
 	}
@@ -134,33 +136,27 @@ func cronMatches(expr string, t time.Time) (bool, error) {
 	}
 }
 
+// normalizeDOW lets a range start on Sunday written as 7, so 7-2 reads as 0-2.
 func normalizeDOW(field string) string {
-	if field == "*" {
-		return field
-	}
 	parts := strings.Split(field, ",")
 	for i, part := range parts {
 		part = strings.TrimSpace(part)
-		step := ""
-		base := part
-		if left, right, ok := strings.Cut(part, "/"); ok {
-			base = left
-			step = "/" + right
+		if rest, ok := strings.CutPrefix(part, "7-"); ok && !strings.HasPrefix(rest, "7") {
+			part = "0-" + rest
 		}
-		if a, b, ok := strings.Cut(base, "-"); ok {
-			parts[i] = rewriteDOW(a) + "-" + rewriteDOW(b) + step
-			continue
-		}
-		parts[i] = rewriteDOW(base) + step
+		parts[i] = part
 	}
 	return strings.Join(parts, ",")
 }
 
-func rewriteDOW(v string) string {
-	if v == "7" {
-		return "0"
+// dowMatches checks Sunday as both 0 and 7, the two numbers cron accepts for it.
+func dowMatches(field string, day time.Weekday) (bool, error) {
+	field = normalizeDOW(field)
+	ok, err := cronFieldMatches(field, int(day), 0, 6)
+	if err != nil || ok || day != time.Sunday {
+		return ok, err
 	}
-	return v
+	return cronFieldMatches(field, 7, 0, 6)
 }
 
 func cronFieldMatches(field string, value, min, max int) (bool, error) {

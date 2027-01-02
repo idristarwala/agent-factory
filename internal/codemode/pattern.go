@@ -331,7 +331,11 @@ func (s *evalState) starlarkRecords(v starlark.Value) ([]rca.Record, error) {
 			if !isScalar(cell) {
 				return nil, fmt.Errorf("record field %s must be a plain value, not a %s", name, cell.Type())
 			}
-			fields[name] = fromStarlark(cell)
+			value, err := s.fromStarlark(cell)
+			if err != nil {
+				return nil, err
+			}
+			fields[name] = value
 		}
 		out = append(out, rca.Record{ID: fmt.Sprintf("r%d", i+1), Fields: fields})
 	}

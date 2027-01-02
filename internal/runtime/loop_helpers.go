@@ -152,6 +152,9 @@ func factDocs(facts []model.Evidence) []any {
 			"id": fact.ID, "name": fact.Name, "status": fact.Status, "value": fact.Value,
 			"source": fact.Source, "observed_at": fact.ObservedAt,
 		}
+		if fact.Untrusted {
+			item["untrusted"] = true
+		}
 		if fact.Truncated || fact.Warning != "" {
 			item["truncated"] = fact.Truncated
 			item["complete"] = fact.Complete

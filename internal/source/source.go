@@ -16,6 +16,8 @@ type Lookup struct {
 	NextCursor  string
 	Warning     string
 	PageSize    int
+	// Untrusted marks a value from an MCP server.
+	Untrusted bool
 }
 
 // Request is the case context a connector may template from.

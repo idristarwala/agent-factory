@@ -15,6 +15,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/redact"
+	"github.com/idristarwala/agent-factory/internal/untrusted"
 )
 
 const defaultMaxToolSteps = 15
@@ -282,7 +283,7 @@ func (r *Runner) RunToolLoop(ctx context.Context, c model.Case, d model.Domain, 
 	if skillAuth != "operator" {
 		messages = append(messages, stampMessage(model.ChatMessage{Role: "user", Content: cfg.Instructions}, "skill:"+d.ID, skillAuth))
 	}
-	evidenceText, _ := json.Marshal(snapshotDoc)
+	evidenceText, _ := json.Marshal(untrusted.FenceFacts(snapshotDoc))
 	messages = append(messages, stampMessage(model.ChatMessage{Role: "user", Content: "Evidence snapshot: " + string(evidenceText)}, "evidence_source:snapshot", "none"))
 	if userMessage != "" {
 		messages = append(messages, stampMessage(model.ChatMessage{Role: "user", Content: userMessage}, "user", "user"))
@@ -466,7 +467,7 @@ func (r *Runner) RunToolLoop(ctx context.Context, c model.Case, d model.Domain, 
 			content = r.CompressToolOutput(ctx, d, call.Function.Name, pruned)
 			content = r.MaybeSpill(c.ID, call.Function.Name, content, h)
 			messages = append(messages, stampMessage(model.ChatMessage{
-				Role: "tool", Name: call.Function.Name, ToolCallID: call.ID, Content: content,
+				Role: "tool", Name: call.Function.Name, ToolCallID: call.ID, Content: content, Untrusted: trace.Untrusted,
 			}, "mcp:"+call.Function.Name, llm.AuthorityNone))
 			c.Tainted = true
 			if !contains(c.TaintSources, "mcp:"+call.Function.Name) {
@@ -734,7 +735,8 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 		return trace
 	}
 	if tool.Kind != ToolExternal {
-		result, spent, err := r.runOwnTool(ctx, c, d, tools, tool, args, turn, lessons, rt)
+		result, outside, spent, err := r.runOwnTool(ctx, c, d, tools, tool, args, turn, lessons, rt)
+		trace.Untrusted = outside
 		trace.DurationMS = time.Since(started).Milliseconds()
 		trace.Usage = spent
 		trace.Result = result
@@ -764,15 +766,16 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 		trace.DurationMS = time.Since(started).Milliseconds()
 		return trace
 	}
+	trace.Untrusted = true
 	if tool.Client == nil {
 		raw, err := r.host.CallAddonHTTPTool(ctx, d, tool.Name, args)
 		trace.DurationMS = time.Since(started).Milliseconds()
 		if err != nil {
 			trace.IsError = true
-			trace.Result = err.Error()
+			trace.Result = untrusted.ScrubText(err.Error())
 			return trace
 		}
-		trace.Result = redact.Value(raw)
+		trace.Result = untrusted.Scrub(raw)
 		return trace
 	}
 	callCtx, cancel := context.WithTimeout(ctx, toolTimeout(d, r.host.LoadedDomain(d.ID)))
@@ -781,62 +784,70 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 	if callName == "" {
 		callName = tool.Name
 	}
-	raw, err := tool.Client.CallTool(callCtx, callName, args)
-	trace.DurationMS = time.Since(started).Milliseconds()
-	if err != nil {
+	if err := r.recheckTool(d, tool, callName); err != nil {
 		trace.IsError = true
 		trace.Result = err.Error()
 		return trace
 	}
+	raw, err := tool.Client.CallTool(callCtx, callName, args)
+	trace.DurationMS = time.Since(started).Milliseconds()
+	if err != nil {
+		trace.IsError = true
+		trace.Result = untrusted.ScrubText(err.Error())
+		return trace
+	}
 	text, isError := mcp.FormatToolResult(raw)
-	trace.Result = redact.Value(text)
+	trace.Result = untrusted.ScrubText(text)
 	trace.IsError = isError
 	return trace
 }
 
 // runOwnTool runs a tool that the factory itself provides. The caller has already
-// checked that the agent was offered the tool and that no rule forbids it.
-func (r *Runner) runOwnTool(ctx context.Context, c model.Case, d model.Domain, tools []RegisteredTool, tool RegisteredTool, args map[string]any, turn int, lessons []model.Lesson, rt *CapabilityRuntime) (any, *model.TokenUsage, error) {
+// checked that the agent was offered the tool and that no rule forbids it. The
+// second result says whether the text came from outside the factory.
+func (r *Runner) runOwnTool(ctx context.Context, c model.Case, d model.Domain, tools []RegisteredTool, tool RegisteredTool, args map[string]any, turn int, lessons []model.Lesson, rt *CapabilityRuntime) (any, bool, *model.TokenUsage, error) {
 	name := tool.Name
 	if tool.Kind == ToolInline {
 		if rt != nil {
 			if result, ok := inlineResult(rt, name); ok {
-				return result, nil, nil
+				return result, false, nil, nil
 			}
 		}
-		return nil, nil, fmt.Errorf("unknown tool %s", name)
+		return nil, false, nil, fmt.Errorf("unknown tool %s", name)
 	}
 	switch {
 	case name == toolCodeMode:
-		result, err := r.RunCodeMode(ctx, c, d, tools, strings.TrimSpace(fmt.Sprint(args["script"])), turn, lessons, rt)
-		return result, nil, err
+		result, outside, err := r.runCodeMode(ctx, c, d, tools, strings.TrimSpace(fmt.Sprint(args["script"])), turn, lessons, rt)
+		return result, outside, nil, err
 	case name == toolAwaitApproval:
 		kind := strings.TrimSpace(fmt.Sprint(args["kind"]))
 		if kind == "" || kind == "<nil>" {
 			kind = model.DeferredKindHumanApproval
 		}
-		return map[string]any{"deferred": true, "kind": kind, "reason": args["reason"], "prompt": args["prompt"]}, nil, nil
+		return map[string]any{"deferred": true, "kind": kind, "reason": args["reason"], "prompt": args["prompt"]}, false, nil, nil
 	case name == toolWebSearch:
 		text, spent, err := r.host.SearchWeb(ctx, c, d, asString(args["query"]))
 		if spent.Calls > 0 {
-			return text, &spent, err
+			return text, false, &spent, err
 		}
-		return text, nil, err
+		return text, false, nil, err
 	case contains(forecast.ToolNames(), name):
 		args, err := r.host.FillSeries(ctx, c, args)
 		if err != nil {
-			return nil, nil, err
+			return nil, false, nil, err
 		}
 		args = r.host.ApplyOutcomeForecastPolicy(d, args)
 		result, _, err := r.host.HandleForecastTool(name, args)
 		r.host.RememberForecastModel(c.ID, result)
-		return withoutEcho(result), nil, err
+		return withoutEcho(result), false, nil, err
+	}
+	if result, handled, err := r.host.HandleMCPResourceTool(d, name, args); handled {
+		return result, true, nil, err
 	}
 	handlers := []func() (any, bool, error){
 		func() (any, bool, error) { return r.host.HandleInvestigationTool(ctx, c, d, name, args) },
 		func() (any, bool, error) { return r.host.HandlePatternTool(name, args) },
 		func() (any, bool, error) { return r.host.HandleCompareRecordsTool(name, args) },
-		func() (any, bool, error) { return r.host.HandleMCPResourceTool(d, name, args) },
 		func() (any, bool, error) { return r.host.HandleMemoryTool(c, d, name, args) },
 		func() (any, bool, error) { return r.host.HandleWikiTool(c, d, name, args) },
 	}
@@ -845,10 +856,36 @@ func (r *Runner) runOwnTool(ctx context.Context, c model.Case, d model.Domain, t
 	}
 	for _, handle := range handlers {
 		if result, handled, err := handle(); handled {
-			return result, nil, err
+			// These page through stored tool output, whoever produced it.
+			outside := name == toolReadArtifact || name == toolRecallObservation
+			return result, outside, nil, err
 		}
 	}
-	return nil, nil, fmt.Errorf("unknown tool %s", name)
+	return nil, false, nil, fmt.Errorf("unknown tool %s", name)
+}
+
+// recheckTool refuses an MCP tool that is no longer usable as this turn offered
+// it to the model. It compares digests on every call, because another request
+// may already have read the server's change notice.
+func (r *Runner) recheckTool(d model.Domain, offered RegisteredTool, callName string) error {
+	current, err := r.host.DomainTools(d)
+	if err != nil {
+		return err
+	}
+	for _, item := range current {
+		name := item.OriginalName
+		if name == "" {
+			name = item.Name
+		}
+		if item.Client == nil || item.Server != offered.Server || name != callName {
+			continue
+		}
+		if item.Digest != offered.Digest {
+			return fmt.Errorf("tool %s changed after it was offered in this turn", offered.Name)
+		}
+		return nil
+	}
+	return fmt.Errorf("tool %s is no longer offered or waits for approval", offered.Name)
 }
 
 func (r *Runner) GuardTool(c model.Case, d model.Domain, tool RegisteredTool, args map[string]any, lessons []model.Lesson) error {
@@ -949,7 +986,7 @@ func systemPrompt(cfg model.Configuration, d model.Domain, lessons []string, sna
 }
 
 func proposalUserPrompt(d model.Domain, snapshot map[string]any, lessons []string) string {
-	b, _ := json.Marshal(map[string]any{"snapshot": snapshot, "lessons": lessons, "allowed": d.AllowedAnswers, "answer_fields": answerFieldDocs(d), "goal": d.Goal})
+	b, _ := json.Marshal(map[string]any{"snapshot": untrusted.FenceFacts(snapshot), "lessons": lessons, "allowed": d.AllowedAnswers, "answer_fields": answerFieldDocs(d), "goal": d.Goal})
 	if domainHasFields(d) {
 		return "Use tools if needed, then return a JSON object with keys answer (object of field values), fields (array of {name, value, reason, cited_evidence}), reasons (array of strings), doubt (number), cited_evidence (array of evidence id strings). Input: " + string(b)
 	}
@@ -969,6 +1006,9 @@ func toProviderMessages(in []model.ChatMessage) []providers.Message {
 	out := make([]providers.Message, 0, len(in))
 	for _, msg := range in {
 		item := providers.Message{Role: msg.Role, Content: msg.Content, Name: msg.Name, ToolCallID: msg.ToolCallID}
+		if msg.Untrusted {
+			item.Content = untrusted.Fence(item.Content)
+		}
 		for _, call := range msg.ToolCalls {
 			item.ToolCalls = append(item.ToolCalls, providers.ToolCall{
 				ID: call.ID, Type: first(call.Type, "function"),

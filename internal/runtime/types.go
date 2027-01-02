@@ -16,6 +16,8 @@ type RegisteredTool struct {
 	ReadOnly     bool
 	Client       *mcp.Client
 	Kind         ToolKind
+	// Digest is the approved digest of an MCP tool when it was offered.
+	Digest string
 }
 
 // ToolKind says what runs a tool. A name alone does not decide it, because a tool

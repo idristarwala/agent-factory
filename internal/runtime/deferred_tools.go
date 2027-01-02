@@ -243,7 +243,7 @@ func ResponseFromCheckpoint(payload map[string]any) providers.Response {
 func CheckpointFromTrace(trace model.ToolTrace) map[string]any {
 	return map[string]any{
 		"turn": trace.Turn, "tool_name": trace.ToolName, "tool_call_id": trace.ToolCallID,
-		"arguments": trace.Arguments, "result": trace.Result, "is_error": trace.IsError, "duration_ms": trace.DurationMS, "usage": trace.Usage,
+		"arguments": trace.Arguments, "result": trace.Result, "is_error": trace.IsError, "duration_ms": trace.DurationMS, "usage": trace.Usage, "untrusted": trace.Untrusted,
 	}
 }
 
@@ -260,6 +260,7 @@ func TraceFromCheckpoint(payload map[string]any, turn int, call providers.ToolCa
 	}
 	trace.Result = payload["result"]
 	trace.IsError, _ = payload["is_error"].(bool)
+	trace.Untrusted, _ = payload["untrusted"].(bool)
 	if raw, ok := payload["usage"].(map[string]any); ok {
 		if spent, err := decode[model.TokenUsage](raw); err == nil {
 			trace.Usage = &spent
@@ -379,7 +380,7 @@ func (r *Runner) RunToolLoopResume(ctx context.Context, caseID string, d model.D
 			}
 			_ = r.SaveCheckpoint(c.ID, runID, turn, 1000+steps, "tool", CheckpointFromTrace(trace))
 			traces = append(traces, trace)
-			messages = append(messages, model.ChatMessage{Role: "tool", Name: call.Function.Name, ToolCallID: call.ID, Content: fmt.Sprint(trace.Result)})
+			messages = append(messages, model.ChatMessage{Role: "tool", Name: call.Function.Name, ToolCallID: call.ID, Content: fmt.Sprint(trace.Result), Untrusted: trace.Untrusted})
 			r.NoteToolObservation(c, trace)
 			if steps >= maxSteps {
 				messages, traces = appendSkippedToolCalls(messages, traces, turn, resp.ToolCalls[i+1:], formatSkippedReason("max_tool_steps"))

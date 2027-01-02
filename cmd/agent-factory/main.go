@@ -221,7 +221,9 @@ commands:
   learning-curve       replay a chronological learning curve against a frozen copy [--dataset NAME] [--scenario NAME]
   triage               run a domain triage cascade over items [--domain ID] [--items FILE]
   intake-confirm       confirm clarify-first intake [--id ID] [--restatement TEXT]
-  mcp oauth            start interactive OAuth 2.1 PKCE for a domain MCP server [--domain ID] [--server NAME]
+  mcp oauth            sign in to a domain MCP server with OAuth 2.1 PKCE [--domain ID] [--server NAME]
+  mcp tools            compare the tools of MCP servers with the approved ones [--domain ID | --target NAME]
+  mcp approve          approve changed MCP tools [--domain ID --server NAME | --target NAME] --digest SHA256
   db backup            write an online database backup [--out FILE]
   db retain            archive expired events, work, sessions, and idempotency keys
   db rotate-keys       re-wrap stored secrets under the current master key or KMS key
@@ -383,7 +385,7 @@ func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTar
 		_ = f.Close()
 		return 1
 	}
-	if err := target.Register(specs, f.RegisterTarget); err != nil {
+	if err := target.RegisterWith(specs, f.TargetOptions(), f.RegisterTarget); err != nil {
 		fmt.Fprintln(stderr, err)
 		_ = f.Close()
 		return 1
@@ -1208,41 +1210,6 @@ func runChallengeIntake(args []string, stdout, stderr io.Writer) int {
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(rec)
-	return 0
-}
-
-func runMCP(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || isHelp(args[0]) {
-		fmt.Fprintln(stderr, "usage: agent-factory mcp oauth --domain ID [--server NAME] [--redirect URL]")
-		return 2
-	}
-	if args[0] != "oauth" {
-		fmt.Fprintln(stderr, "usage: agent-factory mcp oauth --domain ID [--server NAME] [--redirect URL]")
-		return 2
-	}
-	fs := flag.NewFlagSet("mcp oauth", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	domainID := fs.String("domain", "", "domain id")
-	server := fs.String("server", "", "MCP server name")
-	redirect := fs.String("redirect", "http://127.0.0.1:8766/oauth/callback", "OAuth redirect URL")
-	if err := fs.Parse(args[1:]); err != nil {
-		return 2
-	}
-	if strings.TrimSpace(*domainID) == "" {
-		fmt.Fprintln(stderr, "usage: agent-factory mcp oauth --domain ID [--server NAME] [--redirect URL]")
-		return 2
-	}
-	f, code := openFactory(stderr)
-	if f == nil {
-		return code
-	}
-	defer f.Close()
-	started, err := f.StartMCPOAuth(*domainID, *server, *redirect)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	fmt.Fprintf(stdout, "Open this URL to authorize MCP access:\n%s\n", started["authorization_url"])
 	return 0
 }
 

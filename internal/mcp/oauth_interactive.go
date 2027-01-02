@@ -289,7 +289,7 @@ func (c *Client) StartAuthorization(ctx context.Context, redirectURL string) (Au
 	if c.OAuth == nil {
 		return AuthorizationRequest{}, fmt.Errorf("oauth config is required")
 	}
-	cfg, err := c.OAuth.discover(ctx, c, c.URL)
+	cfg, err := c.OAuthSnapshot().discover(ctx, c, c.URL)
 	if err != nil {
 		return AuthorizationRequest{}, err
 	}
@@ -346,7 +346,7 @@ func (c *Client) CompleteAuthorization(ctx context.Context, req AuthorizationReq
 	if c.OAuth == nil {
 		return fmt.Errorf("oauth config is required")
 	}
-	cfg, err := c.OAuth.discover(ctx, c, c.URL)
+	cfg, err := c.OAuthSnapshot().discover(ctx, c, c.URL)
 	if err != nil {
 		return err
 	}
@@ -392,22 +392,19 @@ func (c *Client) CompleteAuthorization(ctx context.Context, req AuthorizationReq
 	if strings.TrimSpace(parsed.AccessToken) == "" {
 		return fmt.Errorf("oauth token response missing access_token")
 	}
-	if c.oauth == nil {
-		c.oauth = &oauthState{}
-	}
-	c.oauth.mu.Lock()
-	defer c.oauth.mu.Unlock()
 	expiry := time.Now().Add(55 * time.Minute)
 	if parsed.ExpiresIn > 0 {
 		expiry = time.Now().Add(time.Duration(parsed.ExpiresIn) * time.Second)
 	}
-	c.oauth.token = oauthToken{AccessToken: parsed.AccessToken, RefreshToken: parsed.RefreshToken, Expiry: expiry}
+	token := oauthToken{AccessToken: parsed.AccessToken, RefreshToken: parsed.RefreshToken, Expiry: expiry}
+	state := c.tokenState()
+	state.mu.Lock()
+	state.token = token
 	c.OAuth.TokenURL = tokenURL
 	c.OAuth.RefreshToken = parsed.RefreshToken
 	c.OAuth.GrantType = "authorization_code"
-	if c.OnOAuthToken != nil {
-		c.OnOAuthToken(c.oauth.token.AccessToken, c.oauth.token.RefreshToken, c.oauth.token.Expiry)
-	}
+	state.mu.Unlock()
+	c.notifyToken(token)
 	return nil
 }
 

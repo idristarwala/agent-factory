@@ -300,8 +300,14 @@ func (f *Factory) StartScheduler(stop <-chan struct{}) *sync.WaitGroup {
 		defer func() { _ = f.Store.ReleaseLease(schedulerLeaseName, holder, fence) }()
 		// Learning makes slow model calls, so it runs beside the lease heartbeat.
 		learnCtx, stopLearning := context.WithCancel(context.Background())
-		defer stopLearning()
 		var learning atomic.Bool
+		// Only this goroutine adds to jobs, so Add never races with Wait, and
+		// callers of the returned group still wait for learning to stop.
+		var jobs sync.WaitGroup
+		defer func() {
+			stopLearning()
+			jobs.Wait()
+		}()
 		lastMine := time.Time{}
 		tryLead := func(runJobs bool) {
 			_, held, err := f.Store.AcquireLease(schedulerLeaseName, holder, fence, schedulerLeaseTTL, f.Clock.Now())
@@ -314,9 +320,9 @@ func (f *Factory) StartScheduler(stop <-chan struct{}) *sync.WaitGroup {
 			}
 			if runJobs {
 				if learning.CompareAndSwap(false, true) {
-					wg.Add(1)
+					jobs.Add(1)
 					go func() {
-						defer wg.Done()
+						defer jobs.Done()
 						defer learning.Store(false)
 						f.learnInBackground(learnCtx)
 					}()

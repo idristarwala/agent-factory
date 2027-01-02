@@ -856,6 +856,8 @@ type ChatMessage struct {
 	ToolCalls  []ChatToolCall `json:"tool_calls,omitempty"`
 	Source     string         `json:"source,omitempty"`
 	Authority  string         `json:"authority,omitempty"`
+	// Untrusted marks text from an outside tool. Prompts fence it as data.
+	Untrusted bool `json:"untrusted,omitempty"`
 }
 
 type ChatToolCall struct {
@@ -880,6 +882,8 @@ type ToolTrace struct {
 	ToolCallID string         `json:"tool_call_id,omitempty"`
 	// Usage is what the tool itself spent, such as the model call of a web search.
 	Usage *TokenUsage `json:"usage,omitempty"`
+	// Untrusted marks a result that holds text from an outside tool.
+	Untrusted bool `json:"untrusted,omitempty"`
 }
 
 type TurnRecord struct {
@@ -934,6 +938,8 @@ type Evidence struct {
 	Complete    bool           `json:"complete,omitempty"`
 	NextCursor  string         `json:"next_cursor,omitempty"`
 	Warning     string         `json:"warning,omitempty"`
+	// Untrusted marks a value from an outside tool. Prompts fence it as data.
+	Untrusted bool `json:"untrusted,omitempty"`
 }
 
 func (e Evidence) Validate() error {

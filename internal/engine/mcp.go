@@ -61,6 +61,22 @@ func (f *Factory) connectDomainMCP(d model.Domain) error {
 	return err
 }
 
+// mcpDomain is the loaded pack, or the stored domain when no pack is loaded.
+func (f *Factory) mcpDomain(d model.Domain) LoadedDomain {
+	if loaded := f.loadedDomain(d.ID); loaded.ID != "" {
+		return loaded
+	}
+	loaded := LoadedDomain{
+		ID: d.ID, Dir: d.DomainDir, MaxToolSteps: d.MaxToolSteps, MaxTurns: d.MaxTurns,
+		MCPReadOnly: d.MCPReadOnly, MutatingTools: d.MutatingTools, ReadOnlyTools: d.ReadOnlyTools,
+		ToolTimeoutSeconds: d.ToolTimeoutSeconds, OperatorLoaded: d.DomainDir != "",
+	}
+	for _, item := range d.MCP {
+		loaded.MCP = append(loaded.MCP, mcpServerFromModel(item))
+	}
+	return loaded
+}
+
 func (f *Factory) ensureMCP(d model.Domain) (*mcpSession, error) {
 	f.mcpMu.Lock()
 	if sess := f.mcpSess[f.mapKey(d.ID)]; sess != nil {
@@ -69,17 +85,7 @@ func (f *Factory) ensureMCP(d model.Domain) (*mcpSession, error) {
 	}
 	f.mcpMu.Unlock()
 
-	loaded := f.loadedDomain(d.ID)
-	if loaded.ID == "" {
-		loaded = LoadedDomain{
-			ID: d.ID, MCP: nil, Dir: d.DomainDir, MaxToolSteps: d.MaxToolSteps, MaxTurns: d.MaxTurns,
-			MCPReadOnly: d.MCPReadOnly, MutatingTools: d.MutatingTools, ReadOnlyTools: d.ReadOnlyTools,
-			ToolTimeoutSeconds: d.ToolTimeoutSeconds, OperatorLoaded: d.DomainDir != "",
-		}
-		for _, item := range d.MCP {
-			loaded.MCP = append(loaded.MCP, mcpServerFromModel(item))
-		}
-	}
+	loaded := f.mcpDomain(d)
 	servers := loaded.MCP
 	if len(servers) == 0 {
 		for _, item := range d.MCP {
@@ -132,17 +138,17 @@ func (f *Factory) ensureMCP(d model.Domain) (*mcpSession, error) {
 			return nil, fmt.Errorf("mcp tools/list %s: %w", first(server.Name, transport), err)
 		}
 		sess.clients = append(sess.clients, client)
-		for _, tool := range tools {
-			schema := tool.InputSchema
-			if schema == nil {
-				schema = map[string]any{"type": "object", "properties": map[string]any{}}
-			}
-			sess.tools = append(sess.tools, registeredTool{
-				Server: server.Name, Name: tool.Name, Description: tool.Description,
-				InputSchema: schema, ReadOnly: operatorMarkedReadOnly(server, tool.Name, d, loaded), Client: client,
-			})
-		}
+		sess.servers = append(sess.servers, server)
+		sess.listed = append(sess.listed, tools)
 	}
+	tools, held, err := f.activateMCPTools(d, sess, sess.listed)
+	if err != nil {
+		for _, opened := range sess.clients {
+			_ = opened.Close()
+		}
+		return nil, err
+	}
+	sess.tools, sess.held = tools, held
 	f.mcpMu.Lock()
 	if existing := f.mcpSess[f.mapKey(d.ID)]; existing != nil {
 		f.mcpMu.Unlock()
@@ -153,7 +159,7 @@ func (f *Factory) ensureMCP(d model.Domain) (*mcpSession, error) {
 	}
 	f.mcpSess[f.mapKey(d.ID)] = sess
 	f.mcpMu.Unlock()
-	f.event("mcp_connect", map[string]any{"domain_id": d.ID, "servers": len(sess.clients), "tools": len(sess.tools)})
+	f.event("mcp_connect", map[string]any{"domain_id": d.ID, "servers": len(sess.clients), "tools": len(tools)})
 	return sess, nil
 }
 
@@ -175,62 +181,49 @@ func (f *Factory) domainTools(d model.Domain) ([]registeredTool, error) {
 	if err := f.refreshMCPTools(d, sess); err != nil {
 		return nil, err
 	}
-	return namespaceCollidingTools(append(append([]registeredTool{}, sess.tools...), httpTools...)), nil
+	return namespaceCollidingTools(append(f.mcpTools(sess), httpTools...)), nil
 }
 
+// refreshMCPTools lists tools again after a server says they changed. Tools
+// that wait for approval are compared with the stored manifest every time, so an
+// approval made by another process takes effect without a restart.
 func (f *Factory) refreshMCPTools(d model.Domain, sess *mcpSession) error {
 	if sess == nil {
 		return nil
 	}
-	dirty := false
-	for _, client := range sess.clients {
-		if client != nil && client.ToolsChanged() {
-			dirty = true
-			break
-		}
-	}
-	if !dirty {
-		return nil
-	}
-	loaded := f.loadedDomain(d.ID)
-	timeout := toolTimeout(d, loaded)
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	// One refresh at a time, so a slower one cannot restore an older list.
+	sess.refreshMu.Lock()
+	defer sess.refreshMu.Unlock()
+	f.mcpMu.Lock()
+	listed := append([][]mcp.Tool{}, sess.listed...)
+	waiting := len(sess.held) > 0
+	f.mcpMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), toolTimeout(d, f.loadedDomain(d.ID)))
 	defer cancel()
-	var refreshed []registeredTool
-	servers := loaded.MCP
-	if len(servers) == 0 {
-		for _, item := range d.MCP {
-			servers = append(servers, mcpServerFromModel(item))
-		}
-	}
+	relisted := false
 	for i, client := range sess.clients {
-		if client == nil {
-			continue
-		}
-		tools, err := client.ListTools(ctx)
+		tools, changed, err := client.RefreshTools(ctx)
 		if err != nil {
 			return err
 		}
-		client.ClearToolsChanged()
-		var server domains.MCPServer
-		if i < len(servers) {
-			server = servers[i]
-		}
-		for _, tool := range tools {
-			schema := tool.InputSchema
-			if schema == nil {
-				schema = map[string]any{"type": "object", "properties": map[string]any{}}
-			}
-			refreshed = append(refreshed, registeredTool{
-				Server: server.Name, Name: tool.Name, Description: tool.Description,
-				InputSchema: schema, ReadOnly: operatorMarkedReadOnly(server, tool.Name, d, loaded), Client: client,
-			})
+		if changed {
+			listed[i] = tools
+			relisted = true
 		}
 	}
+	if !relisted && !waiting {
+		return nil
+	}
+	tools, held, err := f.activateMCPTools(d, sess, listed)
+	if err != nil {
+		return err
+	}
 	f.mcpMu.Lock()
-	sess.tools = refreshed
+	sess.listed, sess.tools, sess.held = listed, tools, held
 	f.mcpMu.Unlock()
-	f.event("mcp_tools_refreshed", map[string]any{"domain_id": d.ID, "tools": len(refreshed)})
+	if relisted {
+		f.event("mcp_tools_refreshed", map[string]any{"domain_id": d.ID, "tools": len(tools), "held": len(held)})
+	}
 	return nil
 }
 
