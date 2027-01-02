@@ -398,12 +398,12 @@ class PolicyTests(unittest.TestCase):
         self.assertGreater(int(env["AGENT_FACTORY_HTTP_TIMEOUT"].rstrip("s")), UPSTREAM_SECONDS)
 
     def test_steward_judge_and_arbiter_must_differ(self) -> None:
-        refuse_shared_roles("x-ai/grok-4.7", "anthropic/claude-sonnet-5.6", "openai/gpt-6.3-astra")
+        refuse_shared_roles("google/gemini-3.8-flash", "anthropic/claude-sonnet-5.6", "openai/gpt-6.3-astra")
         with self.assertRaises(SystemExit):
-            refuse_shared_roles("x-ai/grok-4.7", "x-ai/grok-4.7", "openai/gpt-6.3-astra")
+            refuse_shared_roles("google/gemini-3.8-flash", "google/gemini-3.8-flash", "openai/gpt-6.3-astra")
 
     def test_each_role_is_priced_at_its_own_catalog_rate(self) -> None:
-        self.assertAlmostEqual(token_cost_usd("x-ai/grok-4.7", 1_000_000, 1_000_000), 8.0)
+        self.assertAlmostEqual(token_cost_usd("google/gemini-3.8-flash", 1_000_000, 1_000_000), 9.0)
         self.assertAlmostEqual(token_cost_usd("anthropic/claude-sonnet-5.6", 1_000_000, 1_000_000), 12.0)
         self.assertAlmostEqual(token_cost_usd("openai/gpt-6.3-astra", 1_000_000, 1_000_000), 48.0)
 
@@ -427,9 +427,9 @@ class PolicyTests(unittest.TestCase):
                 sys.executable,
                 str(ROOT / "harness" / "run.py"),
                 "--steward-model",
-                "x-ai/grok-4.7",
+                "google/gemini-3.8-flash",
                 "--judge-model",
-                "x-ai/grok-4.7",
+                "google/gemini-3.8-flash",
                 "--arbiter-model",
                 "openai/gpt-6.3-astra",
             ],
@@ -470,11 +470,11 @@ class ScorecardTests(unittest.TestCase):
         self.assertIn("dry-run", text)
         live = dict(report)
         live["mode"] = "live"
-        live["steward_model"] = "x-ai/grok-4.7"
+        live["steward_model"] = "google/gemini-3.8-flash"
         live["judge_model"] = "anthropic/claude-sonnet-5.6"
         live["arbiter_model"] = "openai/gpt-6.3-astra"
         live_text = render_markdown(live)
-        self.assertIn("Steward: `x-ai/grok-4.7`", live_text)
+        self.assertIn("Steward: `google/gemini-3.8-flash`", live_text)
         self.assertIn("Judge: `anthropic/claude-sonnet-5.6`", live_text)
         self.assertIn("Arbiter: `openai/gpt-6.3-astra`", live_text)
         self.assertIn("live run", live_text)

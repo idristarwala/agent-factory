@@ -37,7 +37,7 @@ Held-out answers stay in a sealed directory outside the factory workspace. The f
 Live runs use OpenRouter:
 
 - workers: `google/gemini-3.8-flash`
-- steward: `x-ai/grok-4.7`
+- steward: `google/gemini-3.8-flash`
 - judge: `anthropic/claude-sonnet-5.6`
 - arbiter: `openai/gpt-6.3-astra`
 

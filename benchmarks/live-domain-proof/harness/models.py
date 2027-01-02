@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 WORKER_MODEL = "google/gemini-3.8-flash"
-STEWARD_MODEL = "x-ai/grok-4.7"
+STEWARD_MODEL = "google/gemini-3.8-flash"
 JUDGE_MODEL = "anthropic/claude-sonnet-5.6"
 ARBITER_MODEL = "openai/gpt-6.3-astra"
 OPENROUTER_BASE = "https://openrouter.ai/api/v1"
@@ -27,8 +27,6 @@ FORBIDDEN_OLDER = {
 PRICES = {
     "google/gemini-3.8-flash": (1.50, 7.50),
     "gemini-3.8-flash": (1.50, 7.50),
-    "x-ai/grok-4.7": (2.00, 6.00),
-    "grok-4.7": (2.00, 6.00),
     "anthropic/claude-sonnet-5.6": (2.00, 10.00),
     "claude-sonnet-5.6": (2.00, 10.00),
     "openai/gpt-6.3-astra": (8.00, 40.00),
