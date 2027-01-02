@@ -6,7 +6,6 @@ import (
 	"os"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/idristarwala/agent-factory/internal/confine"
 	"github.com/idristarwala/agent-factory/internal/domains"
@@ -42,8 +41,7 @@ func (f *Factory) resolveLeaseCredential(provider, tenant, domain string, scopes
 		}
 	}
 	if f != nil && f.Store != nil && domain != "" && provider != "" {
-		view := f.Store.For(store.WithTenant(context.Background(), tenant))
-		token, err := view.GetConnectorSecret("mcp_oauth", domain+"/"+provider, "access_token")
+		token, err := f.storedLeaseAccessToken(tenant, domain, provider)
 		if err != nil {
 			return secrets.Credential{}, err
 		}
@@ -54,34 +52,124 @@ func (f *Factory) resolveLeaseCredential(provider, tenant, domain string, scopes
 	return secrets.Credential{}, fmt.Errorf("no access token is available for %s", provider)
 }
 
-// leaseEnvToken returns a process env connector token. The unscoped
-// AGENT_FACTORY_CONNECTOR_<PROVIDER>_ACCESS_TOKEN is only used for the default
-// tenant. Other tenants need AGENT_FACTORY_CONNECTOR_<TENANT>_<PROVIDER>_ACCESS_TOKEN.
+// leaseEnvToken returns the process env connector token for the default tenant
+// only. Non-default tenants use connector_secrets so env names cannot collide.
 func leaseEnvToken(tenant, provider string) string {
-	prov := envTokenPart(provider)
+	if strings.TrimSpace(tenant) != "" {
+		return ""
+	}
+	prov := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(provider), "-", "_"))
 	if prov == "" {
 		return ""
 	}
-	if tenant == "" {
-		return strings.TrimSpace(os.Getenv("AGENT_FACTORY_CONNECTOR_" + prov + "_ACCESS_TOKEN"))
-	}
-	ten := envTokenPart(tenant)
-	if ten == "" {
-		return ""
-	}
-	return strings.TrimSpace(os.Getenv("AGENT_FACTORY_CONNECTOR_" + ten + "_" + prov + "_ACCESS_TOKEN"))
+	return strings.TrimSpace(os.Getenv("AGENT_FACTORY_CONNECTOR_" + prov + "_ACCESS_TOKEN"))
 }
 
-func envTokenPart(value string) string {
-	var b strings.Builder
-	for _, r := range strings.ToUpper(strings.TrimSpace(value)) {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			b.WriteRune(r)
+func (f *Factory) storedLeaseAccessToken(tenant, domain, provider string) (string, error) {
+	view := f
+	if f.Store != nil {
+		view = f.WithTenant(store.WithTenant(context.Background(), tenant))
+	}
+	if view == nil || view.Store == nil {
+		return "", nil
+	}
+	name := domain + "/" + provider
+	access, err := view.Store.GetConnectorSecret("mcp_oauth", name, "access_token")
+	if err != nil {
+		return "", err
+	}
+	refresh, err := view.Store.GetConnectorSecret("mcp_oauth", name, "refresh_token")
+	if err != nil {
+		return "", err
+	}
+	rawExpiry, err := view.Store.GetConnectorSecret("mcp_oauth", name, "expiry")
+	if err != nil {
+		return "", err
+	}
+	var expiry time.Time
+	if rawExpiry != "" {
+		expiry, _ = time.Parse(time.RFC3339Nano, rawExpiry)
+	}
+	expired := !expiry.IsZero() && !time.Now().Before(expiry)
+	if access != "" && !expired {
+		return access, nil
+	}
+	if access == "" && refresh == "" {
+		return "", nil
+	}
+	token, refreshErr := view.refreshStoredOAuthToken(domain, provider)
+	if refreshErr == nil && token != "" {
+		return token, nil
+	}
+	if expired {
+		if refreshErr != nil {
+			return "", refreshErr
+		}
+		return "", fmt.Errorf("stored access token for %s has expired", provider)
+	}
+	if refreshErr != nil {
+		return "", refreshErr
+	}
+	return "", nil
+}
+
+func (f *Factory) refreshStoredOAuthToken(domainID, server string) (string, error) {
+	client, err := f.leaseOAuthClient(domainID, server)
+	if err != nil {
+		return "", err
+	}
+	if err := f.restoreOAuthTokens(domainID, server, client); err != nil {
+		return "", err
+	}
+	return client.AccessToken()
+}
+
+func (f *Factory) leaseOAuthClient(domainID, server string) (*mcp.Client, error) {
+	tenant := ""
+	if f.Store != nil {
+		tenant = f.Store.CurrentTenant()
+	}
+	key := oauthClientKey(tenant, domainID, server)
+	if f.oauthMu != nil {
+		f.oauthMu.Lock()
+		if f.oauthClients != nil {
+			if existing := f.oauthClients[key]; existing != nil {
+				f.oauthMu.Unlock()
+				return existing, nil
+			}
+		}
+		f.oauthMu.Unlock()
+	}
+	loaded := f.loadedDomain(domainID)
+	servers := loaded.MCP
+	if len(servers) == 0 {
+		if raw, err := f.Store.Get("domain", domainID); err == nil && raw != nil {
+			if d, decErr := decode[model.Domain](raw); decErr == nil {
+				for _, item := range d.MCP {
+					servers = append(servers, mcpServerFromModel(item))
+				}
+			}
+		}
+	}
+	for _, item := range servers {
+		if item.Name != server || item.OAuth == nil {
 			continue
 		}
-		b.WriteByte('_')
+		client, err := mcpClientFromServer(item, toolTimeout(model.Domain{ID: domainID}, loaded), first(loaded.Dir, ""), f.EgressPolicy(), false)
+		if err != nil {
+			return nil, err
+		}
+		if f.oauthMu != nil {
+			f.oauthMu.Lock()
+			if f.oauthClients == nil {
+				f.oauthClients = map[string]*mcp.Client{}
+			}
+			f.oauthClients[key] = client
+			f.oauthMu.Unlock()
+		}
+		return client, nil
 	}
-	return strings.Trim(b.String(), "_")
+	return nil, fmt.Errorf("oauth client for %s/%s is not available", domainID, server)
 }
 
 func (f *Factory) ensureBroker() *secrets.TokenBroker {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/domains"
@@ -78,6 +79,7 @@ func TestLeaseCannotResolveAnotherTenantCredential(t *testing.T) {
 
 func TestLeaseEnvFallbackIsTenantScoped(t *testing.T) {
 	t.Setenv("AGENT_FACTORY_CONNECTOR_WAREHOUSE_ACCESS_TOKEN", "shared-env-token")
+	t.Setenv("AGENT_FACTORY_CONNECTOR_ACME_WAREHOUSE_ACCESS_TOKEN", "colliding-env-token")
 	t.Setenv("AGENT_FACTORY_CONNECTOR_ACME_ENV_WAREHOUSE_ACCESS_TOKEN", "acme-env-token")
 	for _, dsn := range leaseTestBackends(t) {
 		f := openLeaseFactory(t, dsn)
@@ -85,13 +87,34 @@ func TestLeaseEnvFallbackIsTenantScoped(t *testing.T) {
 		if err != nil || def.AccessToken != "shared-env-token" {
 			t.Fatalf("%s default env %#v %v", dsn, def, err)
 		}
-		acme, err := f.resolveLeaseCredential("warehouse", "acme-env", "shop", []string{"tools"})
-		if err != nil || acme.AccessToken != "acme-env-token" {
-			t.Fatalf("%s acme env %#v %v", dsn, acme, err)
+		// These pairs used to collapse onto AGENT_FACTORY_CONNECTOR_ACME_WAREHOUSE_ACCESS_TOKEN.
+		for _, pair := range [][2]string{{"acme", "warehouse"}, {"acme_warehouse", "x"}, {"acme-warehouse", "x"}} {
+			_, err = f.resolveLeaseCredential(pair[1], pair[0], "shop", []string{"tools"})
+			if err == nil {
+				t.Fatalf("%s tenant %q provider %q used a colliding env token", dsn, pair[0], pair[1])
+			}
 		}
-		_, err = f.resolveLeaseCredential("warehouse", "beta-env", "shop", []string{"tools"})
+		collidingDefault, err := f.resolveLeaseCredential("acme_warehouse", "", "shop", []string{"tools"})
+		if err != nil || collidingDefault.AccessToken != "colliding-env-token" {
+			t.Fatalf("%s default colliding name %#v %v", dsn, collidingDefault, err)
+		}
+	}
+}
+
+func TestLeaseRejectsExpiredStoredToken(t *testing.T) {
+	for _, dsn := range leaseTestBackends(t) {
+		f := openLeaseFactory(t, dsn)
+		tenant := "acme-expired"
+		view := f.Store.For(store.WithTenant(context.Background(), tenant))
+		if err := view.PutConnectorSecret("mcp_oauth", "shop/warehouse", "access_token", "stale-token"); err != nil {
+			t.Fatal(err)
+		}
+		if err := view.PutConnectorSecret("mcp_oauth", "shop/warehouse", "expiry", time.Now().Add(-48*time.Hour).UTC().Format(time.RFC3339Nano)); err != nil {
+			t.Fatal(err)
+		}
+		_, err := f.resolveLeaseCredential("warehouse", tenant, "shop", []string{"tools"})
 		if err == nil {
-			t.Fatalf("%s beta used the shared env token", dsn)
+			t.Fatalf("%s expired stored token was returned", dsn)
 		}
 	}
 }
