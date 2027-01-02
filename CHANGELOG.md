@@ -2,36 +2,6 @@
 
 ## Unreleased
 
-### Live updates
-
-- Long-polling a stream from `now` returns the next message instead of timing out, and a message that arrives while the wait is being set up wakes it at once on PostgreSQL. Reads from a remote stream server report error statuses, are limited to 32 MiB, and escape the stream id in the URL. See #933 and #991.
-- Server-sent events keep a multi-line payload in one event. The web UI waits longer after each failed reconnect, up to 30 seconds, signs out on a 401, and never saves the position of a failed response. See #986.
-- Someone leaving a case board's live view during a burst of messages no longer crashes the server. See #956.
-- Live streams of a case, a case board or a turn stay open past the server's 5-minute write timeout. Each write has 30 seconds instead, so a client that stops reading is still dropped. See #887.
-- `POST /api/domains/{id}/triggers` with `{"enabled": false}` stores a disabled trigger. Leaving `enabled` out still enables it. See #987.
-
-### Providers
-
-- Streaming model calls retry 429 and 5xx replies with backoff and `Retry-After`, as other calls do, and count them in the metrics. They never retry after the caller has seen a token. Long calls get the longer timeout they ask for, and a streamed reply is limited to 64 MiB. See #957.
-
-### Specialists
-
-- A specialist's tools obey the as-of cutoff and stop when the case is cancelled or runs out of time. A tool that needs approval is refused, with a message that says so, instead of handing the specialist a pause request. A specialist that spends every turn on tools ends as `budget_exhausted` with `max_turns_per_specialist`. See #954.
-
-### Cases and intake
-
-- A case that waited for intake answers continues by itself once they are confirmed, unless it was admitted with `auto_advance` off. See #921.
-- Reopening a case is refused while another open case holds one of its items, and a refused reopen changes nothing. A case with a refused image is not admitted at all. See #989.
-- As-of runs no longer see evidence that was submitted or retained after the cutoff. See #990.
-- Checks accept `compare: "neq"`, a missing `answer.<field>` counts as missing, and rule scopes on different fields can overlap. See #921.
-
-### Operations
-
-- Each schedule window is claimed once across PostgreSQL nodes, a disabled trigger is never claimed, and concurrent duplicate trigger runs and idempotent results return the stored record. See #992.
-- `/metrics` reports running and finished investigations, how long they took, which limit stopped them, sandboxed scripts and queries that hit a limit, redactions, and partition lease contention. Labels come from fixed lists and never carry tenant or domain data. See #887.
-- Only one replica deletes expired records at a time, also in containers where every replica is process 1, and shutdown waits for that run before it closes the store. See #910.
-- The source cache and the list of claimed cases no longer grow without limit, and a single tool can be declared `not-yet`. See #958.
-
 ### Evaluation
 
 - The Heizen exception adapter downloads the public zip, checks the recorded sha256, and writes a date-split sample. Agent files hide the scoring labels. Planted repeats use shuffled ids and a paraphrase that also appears on original rows. The offline check reports the two planted supplier patterns against a frequency baseline, planted duplicate reports, and severity and resolution-kind majority baselines. CI uses the committed sample and makes no network or paid calls. See #832.
