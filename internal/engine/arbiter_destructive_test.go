@@ -150,6 +150,25 @@ func TestAutonomousDefaultDestructivePolicyDenies(t *testing.T) {
 	}
 }
 
+func TestConfigurationRecordsTheDomainArbiterModel(t *testing.T) {
+	f := openTrustFactory(t)
+	d, cfg, err := f.Define(DefineInput{
+		Goal: "Exercise autonomous arbiter", Examples: []map[string]any{{"id": "item-1"}},
+		Authorities:    map[string][]string{"owner": {"decide", "act", "policy"}},
+		People:         []model.Person{{ID: "owner-1", Name: "Owner", Authorities: []string{"owner", "decide", "act", "policy"}}},
+		AllowedAnswers: []string{"yes", "no"}, AllowedActions: []string{"send"},
+		CaseDefinition: "item", Risk: "low", SpendingLimit: 50,
+		GovernanceMode: model.GovernanceAutonomous,
+		Arbiter:        model.ArbiterConfig{Model: "domain-arbiter"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Models["arbiter"] != "domain-arbiter" {
+		t.Fatalf("domain %s recorded arbiter %v", d.ID, cfg.Models["arbiter"])
+	}
+}
+
 func TestArbiterApproveAndRejectFromModel(t *testing.T) {
 	approve := &arbiterFake{verdict: map[string]any{"verdict": "approve", "reason": "evidence supports the send", "confidence": 0.91}}
 	f := openTrustFactory(t)

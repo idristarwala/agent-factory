@@ -1,11 +1,14 @@
 package redact
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"reflect"
 	"regexp"
 	"strings"
+
+	"github.com/idristarwala/agent-factory/internal/obs"
 )
 
 var secretKeys = []string{
@@ -53,7 +56,11 @@ func Text(text string) string {
 		}
 		out = p.ReplaceAllString(out, "[redacted]")
 	}
-	return redactRegistered(out)
+	out = redactRegistered(out)
+	if out != text {
+		obs.IncRedaction()
+	}
+	return out
 }
 
 func Value(v any) any {
@@ -63,14 +70,14 @@ func Value(v any) any {
 func normalize(v any) any {
 	switch v.(type) {
 	case nil, string, map[string]any, []any:
-		return v
+		return restoreNumbers(v)
 	}
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return plainValue(reflect.ValueOf(v), 0)
 	}
-	var decoded any
-	if err := json.Unmarshal(raw, &decoded); err != nil {
+	decoded, err := DecodeJSON(raw)
+	if err != nil {
 		return v
 	}
 	return decoded
@@ -155,12 +162,53 @@ func isContainer(v any) bool {
 	return false
 }
 
+// DecodeJSON unmarshals JSON while keeping whole numbers exact.
+func DecodeJSON(raw []byte) (any, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var decoded any
+	if err := dec.Decode(&decoded); err != nil {
+		return nil, err
+	}
+	return restoreNumbers(decoded), nil
+}
+
+func restoreNumbers(v any) any {
+	switch t := v.(type) {
+	case json.Number:
+		if i, err := t.Int64(); err == nil {
+			return i
+		}
+		if f, err := t.Float64(); err == nil {
+			return f
+		}
+		return t.String()
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, item := range t {
+			out[k] = restoreNumbers(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, item := range t {
+			out[i] = restoreNumbers(item)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
 func redactValue(v any) any {
 	switch t := v.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(t))
 		for k, item := range t {
 			if looksSecretKey(k) && !emptyValue(item) {
+				if item != any("[redacted]") {
+					obs.IncRedaction()
+				}
 				out[k] = "[redacted]"
 			} else {
 				out[k] = redactValue(item)

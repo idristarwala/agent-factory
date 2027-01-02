@@ -32,7 +32,7 @@ Claude, Grok, and Codex share this repository. Claude reviews Grok's pull reques
 
 **Handing over**
 
-- To ask for review, get CI green, mark the pull request ready, and comment `Ready for review: <full sha>`. Name the reviewer in the pull request: Claude for Grok's work, Grok for Claude's work. If Codex built the change, name Grok or Claude. After you fix review comments, comment `Ready for review: <full sha>` again on the new commit. No script or workflow depends on the `gemini-review` label, so do not add it. The request for review is that comment.
+- To ask for review, run `make precheck` or `bash scripts/precheck.sh`, paste its summary, get CI green, mark the pull request ready, and comment `Ready for review: <full sha>`. Name the reviewer in the pull request: Claude for Grok's work, Grok for Claude's work. If Codex built the change, name Grok or Claude. After you fix review comments, comment `Ready for review: <full sha>` again on the new commit. No script or workflow depends on the `gemini-review` label, so do not add it. The request for review is that comment.
 - If you stop early, push your work, leave the pull request in draft, and update its Handoff section with what is done, what is left, and what failed. Then comment `Released by <agent>` on the issue.
 - Take over another agent's branch only after that release comment or when Idris says so. Read the Handoff section first.
 
@@ -56,6 +56,7 @@ Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Nobody
 - PostgreSQL claims work with `FOR UPDATE SKIP LOCKED`. SQLite claims work under a write lock.
 - An outside action with no proof is `Unknown`. Recovery never resends blindly.
 - Feedback, lessons, and model output cannot widen authority.
+- Live store writes use the current tenant. A `tenant_id` inside a JSON body cannot place a record, lesson-usage row, or event in another tenant.
 - Explain reads the record. It never asks a model to invent a reason.
 - The foundation contains no names from one field of work. New domains are folders under `examples/` or a copy of one.
 
@@ -83,12 +84,13 @@ Agent Factory learns from plain-language corrections while people keep control o
 - `internal/runtime`: case advance, work leases, propose, the tool loop, deferred tools, and specialists
 - `internal/governance`: trust ladder, arbiter, approvals, rules, and related safeguards
 - `internal/steward`: BuildSwarm, ImproveSwarm, build budget, and unseen cases
+- `internal/investigate`: open-ended investigation tools and the dataset interface
 - `internal/scorecard`: Prove It scorecard build, verify, and publication checks
 - `internal/store`: SQLite and PostgreSQL
 - `internal/providers`: model providers
 - `internal/domains`, `examples/`: domain loader and starter domains
 - `internal/mcp`, `internal/codemode`: tool servers and sandboxed scripts
-- `internal/discovery`, `internal/eval`: detectors, profiling, the discovery loop, and evaluation
+- `internal/discovery`, `internal/eval`: detectors, profiling, typed multi-table discovery, the discovery loop, and evaluation
 - `web/`: React operator UI
 - `sdk/`, `pkg/`: client SDKs and public Go extension APIs
 - `benchmarks/`: Phase 13 and Prove It harnesses
@@ -100,6 +102,7 @@ Needs Go 1.26+ and Node 22+. PostgreSQL is optional. Set `DATABASE_URL` to use i
 
 ```bash
 make build                          # web UI, embedded assets, and the binary
+make precheck                       # same checks as required CI, plus a pasteable summary
 gofmt -l .
 go vet ./...
 go test -race ./...

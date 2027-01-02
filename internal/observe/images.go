@@ -1,6 +1,7 @@
 package observe
 
 import (
+	"database/sql"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/images"
@@ -8,33 +9,32 @@ import (
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
-func (s *Service) attachImages(c *model.Case, incoming []model.ImageEvidence) error {
-	if len(incoming) == 0 {
-		return nil
-	}
-	normalized, err := images.Normalize(c.ID, incoming)
+// prepareImages validates incoming images and fetches the remote ones. It stores
+// nothing.
+func (s *Service) prepareImages(caseID string, incoming []model.ImageEvidence) ([]model.ImageEvidence, error) {
+	normalized, err := images.Normalize(caseID, incoming)
 	if err != nil {
-		return s.Host.Refuse("Admit", err.Error())
+		return nil, s.Host.Refuse("Admit", err.Error())
 	}
 	for i, img := range normalized {
 		if strings.HasPrefix(strings.ToLower(img.URL), "https://") {
 			snap, snapErr := images.Snapshot(img, s.Host.EgressPolicy())
 			if snapErr != nil {
-				return s.Host.Refuse("Admit", snapErr.Error())
+				return nil, s.Host.Refuse("Admit", snapErr.Error())
 			}
 			normalized[i] = snap
 		}
 	}
-	c.Images = append([]model.ImageEvidence{}, c.Images...)
-	c.Images = append(c.Images, normalized...)
-	now := s.Host.Clock().NowISO()
-	for _, img := range normalized {
-		if err := s.Host.Store().PutCaseImage(img, "", now); err != nil {
+	return normalized, nil
+}
+
+func (s *Service) storeImagesTx(tx *sql.Tx, list []model.ImageEvidence, now string) error {
+	for _, img := range list {
+		if err := s.Host.Store().PutCaseImageTx(tx, img, "", now); err != nil {
 			return err
 		}
 	}
-	c.UpdatedAt = now
-	return s.Host.Save("case", c.ID, *c)
+	return nil
 }
 
 func (s *Service) caseImages(c model.Case) []model.ImageEvidence {
@@ -87,7 +87,22 @@ func (s *Service) AttachCaseImages(caseID string, incoming []model.ImageEvidence
 	if err != nil {
 		return c, err
 	}
-	if err := s.attachImages(&c, incoming); err != nil {
+	if len(incoming) == 0 {
+		return c, nil
+	}
+	prepared, err := s.prepareImages(c.ID, incoming)
+	if err != nil {
+		return c, err
+	}
+	c.Images = append(append([]model.ImageEvidence{}, c.Images...), prepared...)
+	c.UpdatedAt = s.Host.Clock().NowISO()
+	err = s.Host.Store().Tx(func(tx *sql.Tx) error {
+		if err := s.storeImagesTx(tx, prepared, c.UpdatedAt); err != nil {
+			return err
+		}
+		return s.Host.Store().PutTx(tx, "case", c.ID, c)
+	})
+	if err != nil {
 		return c, err
 	}
 	return s.Host.GetCase(caseID)

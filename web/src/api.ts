@@ -6,6 +6,11 @@ export function setUnauthorizedHandler(handler: (() => void) | null) {
   unauthorizedHandler = handler;
 }
 
+// Requests made outside this file, such as live streams, report a 401 here.
+export function notifyUnauthorized() {
+  unauthorizedHandler?.();
+}
+
 async function readBody(res: Response): Promise<unknown> {
   const text = await res.text();
   if (!text) {

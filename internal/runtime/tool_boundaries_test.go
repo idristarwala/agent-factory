@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -29,7 +30,7 @@ func (h *boundaryHost) ScanToolSecrets(_ model.Domain, tool string, payload any)
 	return out, redact.Value(payload), nil
 }
 
-func (h *boundaryHost) CallAddonHTTPTool(_ model.Domain, _ string, args map[string]any) (any, error) {
+func (h *boundaryHost) CallAddonHTTPTool(_ context.Context, _ model.Domain, _ string, args map[string]any) (any, error) {
 	h.got = args
 	return h.answer, nil
 }

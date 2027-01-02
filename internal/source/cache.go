@@ -10,9 +10,17 @@ type cacheEntry struct {
 	until  time.Time
 }
 
+const (
+	maxCacheEntries    = 4096
+	cacheSweepInterval = time.Minute
+)
+
+// ttlCache holds at most maxCacheEntries lookups. Keys include the case, so
+// most entries are never asked for again and only a sweep removes them.
 type ttlCache struct {
-	mu    sync.Mutex
-	items map[string]cacheEntry
+	mu        sync.Mutex
+	items     map[string]cacheEntry
+	nextSweep time.Time
 }
 
 func newTTLCache() *ttlCache {
@@ -40,6 +48,30 @@ func (c *ttlCache) put(key string, lookup Lookup, ttl time.Duration) {
 		return
 	}
 	c.mu.Lock()
-	c.items[key] = cacheEntry{lookup: lookup, until: time.Now().Add(ttl)}
-	c.mu.Unlock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	_, replaces := c.items[key]
+	full := !replaces && len(c.items) >= maxCacheEntries
+	if full || now.After(c.nextSweep) {
+		c.sweep(now, full)
+	}
+	c.items[key] = cacheEntry{lookup: lookup, until: now.Add(ttl)}
+}
+
+// sweep drops expired entries. If none had expired and room is needed, it drops
+// the entry that expires first.
+func (c *ttlCache) sweep(now time.Time, makeRoom bool) {
+	c.nextSweep = now.Add(cacheSweepInterval)
+	before, oldest := len(c.items), ""
+	var oldestUntil time.Time
+	for key, item := range c.items {
+		if now.After(item.until) {
+			delete(c.items, key)
+		} else if oldestUntil.IsZero() || item.until.Before(oldestUntil) {
+			oldest, oldestUntil = key, item.until
+		}
+	}
+	if makeRoom && len(c.items) == before {
+		delete(c.items, oldest)
+	}
 }

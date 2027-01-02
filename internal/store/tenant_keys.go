@@ -85,6 +85,8 @@ func compositePKTables() []tablePK {
 		{"connector_secrets", []string{"kind", "name", "field"}},
 		{"lesson_usage", []string{"lesson_id", "subject_kind", "subject_id"}},
 		{"outcome_audit", []string{"seq"}},
+		{"discovery_memory", []string{"id"}},
+		{"discovery_traces", []string{"id"}},
 	}
 }
 
@@ -114,6 +116,7 @@ func tenantUniqueIndexes() []uniqueIndex {
 		{"idx_release_freezes_release", "release_freezes", []string{"tenant_id", "release_id"}, "", []string{"tenant_id", "release_id"}},
 		{"idx_wiki_sources_hash", "wiki_sources", []string{"tenant_id", "domain_id", "content_hash"}, "", []string{"tenant_id", "domain_id", "content_hash"}},
 		{"idx_wiki_pages_path", "wiki_pages", []string{"tenant_id", "domain_id", "path"}, "", []string{"tenant_id", "domain_id", "path"}},
+		{"idx_discovery_memory_fp", "discovery_memory", []string{"tenant_id", "domain_id", "scope", "kind", "fingerprint"}, "", []string{"domain_id", "scope", "kind", "fingerprint"}},
 		{"idx_credentials_token_hash", "credentials", []string{"tenant_id", "token_hash"}, "", nil},
 		{"idx_api_tokens_token_hash", "api_tokens", []string{"tenant_id", "token_hash"}, "", nil},
 	}
@@ -204,7 +207,7 @@ func (s *Store) MigrateDownV24() error {
 	}
 	for i := len(compositePKTables()) - 1; i >= 0; i-- {
 		item := compositePKTables()[i]
-		if item.table == "connector_secrets" || item.table == "observation_archive" || item.table == "model_facts" || item.table == "lesson_usage" || item.table == "outcome_audit" {
+		if item.table == "connector_secrets" || item.table == "observation_archive" || item.table == "model_facts" || item.table == "lesson_usage" || item.table == "outcome_audit" || item.table == "discovery_memory" || item.table == "discovery_traces" {
 			continue
 		}
 		exists, err := s.tableExists(item.table)
@@ -526,7 +529,7 @@ func integerKeyColumn(col string) bool {
 
 func (s *Store) rescopeLegacyKeys() error {
 	for _, item := range compositePKTables() {
-		if item.table == "connector_secrets" || item.table == "observation_archive" || item.table == "model_facts" || item.table == "lesson_usage" || item.table == "outcome_audit" {
+		if item.table == "connector_secrets" || item.table == "observation_archive" || item.table == "model_facts" || item.table == "lesson_usage" || item.table == "outcome_audit" || item.table == "discovery_memory" || item.table == "discovery_traces" {
 			continue
 		}
 		exists, err := s.tableExists(item.table)

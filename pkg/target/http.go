@@ -13,11 +13,13 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/internal/obs"
 )
+
+const readbackUnconfigured = "readback unconfigured"
 
 // HTTP is a webhook action target. Send POSTs the approved change. Optional
 // state and lookup URLs let Preview and Settle read proof from the same system.
@@ -34,9 +36,8 @@ type HTTP struct {
 	MaxRetries  int
 	Client      *http.Client
 	Timeout     time.Duration
-	mu          sync.Mutex
-	applied     map[string]SendResult
-	state       map[string]any
+	Egress      egress.Policy
+	cache       *tenantCache
 }
 
 // HTTPConfig constructs an HTTP webhook target.
@@ -52,6 +53,9 @@ type HTTPConfig struct {
 	HMACSecret     string
 	MaxRetries     int
 	TimeoutSeconds float64
+	// Egress overrides the default egress.FromEnv() policy. Tests that talk to
+	// httptest servers should pass LoopbackForTest.
+	Egress *egress.Policy
 }
 
 // NewHTTP validates the webhook URLs and returns a live HTTP target.
@@ -59,26 +63,30 @@ func NewHTTP(cfg HTTPConfig) (*HTTP, error) {
 	if strings.TrimSpace(cfg.Name) == "" {
 		return nil, fmt.Errorf("HTTP action target needs a name")
 	}
-	if err := validateHTTPURL(cfg.URL); err != nil {
+	policy := egress.FromEnv()
+	if cfg.Egress != nil {
+		policy = *cfg.Egress
+	}
+	if err := validateEgressURL(cfg.URL, policy); err != nil {
 		return nil, fmt.Errorf("HTTP action target %s: %w", cfg.Name, err)
 	}
 	if cfg.StateURL != "" {
-		if err := validateHTTPURL(cfg.StateURL); err != nil {
+		if err := validateEgressURL(cfg.StateURL, policy); err != nil {
 			return nil, fmt.Errorf("HTTP action target %s state_url: %w", cfg.Name, err)
 		}
 	}
 	if cfg.LookupURL != "" {
-		if err := validateHTTPURL(cfg.LookupURL); err != nil {
+		if err := validateEgressURL(cfg.LookupURL, policy); err != nil {
 			return nil, fmt.Errorf("HTTP action target %s lookup_url: %w", cfg.Name, err)
 		}
 	}
 	if cfg.UndoURL != "" {
-		if err := validateHTTPURL(cfg.UndoURL); err != nil {
+		if err := validateEgressURL(cfg.UndoURL, policy); err != nil {
 			return nil, fmt.Errorf("HTTP action target %s undo_url: %w", cfg.Name, err)
 		}
 	}
 	if cfg.ReadbackURL != "" {
-		if err := validateHTTPURL(cfg.ReadbackURL); err != nil {
+		if err := validateEgressURL(cfg.ReadbackURL, policy); err != nil {
 			return nil, fmt.Errorf("HTTP action target %s readback_url: %w", cfg.Name, err)
 		}
 	}
@@ -94,8 +102,7 @@ func NewHTTP(cfg HTTPConfig) (*HTTP, error) {
 		N: cfg.Name, URL: cfg.URL, StateURL: cfg.StateURL, LookupURL: cfg.LookupURL,
 		UndoURL: cfg.UndoURL, ReadbackURL: cfg.ReadbackURL,
 		Token: cfg.Token, Headers: cfg.Headers, HMACSecret: cfg.HMACSecret, MaxRetries: retries, Timeout: timeout,
-		Client:  &http.Client{Timeout: timeout},
-		applied: map[string]SendResult{}, state: map[string]any{},
+		Client: targetHTTPClient(policy, timeout), Egress: policy, cache: newTenantCache(),
 	}, nil
 }
 
@@ -115,25 +122,22 @@ func (h *HTTP) Capabilities() Capabilities {
 func (h *HTTP) SupportsUndo() bool { return h.UndoURL != "" }
 
 func (h *HTTP) Verify(key string, expected map[string]any) Readback {
-	url := h.ReadbackURL
-	if url == "" {
-		url = h.StateURL
+	return h.VerifyContext(context.Background(), key, expected)
+}
+
+func (h *HTTP) VerifyContext(ctx context.Context, key string, expected map[string]any) Readback {
+	rawURL := h.ReadbackURL
+	if rawURL == "" {
+		rawURL = h.StateURL
 	}
-	if url == "" {
-		state, err := h.ReadState()
-		if err != nil {
-			return Readback{State: "still_waiting", Note: "target state cannot be read", Err: err.Error()}
-		}
-		if contentMatches(state, expected) {
-			return Readback{State: "matched", Observed: state, Note: "cached state matches the delivered change"}
-		}
-		return Readback{State: "still_waiting", Observed: state, Note: "no readback endpoint is configured"}
+	if rawURL == "" {
+		return Readback{State: "still_waiting", Note: readbackUnconfigured}
 	}
-	parsed, err := urlpkgParse(url, key)
+	parsed, err := urlpkgParse(rawURL, key)
 	if err != nil {
 		return Readback{State: "still_waiting", Err: err.Error()}
 	}
-	req, err := http.NewRequest(http.MethodGet, parsed, nil)
+	req, err := http.NewRequestWithContext(ctxOrBackground(ctx), http.MethodGet, parsed, nil)
 	if err != nil {
 		return Readback{State: "still_waiting", Err: err.Error()}
 	}
@@ -164,11 +168,15 @@ func (h *HTTP) Verify(key string, expected map[string]any) Readback {
 }
 
 func (h *HTTP) Undo(key string, content, prior map[string]any) SendResult {
+	return h.UndoContext(context.Background(), key, content, prior)
+}
+
+func (h *HTTP) UndoContext(ctx context.Context, key string, content, prior map[string]any) SendResult {
 	if h.UndoURL == "" {
 		return SendResult{Applied: Bool(false), Proof: "target does not support undo"}
 	}
 	body, _ := json.Marshal(map[string]any{"key": key, "content": content, "prior_state": prior})
-	raw, status, err := h.postJSON(context.Background(), h.UndoURL, key+"-undo", body)
+	raw, status, err := h.postJSON(ctx, h.UndoURL, key+"-undo", body)
 	if err != nil {
 		return SendResult{Proof: "reply lost: " + err.Error(), LostReply: true}
 	}
@@ -177,16 +185,7 @@ func (h *HTTP) Undo(key string, content, prior map[string]any) SendResult {
 	}
 	result := parseSendResult(raw, status)
 	if result.Applied != nil && *result.Applied {
-		h.mu.Lock()
-		delete(h.applied, key)
-		if prior != nil {
-			h.state = cloneMap(prior)
-		} else {
-			for k := range content {
-				delete(h.state, k)
-			}
-		}
-		h.mu.Unlock()
+		h.cache.forgetApplied(tenantFrom(ctx), key)
 	}
 	return result
 }
@@ -209,12 +208,14 @@ func contentMatches(observed, expected map[string]any) bool {
 }
 
 func (h *HTTP) ReadState() (map[string]any, error) {
+	return h.ReadStateContext(context.Background())
+}
+
+func (h *HTTP) ReadStateContext(ctx context.Context) (map[string]any, error) {
 	if h.StateURL == "" {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		return cloneMap(h.state), nil
+		return nil, fmt.Errorf("target state URL is not configured")
 	}
-	req, err := http.NewRequest(http.MethodGet, h.StateURL, nil)
+	req, err := http.NewRequestWithContext(ctxOrBackground(ctx), http.MethodGet, h.StateURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -233,9 +234,6 @@ func (h *HTTP) ReadState() (map[string]any, error) {
 	if err := json.Unmarshal(raw, &state); err != nil {
 		return nil, fmt.Errorf("target state is not a JSON object")
 	}
-	h.mu.Lock()
-	h.state = cloneMap(state)
-	h.mu.Unlock()
 	return state, nil
 }
 
@@ -250,12 +248,10 @@ func (h *HTTP) SendContext(ctx context.Context, key string, content, reliedOn ma
 	ctx, span := obs.Start(ctx, "target.send")
 	span.Set("target.name", h.N)
 	defer span.End()
-	h.mu.Lock()
-	if prev, ok := h.applied[key]; ok {
-		h.mu.Unlock()
+	tenant := tenantFrom(ctx)
+	if prev, ok := h.cache.lookupApplied(tenant, key); ok {
 		return prev
 	}
-	h.mu.Unlock()
 
 	body, _ := json.Marshal(map[string]any{"key": key, "content": content, "relied_on": reliedOn})
 	raw, status, err := h.postJSON(ctx, h.URL, key, body)
@@ -267,21 +263,19 @@ func (h *HTTP) SendContext(ctx context.Context, key string, content, reliedOn ma
 	}
 	result := parseSendResult(raw, status)
 	if result.Applied != nil && *result.Applied {
-		h.mu.Lock()
-		h.applied[key] = result
-		for k, v := range content {
-			h.state[k] = v
-		}
-		h.mu.Unlock()
+		h.cache.rememberApplied(tenant, key, result)
 	}
 	return result
 }
 
 func (h *HTTP) Lookup(key string) *SendResult {
+	return h.LookupContext(context.Background(), key)
+}
+
+func (h *HTTP) LookupContext(ctx context.Context, key string) *SendResult {
+	tenant := tenantFrom(ctx)
 	if h.LookupURL == "" {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		if prev, ok := h.applied[key]; ok {
+		if prev, ok := h.cache.lookupApplied(tenant, key); ok {
 			copied := prev
 			return &copied
 		}
@@ -295,7 +289,7 @@ func (h *HTTP) Lookup(key string) *SendResult {
 		parsed.RawQuery = q.Encode()
 		lookup = parsed.String()
 	}
-	req, err := http.NewRequest(http.MethodGet, lookup, nil)
+	req, err := http.NewRequestWithContext(ctxOrBackground(ctx), http.MethodGet, lookup, nil)
 	if err != nil {
 		return &SendResult{Proof: "not found"}
 	}
@@ -317,13 +311,14 @@ func (h *HTTP) Lookup(key string) *SendResult {
 }
 
 func (h *HTTP) Remembers(key string) bool {
-	h.mu.Lock()
-	_, ok := h.applied[key]
-	h.mu.Unlock()
-	if ok {
+	return h.RemembersContext(context.Background(), key)
+}
+
+func (h *HTTP) RemembersContext(ctx context.Context, key string) bool {
+	if _, ok := h.cache.lookupApplied(tenantFrom(ctx), key); ok {
 		return true
 	}
-	found := h.Lookup(key)
+	found := h.LookupContext(ctx, key)
 	return found != nil && found.Applied != nil && *found.Applied
 }
 
@@ -425,7 +420,32 @@ func (h *HTTP) client() *http.Client {
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
-	return &http.Client{Timeout: timeout}
+	policy := h.Egress
+	if policy.AllowHosts == nil && !policy.AllowPrivate {
+		policy = egress.FromEnv()
+	}
+	return targetHTTPClient(policy, timeout)
+}
+
+func targetHTTPClient(policy egress.Policy, timeout time.Duration) *http.Client {
+	client := policy.Client(timeout)
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := policy.CheckRedirect(req, via); err != nil {
+			return err
+		}
+		if len(via) > 0 && !sameTargetOrigin(via[0].URL, req.URL) {
+			return fmt.Errorf("action target refused a redirect to another origin")
+		}
+		return nil
+	}
+	return client
+}
+
+func sameTargetOrigin(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
 }
 
 func parseSendResult(raw []byte, status int) SendResult {
@@ -475,10 +495,28 @@ func validateHTTPURL(raw string) error {
 	return nil
 }
 
+func validateEgressURL(raw string, policy egress.Policy) error {
+	if err := validateHTTPURL(raw); err != nil {
+		return err
+	}
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return fmt.Errorf("invalid URL")
+	}
+	return policy.ValidateURL(parsed)
+}
+
 func cloneMap(in map[string]any) map[string]any {
 	out := map[string]any{}
 	for k, v := range in {
 		out[k] = v
 	}
 	return out
+}
+
+func ctxOrBackground(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
 }

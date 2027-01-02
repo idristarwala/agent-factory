@@ -222,6 +222,7 @@ func (r *Runner) LoopTools(d model.Domain, rt *CapabilityRuntime) ([]RegisteredT
 	if forecastToolsEnabled(d) {
 		tools = append(tools, r.host.DomainForecastTools(d)...)
 	}
+	tools = append(tools, r.host.InvestigationBuiltinTools(d)...)
 	tools = append(tools, r.host.WebSearchTools(d)...)
 	return tools, nil
 }
@@ -655,7 +656,7 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 			return
 		}
 		// A secret in the result must not hide an injection in the same result.
-		guarded, verdict := r.ApplyToolResultGuardrail(context.Background(), c, d, call.Function.Name, trace.Result)
+		guarded, verdict := r.ApplyToolResultGuardrail(ctx, c, d, call.Function.Name, trace.Result)
 		switch {
 		case verdict.Triggered:
 			trace.Result = guarded
@@ -749,6 +750,16 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 		}
 		trace.DurationMS = time.Since(started).Milliseconds()
 		trace.Result = map[string]any{"deferred": true, "kind": kind, "reason": args["reason"], "prompt": args["prompt"]}
+		return trace
+	}
+	if result, handled, err := r.host.HandleInvestigationTool(ctx, c, d, call.Function.Name, args); handled {
+		trace.DurationMS = time.Since(started).Milliseconds()
+		if err != nil {
+			trace.IsError = true
+			trace.Result = err.Error()
+			return trace
+		}
+		trace.Result = result
 		return trace
 	}
 	if result, handled, err := r.host.HandlePatternTool(call.Function.Name, args); handled {
@@ -888,7 +899,7 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 		return trace
 	}
 	if tool.Client == nil {
-		raw, err := r.host.CallAddonHTTPTool(d, tool.Name, args)
+		raw, err := r.host.CallAddonHTTPTool(ctx, d, tool.Name, args)
 		trace.DurationMS = time.Since(started).Milliseconds()
 		if err != nil {
 			trace.IsError = true
@@ -898,13 +909,13 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 		trace.Result = redact.Value(raw)
 		return trace
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), toolTimeout(d, r.host.LoadedDomain(d.ID)))
+	callCtx, cancel := context.WithTimeout(ctx, toolTimeout(d, r.host.LoadedDomain(d.ID)))
 	defer cancel()
 	callName := tool.OriginalName
 	if callName == "" {
 		callName = tool.Name
 	}
-	raw, err := tool.Client.CallTool(ctx, callName, args)
+	raw, err := tool.Client.CallTool(callCtx, callName, args)
 	trace.DurationMS = time.Since(started).Milliseconds()
 	if err != nil {
 		trace.IsError = true

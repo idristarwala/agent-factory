@@ -2,7 +2,7 @@
 
 > An open source platform for running AI agents on operational work. Agents propose answers, code checks them, and people control what changes. Corrections in plain language become tested rules. It ships as one Go binary with a CLI, an HTTP API, workers, and a web UI.
 
-A domain is a folder of files that describes one kind of work. The worker model proposes, the steward interprets feedback, and the judge comments on rule tests. Goal builds and improvements live in `internal/steward`. Evidence is `present`, `absent`, `unknown`, or `failed`. SQLite is the default store, and PostgreSQL supports several nodes. Both isolate tenants and migrate schema versions in place.
+A domain is a folder of files that describes one kind of work. The worker model proposes, the steward interprets feedback, and the judge comments on rule tests. Goal builds and improvements live in `internal/steward`. Evidence is `present`, `absent`, `unknown`, or `failed`. SQLite is the default store, and PostgreSQL supports several nodes. Both isolate tenants and migrate schema versions in place. A browser session keeps the tenant and scopes of the token that created it. Live writes use the store tenant; a JSON body `tenant_id` cannot retarget another tenant.
 
 ## Use
 
@@ -11,13 +11,13 @@ A domain is a folder of files that describes one kind of work. The worker model 
 - [Configuration](docs/configuration.md): providers, storage, workers, and environment variables
 - [CLI reference](docs/cli.md): every command
 - [HTTP API](docs/api.md): every route. OpenAPI 3.1 is at `GET /api/v1/openapi.json`
-- [Security](docs/security.md): authentication, permissions, network rules, and secrets
+- [Security](docs/security.md): authentication, permissions, network rules, secrets, personal-data masking, and discovery prompt fencing
 
 ## Build
 
 - [Domain authoring](docs/DOMAIN_AUTHORING.md): every file and field in a domain
 - [Customizing](docs/CUSTOMIZING.md): action targets, custom sources, and the web UI. Hashed UI bundles are built, not committed.
-- [Patterns and forecasting](docs/patterns-and-forecasting.md): investigations and forecasting tools. Detectors, profiling, and the discovery loop live in `internal/discovery`.
+- [Patterns and forecasting](docs/patterns-and-forecasting.md): investigations and forecasting tools. Swarm discovery keeps holdout sealed until search ends. Detectors, profiling, and the discovery loop live in `internal/discovery`. Discovery runs enforce cost and token caps and keep cross-run memory of verified findings. Investigations load typed named tables through `internal/source` and can join those tables in SQL. Open-ended investigation tools live in `internal/investigate`.
 - [Examples](examples/README.md): starter domains, including exception sensing
 - [Exception-sensing evaluation](docs/benchmarks/exception-sensing.md): offline eval, datasets, licenses, and derived labels
 
@@ -31,7 +31,7 @@ A domain is a folder of files that describes one kind of work. The worker model 
 ## Contribute
 
 - [AGENTS.md](AGENTS.md): rules for coding agents, including topic file names and coverage floors
-- [CONTRIBUTING.md](CONTRIBUTING.md): build, test, and pull requests
+- [CONTRIBUTING.md](CONTRIBUTING.md): build, test, `make precheck`, and pull requests
 - [Releasing](docs/RELEASING.md): release steps
 
 ## Optional

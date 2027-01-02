@@ -26,6 +26,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/quickstart"
 	"github.com/idristarwala/agent-factory/internal/reports"
+	"github.com/idristarwala/agent-factory/internal/source"
 	"github.com/idristarwala/agent-factory/internal/store"
 	"github.com/idristarwala/agent-factory/internal/webui"
 	"github.com/idristarwala/agent-factory/internal/worker"
@@ -397,7 +398,7 @@ func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTar
 		schedWG = f.StartScheduler(stopSched)
 	}
 	stopRetain := make(chan struct{})
-	go runRetentionLoop(f.Store, stopRetain)
+	retainWG := startRetention(f.Store, stopRetain)
 	token, issued, err := f.BootstrapAuth()
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -406,6 +407,7 @@ func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTar
 		if schedWG != nil {
 			schedWG.Wait()
 		}
+		retainWG.Wait()
 		if pool != nil {
 			pool.Stop()
 		}
@@ -429,43 +431,17 @@ func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTar
 		if err != nil && err != http.ErrServerClosed {
 			slog.Error("http serve failed", "err", err)
 			fmt.Fprintln(stderr, err)
-			shutdownRuntime(srv, stopSched, stopRetain, schedWG, pool, f)
+			shutdownRuntime(srv, stopSched, stopRetain, schedWG, retainWG, pool, f)
 			return 1
 		}
 	case <-sigCtx.Done():
 		slog.Info("shutting down", "signal", "interrupt")
 	}
-	shutdownRuntime(srv, stopSched, stopRetain, schedWG, pool, f)
+	shutdownRuntime(srv, stopSched, stopRetain, schedWG, retainWG, pool, f)
 	return 0
 }
 
-func runRetentionLoop(st *store.Store, stop <-chan struct{}) {
-	ticker := time.NewTicker(time.Hour)
-	defer ticker.Stop()
-	holder := fmt.Sprintf("retain-%d", os.Getpid())
-	fence := fmt.Sprintf("retain-%d-%d", os.Getpid(), time.Now().UnixNano())
-	defer func() { _ = st.ReleaseLease("retention", holder, fence) }()
-	for {
-		select {
-		case <-stop:
-			return
-		case <-ticker.C:
-			_, held, err := st.AcquireLease("retention", holder, fence, 2*time.Minute, time.Now().UTC())
-			if err != nil {
-				slog.Error("retention lease failed", "err", err)
-				continue
-			}
-			if !held {
-				continue
-			}
-			if _, err := st.Retain(store.RetentionFromEnv(), time.Now().UTC()); err != nil {
-				slog.Error("retention failed", "err", err)
-			}
-		}
-	}
-}
-
-func shutdownRuntime(srv *http.Server, stopSched, stopRetain chan struct{}, schedWG interface{ Wait() }, pool *worker.Pool, f *engine.Factory) {
+func shutdownRuntime(srv *http.Server, stopSched, stopRetain chan struct{}, schedWG, retainWG interface{ Wait() }, pool *worker.Pool, f *engine.Factory) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
@@ -475,6 +451,9 @@ func shutdownRuntime(srv *http.Server, stopSched, stopRetain chan struct{}, sche
 	close(stopRetain)
 	if schedWG != nil {
 		schedWG.Wait()
+	}
+	if retainWG != nil {
+		retainWG.Wait()
 	}
 	if pool != nil {
 		pool.Stop()
@@ -867,7 +846,7 @@ func runInvestigate(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	domainID := fs.String("domain", "", "domain id")
 	question := fs.String("question", "", "dataset discovery question")
-	recordsPath := fs.String("records", "", "JSON array of records")
+	recordsPath := fs.String("records", "", "JSON, JSONL, or CSV records, or comma-separated table files")
 	measure := fs.String("measure", "", "target measure field")
 	groupBy := fs.String("group-by", "", "comma-separated group fields")
 	wait := fs.Bool("wait", true, "wait for the investigation to finish")
@@ -880,15 +859,13 @@ func runInvestigate(args []string, stdout, stderr io.Writer) int {
 	}
 	var records []map[string]any
 	if *recordsPath != "" {
-		raw, err := os.ReadFile(*recordsPath)
+		paths := strings.Split(*recordsPath, ",")
+		loaded, err := source.LoadTableFiles(paths)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
-		if err := json.Unmarshal(raw, &records); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
+		records = loaded
 	}
 	f, code := openFactory(stderr)
 	if f == nil {
@@ -1428,8 +1405,16 @@ func runProveIt(args []string, stdout, stderr io.Writer) int {
 		domainID := fs.String("domain", "pattern-discovery", "domain id")
 		recordsPath := fs.String("records", "", "JSON records for discovery")
 		holdoutPath := fs.String("holdout", "", "JSON records for holdout")
+		seed := fs.Int64("seed", 0, "sampling seed for a reproducible discovery run")
+		temperature := fs.Float64("temperature", -1, "sampling temperature; omitted when negative")
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
+		}
+		if *seed != 0 {
+			_ = os.Setenv("AGENT_FACTORY_DISCOVERY_SEED", fmt.Sprintf("%d", *seed))
+		}
+		if *temperature >= 0 {
+			_ = os.Setenv("AGENT_FACTORY_DISCOVERY_TEMPERATURE", fmt.Sprintf("%g", *temperature))
 		}
 		discovery, err := readJSONMaps(*recordsPath)
 		if err != nil {

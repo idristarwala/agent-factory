@@ -15,12 +15,39 @@ import (
 // Local is the default SQLite/PostgreSQL Durable Streams backend.
 type Local struct {
 	Store *store.Store
-	mu    sync.Mutex
+	mu    *sync.Mutex
 	subs  map[string][]chan struct{}
 }
 
 func NewLocal(st *store.Store) *Local {
-	return &Local{Store: st, subs: map[string][]chan struct{}{}}
+	return &Local{Store: st, mu: &sync.Mutex{}, subs: map[string][]chan struct{}{}}
+}
+
+// For returns a view whose store is scoped to ctx. Subscriber maps stay shared
+// and are keyed by tenant and stream id.
+func (l *Local) For(ctx context.Context) *Local {
+	if l == nil {
+		return nil
+	}
+	clone := *l
+	if l.Store != nil {
+		clone.Store = l.Store.For(ctx)
+	}
+	if clone.mu == nil {
+		clone.mu = &sync.Mutex{}
+	}
+	if clone.subs == nil {
+		clone.subs = map[string][]chan struct{}{}
+	}
+	return &clone
+}
+
+func (l *Local) subKey(id string) string {
+	tenant := ""
+	if l != nil && l.Store != nil {
+		tenant = l.Store.CurrentTenant()
+	}
+	return tenant + "\x1f" + id
 }
 
 func (l *Local) Create(_ context.Context, id, contentType string, closed bool, body []byte) (model.DurableStream, bool, error) {
@@ -112,9 +139,26 @@ func (l *Local) Read(_ context.Context, id, offset string, limit int) (ReadResul
 	}, nil
 }
 
+// Wait returns the messages after offset, or an empty page once timeout passes.
+// It subscribes before the first read, so an append between a read and the wait
+// still wakes it. "now" is fixed before that, so an append during the subscribe
+// counts as new.
 func (l *Local) Wait(ctx context.Context, id, offset string, timeout time.Duration) (ReadResult, error) {
-	deadline := time.Now().Add(timeout)
-	for {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	offset, err := l.resolveNow(ctx, id, offset)
+	if err != nil {
+		return ReadResult{}, err
+	}
+	wake, cancel := l.Subscribe(id)
+	defer cancel()
+	var poll <-chan time.Time
+	if l.Store == nil || l.Store.Dialect() != store.Postgres {
+		ticker := time.NewTicker(150 * time.Millisecond)
+		defer ticker.Stop()
+		poll = ticker.C
+	}
+	for expired := false; ; {
 		got, err := l.Read(ctx, id, offset, 1000)
 		if err != nil {
 			return ReadResult{}, err
@@ -122,77 +166,33 @@ func (l *Local) Wait(ctx context.Context, id, offset string, timeout time.Durati
 		if len(got.Messages) > 0 || got.Closed {
 			return got, nil
 		}
-		remain := time.Until(deadline)
-		if remain <= 0 {
+		if expired {
 			got.UpToDate = true
 			return got, nil
-		}
-		ch, cancel := l.Subscribe(id)
-		var peer <-chan store.NotifyPayload
-		var peerCancel func()
-		if l.Store != nil {
-			peer, peerCancel = l.Store.SubscribeNotify("stream")
-		}
-		timer := time.NewTimer(remain)
-		var poll *time.Ticker
-		var pollC <-chan time.Time
-		if l.Store == nil || l.Store.Dialect() != store.Postgres {
-			poll = time.NewTicker(150 * time.Millisecond)
-			pollC = poll.C
 		}
 		select {
 		case <-ctx.Done():
-			cancel()
-			if peerCancel != nil {
-				peerCancel()
-			}
-			timer.Stop()
-			if poll != nil {
-				poll.Stop()
-			}
 			return ReadResult{}, ctx.Err()
-		case <-ch:
-			cancel()
-			if peerCancel != nil {
-				peerCancel()
-			}
-			timer.Stop()
-			if poll != nil {
-				poll.Stop()
-			}
-		case payload := <-peer:
-			cancel()
-			if peerCancel != nil {
-				peerCancel()
-			}
-			timer.Stop()
-			if poll != nil {
-				poll.Stop()
-			}
-			if payload.ID != "" && payload.ID != id {
-				continue
-			}
-		case <-pollC:
-			cancel()
-			if peerCancel != nil {
-				peerCancel()
-			}
-			timer.Stop()
-			if poll != nil {
-				poll.Stop()
-			}
+		case <-wake:
+		case <-poll:
 		case <-timer.C:
-			cancel()
-			if peerCancel != nil {
-				peerCancel()
-			}
-			if poll != nil {
-				poll.Stop()
-			}
-			got.UpToDate = true
-			return got, nil
+			expired = true
 		}
 	}
+}
+
+// resolveNow turns "now" into the offset of the current last message. Reading
+// "now" again after an append would skip the message that was appended.
+func (l *Local) resolveNow(ctx context.Context, id, offset string) (string, error) {
+	kind, _, err := store.ParseStreamOffset(offset)
+	if err != nil || kind != "now" {
+		return offset, err
+	}
+	stream, err := l.Head(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	return store.FormatStreamOffset(stream.NextSeq - 1), nil
 }
 
 func (l *Local) CloseStream(_ context.Context, id string) error {
@@ -206,7 +206,8 @@ func (l *Local) CloseStream(_ context.Context, id string) error {
 func (l *Local) Subscribe(id string) (<-chan struct{}, func()) {
 	ch := make(chan struct{}, 1)
 	l.mu.Lock()
-	l.subs[id] = append(l.subs[id], ch)
+	key := l.subKey(id)
+	l.subs[key] = append(l.subs[key], ch)
 	l.mu.Unlock()
 	stop := make(chan struct{})
 	if l.Store != nil {
@@ -224,6 +225,9 @@ func (l *Local) Subscribe(id string) (<-chan struct{}, func()) {
 					if payload.ID != "" && payload.ID != id {
 						continue
 					}
+					if l.Store != nil && payload.Tenant != l.Store.CurrentTenant() {
+						continue
+					}
 					select {
 					case ch <- struct{}{}:
 					default:
@@ -236,7 +240,8 @@ func (l *Local) Subscribe(id string) (<-chan struct{}, func()) {
 		close(stop)
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		cur := l.subs[id]
+		key := l.subKey(id)
+		cur := l.subs[key]
 		out := cur[:0]
 		for _, item := range cur {
 			if item != ch {
@@ -244,9 +249,9 @@ func (l *Local) Subscribe(id string) (<-chan struct{}, func()) {
 			}
 		}
 		if len(out) == 0 {
-			delete(l.subs, id)
+			delete(l.subs, key)
 		} else {
-			l.subs[id] = out
+			l.subs[key] = out
 		}
 	}
 	return ch, cancel
@@ -255,7 +260,7 @@ func (l *Local) Subscribe(id string) (<-chan struct{}, func()) {
 func (l *Local) notify(id string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for _, ch := range l.subs[id] {
+	for _, ch := range l.subs[l.subKey(id)] {
 		select {
 		case ch <- struct{}{}:
 		default:

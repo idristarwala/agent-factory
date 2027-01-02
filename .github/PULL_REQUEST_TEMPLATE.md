@@ -18,15 +18,21 @@ Closes #
 
 Tick only what you ran on the latest commit. Next to anything unticked, say why.
 
+- [ ] `make precheck` or `bash scripts/precheck.sh`
 - [ ] `go vet ./...`
 - [ ] `go test -race ./...`
 - [ ] `cd web && npm ci && npm run typecheck && npm run build`
 - [ ] `./agent-factory quickstart`
 - [ ] `python3 scripts/check_agent_docs.py`
 
+## Precheck summary
+
+<!-- Paste the summary printed by `make precheck`. -->
+
 ## Before asking for review
 
 - [ ] No other open pull request changes the same files, or the overlap is explained above
+- [ ] `make precheck` summary pasted above
 - [ ] Up to date with `main`, and CI is green
 - [ ] `Ready for review: <full sha>` commented, and the other agent named as reviewer
 - [ ] No release notes or status text added to `CLAUDE.md`, `GEMINI.md`, or other pointer files

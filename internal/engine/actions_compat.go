@@ -51,7 +51,11 @@ func (h factoryActionsHost) SetCondition(c model.Case, cond model.CaseCondition,
 	return h.f.setCondition(c, cond, reason)
 }
 func (h factoryActionsHost) CallContext(caseID string) context.Context {
-	return h.f.callContext(caseID)
+	ctx := h.f.callContext(caseID)
+	if h.f != nil && h.f.Store != nil {
+		ctx = store.WithTenant(ctx, h.f.Store.CurrentTenant())
+	}
+	return ctx
 }
 func (h factoryActionsHost) LatestProposal(caseID string) (model.Proposal, error) {
 	return h.f.latestProposal(caseID)

@@ -107,7 +107,11 @@ func (d *Declarative) lookupSQL(spec Spec, req Request) Lookup {
 	if dsn == "" {
 		return unknownLookup(spec.Name, provenance)
 	}
-	if err := ReadOnlySQL(spec.Query); err != nil {
+	if sqlDriver(dsn) == "pgx" {
+		if err := ReadOnlySQLPostgres(spec.Query); err != nil {
+			return failedLookup(spec.Name, provenance)
+		}
+	} else if err := ReadOnlySQL(spec.Query); err != nil {
 		return failedLookup(spec.Name, provenance)
 	}
 	db, err := d.db(spec.DSNEnv, dsn)
@@ -125,6 +129,7 @@ func (d *Declarative) lookupSQL(spec Spec, req Request) Lookup {
 	page, err := QuerySQL(context.Background(), db, spec.Query, args, SQLReadOptions{
 		Timeout: timeout, PageSize: spec.PageSize, MaxRows: spec.MaxRows, MaxBytes: spec.MaxBytes,
 		Cursor: spec.Cursor, CursorKeys: spec.CursorKeys, OrderBy: spec.OrderBy, Paginate: spec.Cursor != "",
+		Dialect: sqlDriver(dsn),
 	})
 	if err != nil {
 		return failedLookup(spec.Name, provenance)
