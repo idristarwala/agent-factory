@@ -70,8 +70,8 @@ type SwarmBuild struct {
 	AnswerChecks []AnswerCheck `json:"answer_checks,omitempty"`
 	// AnswersNote says why past answers were used as given although many looked wrong.
 	AnswersNote string `json:"answers_note,omitempty"`
-	// AsGiven is the result's score against the held-back answers as they were
-	// before this build's last checks. It is empty when those changed nothing.
+	// AsGiven is set only on older builds, whose checks could change held-back
+	// answers: the score against those answers as they were given.
 	AsGiven *SwarmScore `json:"as_given,omitempty"`
 	// Rules were supplied with the goal or are already on for the domain.
 	Rules      []RuleRef `json:"rules,omitempty"`

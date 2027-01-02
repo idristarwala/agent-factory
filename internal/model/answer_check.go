@@ -9,6 +9,9 @@ const (
 	AnswerUnsettled = "unsettled"
 	// AnswerSettled means a person chose the answer. Agents do not check it again.
 	AnswerSettled = "settled"
+	// AnswerSuspected means the evidence seems to contradict a held-back answer.
+	// It still grades as it was given, because agents may not change their own test.
+	AnswerSuspected = "suspected"
 )
 
 // AnswerCheck records a past answer that the case's own evidence seems to
@@ -24,12 +27,15 @@ type AnswerCheck struct {
 	Status    string `json:"status"`
 	Reason    string `json:"reason,omitempty"`
 	// Answer is the one in use. It is empty while the case is left out.
-	Answer    any    `json:"answer,omitempty"`
+	Answer any `json:"answer,omitempty"`
+	// HeldOut marks a check of a held-back answer. It is advice for a person: the
+	// answer keeps grading as it was given until one settles it.
+	HeldOut   bool   `json:"held_out,omitempty"`
 	DecidedBy string `json:"decided_by,omitempty"`
 	DecidedAt string `json:"decided_at,omitempty"`
 }
 
 // LeftOut says whether the case may neither teach nor score.
 func (c AnswerCheck) LeftOut() bool {
-	return c.Status == AnswerWaiting || c.Status == AnswerUnsettled
+	return !c.HeldOut && (c.Status == AnswerWaiting || c.Status == AnswerUnsettled)
 }

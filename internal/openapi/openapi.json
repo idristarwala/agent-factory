@@ -269,6 +269,9 @@
           "decided_by": {
             "type": "string"
           },
+          "held_out": {
+            "type": "boolean"
+          },
           "input": {
             "additionalProperties": {
               "description": "JSON value"
@@ -4002,6 +4005,9 @@
                 "decided_by": {
                   "type": "string"
                 },
+                "held_out": {
+                  "type": "boolean"
+                },
                 "input": {
                   "additionalProperties": {
                     "description": "JSON value"
@@ -4356,6 +4362,14 @@
             "description": "USD the build and the new domain may spend. Omitted uses AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD, or 25.",
             "exclusiveMinimum": 0,
             "type": "number"
+          },
+          "split_by": {
+            "description": "Field, such as store_id, whose values may not be both in practice and among the held-back cases.",
+            "type": "string"
+          },
+          "time_field": {
+            "description": "Field that says when a past case happened. Practice is then the past, and the newest cases are held back. Omitted tries the usual names, such as timestamp and date.",
+            "type": "string"
           },
           "unlimited_spending": {
             "description": "Have no spending limit. Send it without spending_limit. The token limit still applies.",

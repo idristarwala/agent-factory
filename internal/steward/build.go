@@ -78,6 +78,12 @@ type BuildSwarmInput struct {
 	// MinSkill is how much lower a numeric design's error must be than repeating
 	// today's value. Zero means the default of 10%. A negative value is refused.
 	MinSkill float64
+	// TimeField names the field that says when a past case happened. Without it
+	// the usual names, such as timestamp and date, are tried.
+	TimeField string
+	// SplitBy names a field, such as store_id, whose values may not be both in
+	// practice and among the held-back cases.
+	SplitBy string
 }
 
 // answerRetries are the pauses before a past case that got no answer is tried again.
@@ -159,8 +165,13 @@ func (b *Builder) prepareBuild(in BuildSwarmInput) (*run, error) {
 	if err != nil {
 		return nil, b.host.Refuse("BuildSwarm", err.Error())
 	}
-	practice, heldOut := splitPastCases(in.Cases)
-	run := &run{host: b.host, steward: steward, in: in, practice: practice, heldOut: heldOut, unseen: HideCases(practice, nil, 0), maySpend: in.limitUSD(), answers: answers, fields: fields}
+	rule := in.splitRule()
+	if err := rule.check(in.Cases); err != nil {
+		return nil, b.host.Refuse("BuildSwarm", err.Error())
+	}
+	sides := split{}.add(in.Cases, rule)
+	practice, heldOut := sides.practice, sides.heldOut
+	run := &run{host: b.host, steward: steward, in: in, practice: practice, heldOut: heldOut, aside: sides.aside, unseen: hideCases(practice, nil, 0, rule), maySpend: in.limitUSD(), answers: answers, fields: fields}
 	run.build = model.SwarmBuild{
 		ID: ids.New("build"), Kind: "build", Goal: in.Goal, Status: model.SwarmBuildRunning, CreatedBy: in.ActorID, CreatedAt: b.host.NowISO(),
 		PracticeCases: len(practice), HeldOutCases: len(heldOut), Agents: []model.SpecialistTemplate{}, Rounds: []model.SwarmBuildRound{},
@@ -298,13 +309,15 @@ type run struct {
 	steward           providers.Provider
 	in                BuildSwarmInput
 	practice, heldOut []Case
-	answers           []string
-	fields            []model.AnswerField
-	build             model.SwarmBuild
-	best              *domains.Domain
-	bestDraft         Draft
-	bestScore         PracticeScore
-	seen              []string
+	// aside are past cases that would leak on either side.
+	aside     []Case
+	answers   []string
+	fields    []model.AnswerField
+	build     model.SwarmBuild
+	best      *domains.Domain
+	bestDraft Draft
+	bestScore PracticeScore
+	seen      []string
 	// trial is the part of practice that every design is tried on.
 	trial []Case
 	// unseen marks the practice cases the steward is not shown, by position.
@@ -688,30 +701,21 @@ func (r *run) examine(ctx context.Context) {
 	if len(r.bestDraft.Agents) > 0 {
 		r.build.Team = &team
 	}
-	before, known := map[*model.SwarmScore]model.SwarmScore{&single: single, &team: team}, len(r.checks)
 	if answered(r.build.Single, r.build.Team, r.build.Previous) == nil {
-		r.checkAnswers(ctx, 0, graded{heldOut, []*model.SwarmScore{r.build.Single, r.build.Team, r.build.Previous}})
+		r.checkAnswers(ctx, 0, graded{cases: heldOut, scores: []*model.SwarmScore{r.build.Single, r.build.Team, r.build.Previous}, heldOut: true})
 	}
 	if r.stopWhy(ctx) != "" || answered(r.build.Single, r.build.Team, r.build.Previous) != nil {
 		return
 	}
-	result := r.build.Single
 	if r.build.Team != nil {
-		if r.build.TeamKept = r.build.TeamRequired || team.Better(single); r.build.TeamKept {
-			result = r.build.Team
-		}
-	}
-	if len(r.checks) > known {
-		asGiven := before[result]
-		asGiven.Misses = nil
-		r.build.AsGiven = &asGiven
+		r.build.TeamKept = r.build.TeamRequired || team.Better(single)
 	}
 	r.heldOutCompared = true
 }
 
 // discardHeldOutScores drops a held-back result that did not finish.
 func (r *run) discardHeldOutScores() {
-	r.build.Single, r.build.Team, r.build.Previous, r.build.AsGiven = nil, nil, nil, nil
+	r.build.Single, r.build.Team, r.build.Previous = nil, nil, nil
 	r.heldOutCompared = false
 }
 
@@ -797,6 +801,8 @@ func (r *run) adopt() error {
 		return err
 	}
 	r.build.AnswerChecks = append([]model.AnswerCheck{}, r.checks...)
+	// The summary names the baseline, which judging works out.
+	unmet := r.judge()
 	r.build.Reason = buildSummary(r.build)
 	if r.untestedWhy != "" {
 		r.build.Reason = untestedSummary(r.build) + ", because " + r.untestedWhy
@@ -806,7 +812,12 @@ func (r *run) adopt() error {
 	if d.WebSearch.Enabled {
 		r.build.Reason += "; its agents can search the web, which was off while past cases were tried"
 	}
-	r.judge()
+	if len(r.aside) > 0 {
+		r.build.Reason += fmt.Sprintf("; %d past cases were set aside, because on either side they would give answers away", len(r.aside))
+	}
+	if unmet != "" {
+		r.build.Reason = "the goal is not met yet, because " + unmet + ": " + r.build.Reason
+	}
 	if r.build.Previous != nil {
 		r.build.Reason += "; the previous design got " + r.build.Previous.Tally()
 	}
@@ -817,11 +828,12 @@ func (r *run) adopt() error {
 		r.build.Reason += PracticeGap(r.bestScore.all(), *result)
 	}
 	r.build.Reason += answersSummary(r.build)
-	record := Design{DomainID: d.ID, Input: r.in, Practice: r.practice, HeldOut: r.heldOut, Unseen: r.unseen, Draft: r.bestDraft, TeamKept: r.build.TeamKept, SeenCases: r.seen, TeamRules: teamRules, Checks: r.checks, RulesCheckedAt: r.current.RulesCheckedAt, WebSearchAdopted: d.WebSearch.Enabled, OwnerWebSearch: r.in.webSearch, UpdatedAt: r.host.NowISO()}
+	record := Design{DomainID: d.ID, Input: r.in, Practice: r.practice, HeldOut: r.heldOut, Aside: r.aside, Retired: r.current.Retired, HoldoutUses: r.current.HoldoutUses, Unseen: r.unseen, Draft: r.bestDraft, TeamKept: r.build.TeamKept, SeenCases: r.seen, TeamRules: teamRules, Checks: r.checks, RulesCheckedAt: r.current.RulesCheckedAt, WebSearchAdopted: d.WebSearch.Enabled, OwnerWebSearch: r.in.webSearch, UpdatedAt: r.host.NowISO()}
 	record.Input.Cases = nil
 	if r.build.Kind == "build" {
 		record.RulesCheckedAt = len(r.practice) + len(r.heldOut)
 	}
+	record.retire(r.usedHeldOut(), r.build.ID, r.host.NowISO())
 	return r.host.Save("swarm_design", d.ID, record)
 }
 
@@ -1064,14 +1076,15 @@ func draftDoc(draft Draft) map[string]any {
 }
 
 // judge says whether the result is good enough to rely on. The agents are kept
-// either way: they start in practice mode, and corrections improve them.
-func (r *run) judge() {
+// either way: they start in practice mode, and corrections improve them. It
+// returns why the goal is not met, or nothing.
+func (r *run) judge() string {
 	result := r.build.Single
 	if r.build.TeamKept && r.build.Team != nil {
 		result = r.build.Team
 	}
 	if result == nil {
-		return
+		return ""
 	}
 	why := ""
 	if common, right := commonAnswer(usable(r.practice, r.checks), r.casesForFinalTest()); result.Share() < goalRate {
@@ -1085,9 +1098,8 @@ func (r *run) judge() {
 		}
 	}
 	met := why == ""
-	if r.build.GoalMet = &met; !met {
-		r.build.Reason = "the goal is not met yet, because " + why + ": " + r.build.Reason
-	}
+	r.build.GoalMet = &met
+	return why
 }
 
 // beatSameAsToday scores repeating today's value on the held-back numeric cases

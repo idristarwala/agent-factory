@@ -89,7 +89,7 @@ func (s *Service) LearnRulesNow(ctx context.Context, domainID string, discover b
 	if err != nil {
 		return report, err
 	}
-	total := len(design.Practice) + len(design.HeldOut)
+	total := len(design.Practice) + len(design.HeldOut) + len(design.Retired)
 	recheck := total >= design.RulesCheckedAt+newCasesBeforeRecheck
 	complete := recheck
 	if discover || recheck {
@@ -128,8 +128,8 @@ func (s *Service) LearnRulesNow(ctx context.Context, domainID string, discover b
 	return report, s.ShapeTeam(ctx, domainID, &report)
 }
 
-// domainCases returns the settled cases of a domain. Each keeps the side it
-// was first put on: practice cases may suggest rules, held-back cases test them.
+// DomainCases returns the settled cases of a domain. Practice cases may suggest
+// rules, held-back cases test them. A practice case is never held back later.
 func (s *Service) DomainCases(domainID string) (steward.Design, error) {
 	s.Host.DesignMu().Lock()
 	defer s.Host.DesignMu().Unlock()
@@ -147,9 +147,7 @@ func (s *Service) DomainCases(domainID string) (steward.Design, error) {
 	if err != nil || len(settled) == 0 {
 		return design, err
 	}
-	known := len(design.Practice)
-	design.Practice, design.HeldOut = extendSplit(design.Practice, design.HeldOut, settled)
-	design.Unseen = hideCases(design.Practice, design.Unseen, known)
+	design.AddCases(settled)
 	design.SeenCases, design.UpdatedAt = seen, s.Clock().NowISO()
 	return design, s.Host.Save("swarm_design", domainID, design)
 }
