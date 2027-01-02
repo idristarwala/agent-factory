@@ -75,11 +75,11 @@ func causeRun(reply map[string]any) (*exploration, *replyProvider) {
 
 func TestAFindingTakesOverACauseThatAQueryShows(t *testing.T) {
 	query := "SELECT site, avg(late) AS late FROM records GROUP BY site"
-	cause := map[string]any{"id": "H1", "statement": "s1 is late because its carrier is late", "query": query}
+	cause := map[string]any{"id": "H1", "cause": "its carrier is late", "query": query}
 	x, prov := causeRun(map[string]any{"explore": []any{map[string]any{"sql": query}}, "causes": []any{cause}})
 	x.explain(context.Background())
-	if got := x.supported[0]; got.Statement != "s1 is late because its carrier is late" || got.PValue != 1e-9 {
-		t.Fatalf("the cause should replace the text and nothing else: %+v", got)
+	if got := x.supported[0]; got.Statement != "s1 is late. Cause: its carrier is late" || got.PValue != 1e-9 {
+		t.Fatalf("the cause should follow the text and change nothing else: %+v", got)
 	}
 	if len(prov.seen) != 2 || !strings.Contains(prov.seen[0].Instructions, "find out why") {
 		t.Fatalf("asked %d times", len(prov.seen))
