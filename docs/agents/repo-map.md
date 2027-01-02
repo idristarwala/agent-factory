@@ -20,17 +20,19 @@ Read this when you need more than the short map in `AGENTS.md`.
 - `tools/invariantlint` — `go vet` rules for the invariants in `AGENTS.md`, and a call-graph test. See `docs/agents/invariants.md`.
 - `internal/domains` — YAML/JSON + `SKILL.md` loader
 - `internal/mcp` — stdio and Streamable HTTP MCP client (`2024-11-05` newline-delimited JSON-RPC on stdio) with resources, prompts, list_changed refresh, resource subscribe/read, crash restart, Bearer headers, and OAuth 2.1 including interactive authorization-code + PKCE; domain `mcp` servers are connected on load and used by the worker tool loop. Pattern-finding domains also receive the built-in read-only tools `decompose_series`, `score_anomalies`, `detect_changepoints`, `score_subsequences`, `slice_drilldown`, `localize_multidim_rca`, `discover_causal_graph`, `estimate_causal_effect`, and `correlate_logs_traces`. Forecasting domains also receive labeled tools `forecast_series`, `backtest_forecast`, `select_forecast_model`, `forecast_tsfm`, `classify_demand_pattern`, `forecast_intermittent`, `impute_stockouts`, `reconcile_hierarchy`, `calibrate_intervals`, `forecast_global_panel`, `detect_regime_shifts`, and `residual_regime_critic`. Pure-Go fallbacks are named `go-fallback` and are never reported as statsforecast, LightGBM, Chronos, or TimesFM.
+- `internal/untrusted` — masks secrets and personal data in outside tool text, and fences it as data in prompts
 - `internal/forecast`, `internal/changepoint`, `tools/forecast_mcp` — labeled Go forecasting fallbacks, shared PELT/BOCPD change-point detectors, and an optional Python MCP sidecar for statsforecast, LightGBM, and TSFM adapters.
 - `internal/source`, `internal/predicate`, `internal/discovery`, `internal/llm` — declarative evidence connectors, typed multi-table SQL catalogs, shared predicate algebra, dataset comparison, profiling, the discovery loop, the separate detector baseline, and source/authority provenance. Discovery model inputs are redacted and fenced.
 - `internal/answerkey` — removes answer fields from data before an evaluated model sees it
 - `internal/eval` — baselines A–F, planted-lesson gate, synthetic generator
 - `internal/timeseries`, `internal/rca`, `internal/causal` — MSTL residual anomaly scores, wrappers over shared `internal/changepoint` PELT/BOCPD detectors, multi-dimensional RCA, and lagged causal graphs with refuted effects
 - `internal/reports` — reusable HTML templates for findings, scorecards, and run reports
-- `internal/obs`, `internal/openapi`, `internal/supply`, `internal/domaintest` — slog/metrics/traces, embedded OpenAPI, signature verification, and domain-pack CI tests
+- `internal/obs`, `internal/openapi`, `internal/supply`, `internal/domaintest` — slog, metrics, and OpenTelemetry traces (`docs/agents/tracing.md`), embedded OpenAPI, signature verification, and domain-pack CI tests
 - `web/` — React operator UI. `App.tsx` is the route shell; shared state lives in `web/src/hooks/`, and screens live in `web/src/views/` and page components. Built assets are copied to `internal/webui/dist` at build time; git keeps only `placeholder.html`.
 - `pkg/target`, `pkg/source`, `pkg/factory` — public action-target and evidence-source APIs for custom binaries
 - `sdk/go`, `sdk/ts`, `sdk/python` — typed HTTP clients
 - `examples/` — starter domains
 - `docs/` — architecture, domain authoring, customizing, releasing, handover
 - `benchmarks/phase13/` — Phase 13 planted-pattern harness, dataset manifests, domain packs, and offline smoke. v1.7.0 reuses `generate_v170_scenario` and the hash-locked slice/mechanism grader. Standing domains 13–15 are `incident-rca`, `inventory-anomaly`, and `forecast-regime`. Run `python3 benchmarks/phase13/harness/standing.py` for the offline suite.
+- `benchmarks/integrity/` — sealed benchmark runs and the leak audit
 - `benchmarks/proveit/` — v1.3.0 baselines, sealed holdouts, the FDR release gate, and the published scorecard

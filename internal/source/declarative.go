@@ -1,7 +1,6 @@
 package source
 
 import (
-	"context"
 	"database/sql"
 	"fmt"
 	"net/http"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/untrusted"
 )
 
 // Declarative binds named facts to HTTP, GraphQL, SQL, or MCP connectors.
@@ -56,6 +56,13 @@ func (d *Declarative) Close() error {
 		delete(d.dbs, name)
 	}
 	return first
+}
+
+// OpenConnections is how many database connections the source holds open.
+func (d *Declarative) OpenConnections() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.dbs)
 }
 
 func (d *Declarative) Lookup(caseID string, members []string, fact string) Lookup {
@@ -126,7 +133,7 @@ func (d *Declarative) lookupSQL(spec Spec, req Request) Lookup {
 	if spec.TimeoutSeconds > 0 {
 		timeout = time.Duration(spec.TimeoutSeconds * float64(time.Second))
 	}
-	page, err := QuerySQL(context.Background(), db, spec.Query, args, SQLReadOptions{
+	page, err := QuerySQL(req.context(), db, spec.Query, args, SQLReadOptions{
 		Timeout: timeout, PageSize: spec.PageSize, MaxRows: spec.MaxRows, MaxBytes: spec.MaxBytes,
 		Cursor: spec.Cursor, CursorKeys: spec.CursorKeys, OrderBy: spec.OrderBy, Paginate: spec.Cursor != "",
 		Dialect: sqlDriver(dsn),
@@ -191,33 +198,11 @@ func (d *Declarative) lookupMCP(spec Spec, req Request) Lookup {
 	if args == nil {
 		args = map[string]any{}
 	}
-	raw, err := d.MCP.CallReadOnly(spec.Server, spec.Tool, args)
+	raw, err := d.MCP.CallReadOnly(req.context(), spec.Server, spec.Tool, args)
 	if err != nil {
 		return failedLookup(spec.Name, provenance)
 	}
-	if raw == nil {
-		return absentLookup(spec.Name, provenance)
-	}
-	value := raw
-	if spec.JSONPath != "" {
-		extracted, ok := ExtractJSONPath(raw, spec.JSONPath)
-		if !ok {
-			if text, ok := raw.(string); ok {
-				extracted, ok = extractFromJSONText(text, spec.JSONPath)
-			}
-			if !ok {
-				return failedLookup(spec.Name, provenance)
-			}
-		}
-		value = extracted
-	}
-	if value == nil {
-		return absentLookup(spec.Name, provenance)
-	}
-	if !matchesSchema(value, spec.Schema) {
-		return failedLookup(spec.Name, provenance)
-	}
-	return presentLookup(spec.Name, provenance, value)
+	return mcpSnapshotLookup(spec, provenance, raw)
 }
 
 func (d *Declarative) lookupMCPResource(spec Spec, req Request) Lookup {
@@ -227,7 +212,7 @@ func (d *Declarative) lookupMCPResource(spec Spec, req Request) Lookup {
 		return unknownLookup(spec.Name, provenance)
 	}
 	uri := Render(spec.URI, req)
-	raw, err := reader.ReadResource(spec.Server, uri)
+	raw, err := reader.ReadResource(req.context(), spec.Server, uri)
 	if err != nil {
 		return failedLookup(spec.Name, provenance)
 	}
@@ -244,7 +229,7 @@ func (d *Declarative) lookupMCPPrompt(spec Spec, req Request) Lookup {
 	if args == nil {
 		args = map[string]any{}
 	}
-	raw, err := reader.GetPrompt(spec.Server, spec.Prompt, args)
+	raw, err := reader.GetPrompt(req.context(), spec.Server, spec.Prompt, args)
 	if err != nil {
 		return failedLookup(spec.Name, provenance)
 	}
@@ -274,7 +259,10 @@ func mcpSnapshotLookup(spec Spec, provenance string, raw any) Lookup {
 	if !matchesSchema(value, spec.Schema) {
 		return failedLookup(spec.Name, provenance)
 	}
-	return presentLookup(spec.Name, provenance, value)
+	// The value becomes evidence, so it reaches prompts and memory.
+	lookup := presentLookup(spec.Name, provenance, untrusted.Scrub(value))
+	lookup.Untrusted = true
+	return lookup
 }
 
 func (d *Declarative) db(envName, dsn string) (*sql.DB, error) {

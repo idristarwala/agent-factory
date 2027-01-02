@@ -23,6 +23,7 @@ type fakeHost struct {
 	savedVals         map[string]any
 	fenceOK           bool
 	fenceCalls        int
+	arbitrate         func(pause model.DeferredToolRequest, args map[string]any) model.ArbiterReceipt
 	staleAfterPropose bool
 	pending           bool
 	intakeErr         error

@@ -21,6 +21,11 @@ type TSFMRequest struct {
 	Quantiles  []float64            `json:"quantiles,omitempty"`
 }
 
+// TSFMConfigured reports whether this process can reach a foundation model.
+func TSFMConfigured() bool {
+	return strings.TrimSpace(os.Getenv("AGENT_FACTORY_TSFM_HTTP_URL")) != ""
+}
+
 // ForecastTSFM calls a local weights directory or HTTP adapter. Missing weights
 // fail explicitly. The Go fallback is never substituted for a TSFM.
 func ForecastTSFM(req TSFMRequest) (Forecast, error) {

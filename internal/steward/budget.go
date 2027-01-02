@@ -115,6 +115,12 @@ func (b *Budget) Take(kind string) (float64, error) {
 }
 
 func (b *Budget) Pay(kind string, held, cost float64) {
+	b.pay(kind, held, cost, true)
+}
+
+// pay returns what a call set aside and charges its cost. A call that shows no
+// price leaves the price of its kind as it was.
+func (b *Budget) pay(kind string, held, cost float64, priced bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.running--
@@ -122,7 +128,9 @@ func (b *Budget) Pay(kind string, held, cost float64) {
 		b.held = 0
 	}
 	b.spent += cost
-	b.dearest[kind], b.known[kind] = math.Max(b.dearest[kind], cost), true
+	if priced {
+		b.dearest[kind], b.known[kind] = math.Max(b.dearest[kind], cost), true
+	}
 	b.paid.Broadcast()
 }
 
@@ -225,8 +233,9 @@ func (p *paidProvider) Complete(ctx context.Context, req providers.Request) (pro
 	if err != nil {
 		return providers.Response{}, err
 	}
-	cost := 0.0
-	defer func() { p.budget.Pay(p.kind, held, cost) }()
+	cost, worked := 0.0, false
+	// A call that failed for nothing says nothing about what the next one costs.
+	defer func() { p.budget.pay(p.kind, held, cost, worked || cost > 0) }()
 	if ledger := p.budget.domain; ledger.Reserve != nil {
 		reservation, err := ledger.Reserve(held)
 		if err != nil && p.kind == CheckCalls {
@@ -245,6 +254,7 @@ func (p *paidProvider) Complete(ctx context.Context, req providers.Request) (pro
 	if p.budget.cost != nil {
 		cost = p.budget.cost(resp.Usage, p.Model())
 	}
+	worked = err == nil && !resp.Failed
 	return resp, err
 }
 

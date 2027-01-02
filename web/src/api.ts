@@ -23,23 +23,26 @@ async function readBody(res: Response): Promise<unknown> {
   }
 }
 
-function fail(res: Response, data: unknown): never {
-  if (res.status === 401) {
-    notifyUnauthorized();
+function fail(res: Response, data: unknown, asker: typeof unauthorizedHandler): never {
+  // A late refusal of an earlier visit's request must not end the current one.
+  if (res.status === 401 && asker === unauthorizedHandler) {
+    asker?.();
   }
   throw new Error(String((data as Row).error ?? res.statusText));
 }
 
 export async function getJSON(path: string): Promise<unknown> {
+  const asker = unauthorizedHandler;
   const res = await fetch(path, { credentials: "include" });
   const data = await readBody(res);
   if (!res.ok) {
-    fail(res, data);
+    fail(res, data, asker);
   }
   return data;
 }
 
 export async function postJSON(path: string, body: unknown): Promise<unknown> {
+  const asker = unauthorizedHandler;
   const res = await fetch(path, {
     method: "POST",
     credentials: "include",
@@ -48,16 +51,17 @@ export async function postJSON(path: string, body: unknown): Promise<unknown> {
   });
   const data = await readBody(res);
   if (!res.ok) {
-    fail(res, data);
+    fail(res, data, asker);
   }
   return data;
 }
 
 export async function deleteJSON(path: string): Promise<unknown> {
+  const asker = unauthorizedHandler;
   const res = await fetch(path, { method: "DELETE", credentials: "include" });
   const data = await readBody(res);
   if (!res.ok) {
-    fail(res, data);
+    fail(res, data, asker);
   }
   return data;
 }

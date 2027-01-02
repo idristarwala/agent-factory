@@ -64,3 +64,41 @@ func signTestJWT(t *testing.T, key *rsa.PrivateKey, kid string, claims map[strin
 	}
 	return signing + "." + enc(sig)
 }
+
+func TestIDTokenKeySelection(t *testing.T) {
+	keys := make([]*rsa.PrivateKey, 3)
+	for i := range keys {
+		key, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys[i] = key
+	}
+	signer, other, stranger := keys[0], keys[1], keys[2]
+	jwk := func(key *rsa.PrivateKey, kid, use, alg string) JWK {
+		out := rsaJWK(key, kid)
+		out.Use, out.Alg = use, alg
+		return out
+	}
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	claims := map[string]any{"iss": "i", "sub": "s", "aud": "a", "exp": now.Add(time.Hour).Unix()}
+	for name, tc := range map[string]struct {
+		kid  string
+		keys []JWK
+		want bool
+	}{
+		"encryption key first":      {"", []JWK{jwk(other, "e", "enc", ""), jwk(signer, "s", "sig", "RS256")}, true},
+		"encryption key same kid":   {"k", []JWK{jwk(other, "k", "enc", ""), jwk(signer, "k", "sig", "RS256")}, true},
+		"several keys, no kid":      {"", []JWK{jwk(other, "a", "sig", ""), jwk(signer, "b", "", "")}, true},
+		"broken key beside a good":  {"", []JWK{{Kty: "RSA", N: "!", E: "AQAB"}, jwk(signer, "b", "sig", "")}, true},
+		"signed with encryption":    {"", []JWK{jwk(signer, "e", "enc", ""), jwk(other, "s", "sig", "")}, false},
+		"kid names another key":     {"a", []JWK{jwk(other, "a", "sig", ""), jwk(signer, "b", "sig", "")}, false},
+		"kid match beats unlabeled": {"a", []JWK{jwk(signer, "", "sig", ""), jwk(other, "a", "sig", "")}, false},
+		"unknown signer":            {"", []JWK{jwk(other, "a", "sig", ""), jwk(stranger, "b", "sig", "")}, false},
+	} {
+		_, err := ParseAndVerifyIDToken(signTestJWT(t, signer, tc.kid, claims), JWKS{Keys: tc.keys}, "i", "a", "", now)
+		if (err == nil) != tc.want {
+			t.Errorf("%s: err=%v", name, err)
+		}
+	}
+}

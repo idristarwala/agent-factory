@@ -74,6 +74,30 @@ type ContextSender interface {
 	SendContext(ctx context.Context, key string, content, reliedOn map[string]any) SendResult
 }
 
+// ReadState reads the target's state, under ctx when the target takes one.
+func ReadState(ctx context.Context, tgt Target) (map[string]any, error) {
+	if reader, ok := tgt.(ContextReader); ok {
+		return reader.ReadStateContext(ctx)
+	}
+	return tgt.ReadState()
+}
+
+// Lookup finds an earlier send, under ctx when the target takes one.
+func Lookup(ctx context.Context, tgt Target, key string) *SendResult {
+	if lookup, ok := tgt.(ContextLookup); ok {
+		return lookup.LookupContext(ctx, key)
+	}
+	return tgt.Lookup(key)
+}
+
+// Remembers reports whether the target knows key, under ctx when it takes one.
+func Remembers(ctx context.Context, tgt Target, key string) bool {
+	if lookup, ok := tgt.(ContextLookup); ok {
+		return lookup.RemembersContext(ctx, key)
+	}
+	return tgt.Remembers(key)
+}
+
 func Bool(v bool) *bool { return &v }
 
 type Fake struct {

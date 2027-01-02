@@ -14,6 +14,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
@@ -103,6 +104,9 @@ type exploration struct {
 	coverage *coverage
 	// testing is set once the agent has looked around and writes its ideas as tests.
 	testing bool
+	// explaining is set for the last turns, which look for the causes of the findings.
+	explaining bool
+	turnsEnd   int
 }
 
 // runDiscoveryHypothesisLoop lets the agent look at the data, form ideas, and
@@ -127,11 +131,14 @@ func (l *Loop) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain, r
 	// The agent does not see them, because they pull it toward narrow slices of raw
 	// columns. Only the critic does, and it can only reject a finding, so what they
 	// compared does not count as tried.
-	_, x.scan = l.scanDiscoveryTools(d, req, records, x.keys, x.measure)
+	_, x.scan = l.scanDiscoveryTools(ctx, d, req, records, x.keys, x.measure)
 	x.describe()
 	req.Team.seed(&x.ledger)
 
 	err := x.run(ctx)
+	if err == nil {
+		x.explain(ctx)
+	}
 	return x.finish(ctx, err)
 }
 
@@ -148,23 +155,28 @@ func (x *exploration) describe() {
 // the model service is gone.
 func (x *exploration) run(ctx context.Context) error {
 	stale, failed, idle := 0, 0, 0
+	var traced obs.Series
+	defer traced.End()
 	for turn := 1; turn <= x.turns; turn++ {
 		if stopped, reason := x.req.Budget.Stopped(); stopped {
 			x.stop(StopBudgetExhausted, reason)
 			return nil
 		}
 		x.plan.Turns = turn
+		ctx := traced.Next(ctx, "discovery.turn", obs.WithAttrs("agent_factory.turn", turn))
 		resp, spend, err := x.ask(ctx, turn)
 		if err != nil {
 			x.lastErr = err
 			switch {
 			case errors.Is(err, ErrBudgetExhausted):
+				traced.Span().Set("agent_factory.stop_reason", StopBudgetExhausted)
 				x.stop(StopBudgetExhausted, StopBudgetExhausted)
 				return nil
 			case ctx.Err() != nil:
 				x.stop(StopTimeExhausted, StopTimeExhausted)
 				return nil
 			}
+			traced.Span().FailErr(err)
 			reason := StopProviderError
 			if errors.Is(err, errTruncatedAnswer) {
 				reason = "truncated"
@@ -183,6 +195,9 @@ func (x *exploration) run(ctx context.Context) error {
 			continue
 		}
 		did := x.turn(ctx, turn, resp, spend)
+		traced.Span().Set("agent_factory.findings.count", did.fresh)
+		traced.Span().Set("agent_factory.discovery.tested", did.tested > 0)
+		traced.Span().FailErr(did.err)
 		switch {
 		case did.err != nil && !did.ran:
 			failed, idle = failed+1, 0
@@ -280,7 +295,7 @@ func (x *exploration) turn(ctx context.Context, turn int, resp providers.Respons
 	found := []Pattern{}
 	calls := allowedDiscoveryToolCalls(x.loop.discoveryToolDefs(x.domain), resp.ToolCalls)
 	if len(calls) > 0 {
-		hits, notes := x.loop.executeDiscoveryToolCalls(x.domain, x.req, x.records, x.keys, x.measure, calls)
+		hits, notes := x.loop.executeDiscoveryToolCalls(ctx, x.domain, x.req, x.records, x.keys, x.measure, calls)
 		for i, note := range notes {
 			item := observation{Turn: turn, Kind: "tool", Query: asString(note["tool"]) + " " + clipDiscoveryText(calls[i].Function.Arguments, 400), Result: note["result"], Error: asString(note["error"])}
 			if x.observe(item) {
@@ -316,8 +331,12 @@ func (x *exploration) turn(ctx context.Context, turn int, resp providers.Respons
 	shareTurnSpend(x.traces[from:], spend.cost, spend.tokens)
 	if src != nil {
 		out.opened = x.ledger.open(src["hypotheses"], turn)
+		if x.explaining {
+			taken, err := x.addCauses(src["causes"], turn)
+			out.closed, out.err = taken, errors.Join(out.err, err)
+		}
 		closed, err := x.ledger.drop(src["dropped"], turn, x.ranQuery)
-		out.closed, out.err = closed, errors.Join(out.err, err)
+		out.closed, out.err = out.closed+closed, errors.Join(out.err, err)
 	}
 	x.ran = x.ran || out.ran
 	if again := x.repeated[known:]; len(again) > 0 {
@@ -356,7 +375,7 @@ func (x *exploration) turn(ctx context.Context, turn int, resp providers.Respons
 // emptyAnswerIsValid reports whether an answer without any work in it follows the
 // format, so that it means the agent is done.
 func emptyAnswerIsValid(src map[string]any) bool {
-	for _, key := range []string{"findings", "tests", "explore", "hypotheses", "dropped"} {
+	for _, key := range []string{"findings", "tests", "explore", "hypotheses", "dropped", "causes"} {
 		if list, ok := src[key].([]any); ok && len(list) == 0 {
 			return true
 		}
@@ -481,6 +500,11 @@ func (x *exploration) judge(ctx context.Context, turn int, found []Pattern, pars
 		tested++
 		x.coverage.tested(hit)
 		hit.Path, hit.Measure = path, first(hit.Measure, parsed.Measure)
+		for _, old := range x.supported {
+			if old.Measure == hit.Measure && !old.LevelShift {
+				hit.alsoWrong = append(hit.alsoWrong, old.Slice)
+			}
+		}
 		status, reasons := ledgerSupported, []string(nil)
 		switch {
 		case hit.PValue > learning.DefaultAlpha:
@@ -638,7 +662,7 @@ func (x *exploration) prompt(ctx context.Context, turn int) (providers.Response,
 			"sql_tables":   x.sqlTables,
 			"sql_aliases":  x.sqlAliases,
 			"turn":         turn,
-			"max_turns":    x.turns,
+			"max_turns":    max(x.turns, x.turnsEnd),
 			"ledger":       ledgerView(x.ledger, view),
 			"observations": observationView(x.seen, view),
 			"tools":        toolNames(tools),
@@ -677,7 +701,7 @@ func (x *exploration) prompt(ctx context.Context, turn int) (providers.Response,
 			Instructions:        instructions,
 			Snapshot:            snapshot,
 			Tools:               tools,
-			JSONSchema:          discoveryPlanSchema(x.testing),
+			JSONSchema:          discoveryPlanSchema(x.testing, x.explaining),
 			JSONSchemaName:      "discovery_query_plan",
 			MaxTokens:           x.answerTokens(),
 			Temperature:         x.req.Temperature,
@@ -1003,14 +1027,18 @@ func (l *Loop) discoveryToolDefs(d model.Domain) []providers.ToolDef {
 	return out
 }
 
-func (l *Loop) callDiscoveryRegistryTool(d model.Domain, name string, args map[string]any) (any, error) {
+func (l *Loop) callDiscoveryRegistryTool(ctx context.Context, d model.Domain, name string, args map[string]any) (any, error) {
 	if l == nil || l.Host == nil {
 		return nil, fmt.Errorf("unknown discovery tool %s", name)
 	}
-	return l.Host.CallDiscoveryTool(d, name, args)
+	_, span := obs.Start(ctx, "execute_tool "+name, obs.WithAttrs("gen_ai.operation.name", "execute_tool", "gen_ai.tool.name", name))
+	out, err := l.Host.CallDiscoveryTool(d, name, args)
+	span.FailErr(err)
+	span.End()
+	return out, err
 }
 
-func (l *Loop) scanDiscoveryTools(d model.Domain, req Request, records []map[string]any, keys []string, measure string) ([]Pattern, []map[string]any) {
+func (l *Loop) scanDiscoveryTools(ctx context.Context, d model.Domain, req Request, records []map[string]any, keys []string, measure string) ([]Pattern, []map[string]any) {
 	notes := []map[string]any{}
 	found := []Pattern{}
 	called := 0
@@ -1026,7 +1054,7 @@ func (l *Loop) scanDiscoveryTools(d model.Domain, req Request, records []map[str
 			continue
 		}
 		called++
-		raw, err := l.callDiscoveryRegistryTool(d, tool.Name, args)
+		raw, err := l.callDiscoveryRegistryTool(ctx, d, tool.Name, args)
 		note := map[string]any{"tool": tool.Name, "ok": err == nil}
 		if err != nil {
 			note["error"] = redactDiscoveryError(err)
@@ -1036,12 +1064,12 @@ func (l *Loop) scanDiscoveryTools(d model.Domain, req Request, records []map[str
 		note["result"] = safeToolNoteResult(raw)
 		notes = append(notes, note)
 		found = append(found, findingsFromToolResult(tool.Name, raw, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, Mechanism: "slice_difference"})...)
-		found = append(found, findingsFromForecastResult(tool.Name, raw, records, keys, measure)...)
+		found = append(found, findingsFromForecastResult(tool.Name, raw, records, keys, measure, d.PatternVocab.TimeFields...)...)
 	}
 	return filterDiscoveryFindings(found, records, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, TimeFields: d.PatternVocab.TimeFields}), notes
 }
 
-func (l *Loop) executeDiscoveryToolCalls(d model.Domain, req Request, records []map[string]any, keys []string, measure string, calls []providers.ToolCall) ([]Pattern, []map[string]any) {
+func (l *Loop) executeDiscoveryToolCalls(ctx context.Context, d model.Domain, req Request, records []map[string]any, keys []string, measure string, calls []providers.ToolCall) ([]Pattern, []map[string]any) {
 	found := []Pattern{}
 	notes := []map[string]any{}
 	limit := len(calls)
@@ -1055,7 +1083,7 @@ func (l *Loop) executeDiscoveryToolCalls(d model.Domain, req Request, records []
 			_ = json.Unmarshal([]byte(call.Function.Arguments), &args)
 		}
 		args = mergeDiscoveryToolArgs(args, records, keys, measure, req)
-		raw, err := l.callDiscoveryRegistryTool(d, call.Function.Name, args)
+		raw, err := l.callDiscoveryRegistryTool(ctx, d, call.Function.Name, args)
 		note := map[string]any{"tool": call.Function.Name, "ok": err == nil}
 		if err != nil {
 			note["error"] = redactDiscoveryError(err)
@@ -1065,7 +1093,7 @@ func (l *Loop) executeDiscoveryToolCalls(d model.Domain, req Request, records []
 		note["result"] = safeToolNoteResult(raw)
 		notes = append(notes, note)
 		found = append(found, findingsFromToolResult(call.Function.Name, raw, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, Mechanism: "slice_difference"})...)
-		found = append(found, findingsFromForecastResult(call.Function.Name, raw, records, keys, measure)...)
+		found = append(found, findingsFromForecastResult(call.Function.Name, raw, records, keys, measure, d.PatternVocab.TimeFields...)...)
 	}
 	return found, notes
 }
@@ -1202,7 +1230,14 @@ func firstPresentMeasure(records []map[string]any, names ...string) string {
 	return ""
 }
 
-func findingsFromForecastResult(tool string, raw any, records []map[string]any, keys []string, measure string) []Pattern {
+func findingsFromForecastResult(tool string, raw any, records []map[string]any, keys []string, measure string, timeFields ...string) []Pattern {
+	if poolsSeries(records, keys, measure, timeFields...) {
+		// The tool read several series as one. Look inside each series instead.
+		if tool == "detect_regime_shifts" {
+			return seriesChanges(records, keys, measure, timeFields...)
+		}
+		return nil
+	}
 	// A tool answers with types of its own inside the map, so read it as JSON.
 	var payload map[string]any
 	encoded, err := json.Marshal(raw)
@@ -1420,7 +1455,9 @@ func findingsFromToolResult(tool string, raw any, plan DiscoveryQueryPlan) []Pat
 			support = int(asFloatVal(row["n"]))
 		}
 		mech := asString(row["mechanism"])
-		if mech == "" {
+		if mech == "" || strings.HasPrefix(mech, sliceSentence) {
+			// A comparison describes its slice in a sentence. That is a plain
+			// difference, and it must pass the checks for one.
 			mech = first(plan.Mechanism, "slice_difference")
 		}
 		if sig, ok := row["significant"].(bool); ok && !sig && p > learning.DefaultAlpha {
@@ -1622,7 +1659,18 @@ func verifyDiscoveryFindings(found []Pattern, records []map[string]any, plan Dis
 		out = append(out, hit)
 	}
 	// Pieces of one pattern go first, so they cannot use up the cap.
-	return capDiscoveryFindings(dropRedundantSlices(out, records, plan.Measure, plan.TimeFields...)), rejected
+	// A value that an agent computed is not in the rows, so the steps that compare
+	// findings row by row leave it alone.
+	plain, computed := []Pattern{}, []Pattern{}
+	for _, hit := range dropRedundantSlices(oneNamePerChange(out, records, plan.Measure), records, plan.Measure, plan.TimeFields...) {
+		if hit.Basis == nil {
+			plain = append(plain, hit)
+		} else {
+			computed = append(computed, hit)
+		}
+	}
+	plain = dropShadows(plain, records, plan.Measure, plan.SliceKeys, plan.TimeFields...)
+	return capDiscoveryFindings(append(plain, computed...)), rejected
 }
 
 func (l *Loop) recordRejectedFindings(rejected []RejectedFinding) {
@@ -1640,6 +1688,11 @@ func (l *Loop) recordRejectedFindings(rejected []RejectedFinding) {
 // on the series before and after the change, and a slice with fewer than two
 // comparison rows is underpowered rather than passed.
 func DiscoveryEffectPasses(hit Pattern, records []map[string]any, measure string) bool {
+	if testedSeriesChange(hit) && hit.Mechanism != "regime_shift" {
+		// A climb or a change in swings is not a step, so the test for a step
+		// would reject it.
+		return true
+	}
 	records = hit.over(records)
 	if hit.LevelShift {
 		return levelShiftEffectPasses(hit, records, measure)
@@ -1652,7 +1705,13 @@ func DiscoveryEffectPasses(hit Pattern, records []map[string]any, measure string
 		// No comparison rows: the slice is a series, so require a change over time.
 		return levelShiftEffectPasses(hit, records, measure)
 	}
-	return learning.PassesEffectSize(in, rest, learning.DefaultEffectD, learning.DefaultCliff)
+	return learning.PassesEffectSize(in, rest, learning.DefaultEffectD, learning.DefaultCliff) || farOutside(hit, records, measure)
+}
+
+// testedSeriesChange reports whether seriesChanges found this change. It has then
+// already been tested for its own shape on these rows.
+func testedSeriesChange(hit Pattern) bool {
+	return hit.LevelShift && hit.QueryKind == "tool" && changeKind(hit.Mechanism) != ""
 }
 
 func levelShiftEffectPasses(hit Pattern, records []map[string]any, measure string) bool {

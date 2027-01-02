@@ -203,7 +203,7 @@ func TestDiscoveryPlanSchemaDeclaresListItems(t *testing.T) {
 		t.Fatal("expected a discovery schema")
 	}
 	lists := 0
-	for _, schema := range append(prov.schemas, discoveryPlanSchema(true)) {
+	for _, schema := range append(prov.schemas, discoveryPlanSchema(true, false)) {
 		props, _ := schema["properties"].(map[string]any)
 		for name, raw := range props {
 			prop, _ := raw.(map[string]any)

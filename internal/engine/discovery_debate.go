@@ -66,14 +66,17 @@ func (f *Factory) newSwarmTeam(d model.Domain, run *model.InvestigationRun, req 
 // and the last test.
 const debateTimeShare = 0.3
 
-// searchTime ends the search early enough for the debate to judge what it found.
-func (t *swarmTeam) searchTime(ctx context.Context) (context.Context, context.CancelFunc) {
+// searchDeadline ends the search early enough for the debate to judge what it found.
+func (t *swarmTeam) searchDeadline(ctx context.Context) time.Time {
+	now := time.Now()
 	deadline, limited := ctx.Deadline()
-	if !limited || !t.reviewing {
-		return context.WithCancel(ctx)
+	switch {
+	case !limited:
+		return now.AddDate(1, 0, 0)
+	case !t.reviewing:
+		return deadline
 	}
-	left := time.Until(deadline)
-	return context.WithTimeout(ctx, time.Duration(float64(left)*(1-debateTimeShare)))
+	return now.Add(time.Duration(float64(deadline.Sub(now)) * (1 - debateTimeShare)))
 }
 
 func (t *swarmTeam) store(run *model.InvestigationRun) {

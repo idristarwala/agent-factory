@@ -221,6 +221,21 @@ func TestFDRGateBoundariesAndRecall(t *testing.T) {
 	}
 }
 
+func TestFDRGateCountsFalseFindsOnPlantedTrials(t *testing.T) {
+	trials := trialsFor("pattern-discovery", 60, 0, 3, 3)
+	for i := range trials {
+		if trials[i].Kind == "planted" {
+			trials[i].Confirmed = trials[i].TrueHits + 1
+			trials[i].FalseDiscoveries = 1
+		}
+	}
+	report := EvaluateFDRGate(trials, []string{"pattern-discovery"}, 60, 0.05, 0.5)
+	score := report.Domains["pattern-discovery"]
+	if report.Passed || score.NullFDR != 0 || score.PlantedFDR <= 0.05 || !strings.Contains(score.Reason, "planted trials") {
+		t.Fatalf("false finds beside a planted pattern must fail the gate: %#v", report)
+	}
+}
+
 func TestFDRGateOneDomainBlocksPooledPass(t *testing.T) {
 	required := []string{"pattern-discovery", "incident-rca"}
 	trials := append(trialsFor("pattern-discovery", 8, 0, 3, 3), trialsFor("incident-rca", 8, 1, 3, 3)...)

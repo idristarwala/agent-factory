@@ -5,6 +5,37 @@ import (
 	"strings"
 )
 
+// Verdicts that count as a passed assessment.
+const (
+	VerdictNoRegressions = "passed_no_regressions"
+	// VerdictBoundedHarm means some held-out cases got worse, within the
+	// tolerance declared before the assessment.
+	VerdictBoundedHarm = "passed_bounded_harm"
+)
+
+// PassingAssessment reports whether a stored assessment verdict is a pass.
+func PassingAssessment(verdict string) bool {
+	switch strings.ToLower(strings.TrimSpace(verdict)) {
+	case "supports", "passed", VerdictNoRegressions, VerdictBoundedHarm:
+		return true
+	}
+	return false
+}
+
+// HarmUpperBound is the 95% Wilson upper limit for the share of cases that get
+// worse, given broken of evaluated.
+func HarmUpperBound(broken, evaluated int) float64 {
+	if evaluated < 1 {
+		return 1
+	}
+	const z = 1.96
+	n := float64(evaluated)
+	rate := math.Min(1, math.Max(0, float64(broken)/n))
+	mid := rate + z*z/(2*n)
+	spread := z * math.Sqrt(rate*(1-rate)/n+z*z/(4*n*n))
+	return math.Min(1, (mid+spread)/(1+z*z/n))
+}
+
 // HarmPolicy is the predeclared non-inferiority rule for lesson assessment.
 type HarmPolicy struct {
 	Strict      bool    `json:"strict"`
@@ -85,7 +116,7 @@ func EvaluateHarm(fixed, broken, evaluated int, pValue, harm, noiseHarm float64,
 			critical++
 		}
 	}
-	upper := math.Min(1, rate+1.96*math.Sqrt(math.Max(rate*(1-rate), 1e-9)/math.Max(1, float64(evaluated))))
+	upper := HarmUpperBound(broken, evaluated)
 	decision := HarmDecision{
 		Policy: policy, HarmRate: rate, HarmUpper: upper, MaxObserved: maxObs,
 		NetPValue: pValue, DegradedCases: append([]HarmCase{}, cases...), CriticalCount: critical,
@@ -112,13 +143,15 @@ func EvaluateHarm(fixed, broken, evaluated int, pValue, harm, noiseHarm float64,
 			return decision
 		}
 		decision.Pass = true
-		decision.Verdict = "passed_no_regressions"
+		decision.Verdict = VerdictNoRegressions
 		decision.Reason = "strict zero-regression policy"
 		return decision
 	}
-	if rate > policy.MaxHarmRate && upper > policy.MaxHarmRate {
+	// With no broken case there is no harm to bound, only a small sample, which
+	// the minimum number of held-out cases already covers.
+	if broken > 0 && upper > policy.MaxHarmRate {
 		decision.Verdict = "failed"
-		decision.Reason = "harm frequency exceeds the predeclared tolerance"
+		decision.Reason = "harm frequency could exceed the predeclared tolerance (95% upper bound)"
 		return decision
 	}
 	if harm > math.Max(policy.MaxHarmRate, noiseHarm) && broken > 0 && harm > noiseHarm {
@@ -141,11 +174,11 @@ func EvaluateHarm(fixed, broken, evaluated int, pValue, harm, noiseHarm float64,
 	}
 	decision.Pass = true
 	if broken == 0 {
-		decision.Verdict = "passed_no_regressions"
+		decision.Verdict = VerdictNoRegressions
 		decision.Reason = "improved_without_regressions"
 		return decision
 	}
-	decision.Verdict = "passed_no_regressions"
+	decision.Verdict = VerdictBoundedHarm
 	decision.Reason = "bounded_harm_within_tolerance"
 	return decision
 }

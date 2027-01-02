@@ -18,6 +18,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / "benchmarks"))
+
+from integrity.seal import publishable  # noqa: E402
+
 CASES = REPO / "examples" / "exception-sensing" / "eval-cases.jsonl"
 MODES = ("autonomous", "hybrid", "human_governed")
 
@@ -296,6 +300,11 @@ def build_scorecard(prediction_dir: Path | None) -> dict:
     missing_predictions = []
     if prediction_dir is not None:
         predictions, missing_predictions = load_prediction_dir(prediction_dir)
+    integrity = None
+    if prediction_dir is not None and (prediction_dir / "integrity.json").exists():
+        integrity = json.loads((prediction_dir / "integrity.json").read_text(encoding="utf-8"))
+    # Baselines use no model. Recorded answers count only with a passing seal and audit record.
+    refused = "" if prediction_dir is None else publishable(integrity)
     datasets = {
         "heizen": heizen_report(predictions.get("heizen")),
         "dataco": dataco_report(predictions.get("dataco")),
@@ -314,6 +323,9 @@ def build_scorecard(prediction_dir: Path | None) -> dict:
             None if prediction_dir is None else predictions.get("governance", {})
         ),
         "missing_predictions": missing_predictions,
+        "integrity": integrity,
+        "publishable": not refused and not missing_predictions,
+        "not_publishable_because": refused or ("predictions are missing for " + ", ".join(missing_predictions) if missing_predictions else ""),
         "live_domain_proof": {"included": False},
         "leaks": leaks,
     }

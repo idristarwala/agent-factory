@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -97,7 +98,7 @@ func (f *Factory) handleCompareRecordsTool(name string, args map[string]any) (an
 
 // StartInvestigation opens a durable dataset investigation. Single-case Propose is unchanged.
 func (f *Factory) StartInvestigation(req InvestigationRequest) (model.InvestigationRun, error) {
-	return f.StartInvestigationContext(context.Background(), req)
+	return f.StartInvestigationContext(f.baseContext(), req)
 }
 
 // StartInvestigationContext opens a durable dataset investigation with the caller's context.
@@ -162,7 +163,7 @@ func (f *Factory) StartInvestigationContext(ctx context.Context, req Investigati
 	}
 	go func() {
 		scoped := f
-		bg := context.Background()
+		bg := f.baseContext()
 		if tenant := f.Store.CurrentTenant(); tenant != "" {
 			bg = store.WithTenant(bg, tenant)
 			scoped = f.WithTenant(bg)
@@ -172,15 +173,19 @@ func (f *Factory) StartInvestigationContext(ctx context.Context, req Investigati
 	return run, nil
 }
 
-func (f *Factory) runInvestigation(ctx context.Context, id string, req InvestigationRequest) (model.InvestigationRun, error) {
+func (f *Factory) runInvestigation(ctx context.Context, id string, req InvestigationRequest) (run model.InvestigationRun, err error) {
+	ctx, span := obs.Start(obs.WithDomain(ctx, req.DomainID), "investigation.run", obs.WithAttrs("agent_factory.investigation.id", id))
 	finished := obs.InvestigationStarted()
-	run, err := f.investigate(ctx, id, req)
-	status := run.Status
-	if err != nil {
-		status = model.InvestigationFailed
-	}
-	finished(status, first(run.StopReason, "max_wall_time"))
-	return run, err
+	defer func() {
+		status := run.Status
+		if err != nil {
+			status = model.InvestigationFailed
+		}
+		finished(status, first(run.StopReason, "max_wall_time"))
+		traceInvestigation(span, run)
+		endStep(span, err)
+	}()
+	return f.investigate(ctx, id, req)
 }
 
 func (f *Factory) investigate(ctx context.Context, id string, req InvestigationRequest) (model.InvestigationRun, error) {
@@ -188,6 +193,7 @@ func (f *Factory) investigate(ctx context.Context, id string, req InvestigationR
 	if err != nil {
 		return run, err
 	}
+	run.TraceID = obs.SpanFrom(ctx).Trace()
 	if run.TenantID != "" {
 		ctx = store.WithTenant(ctx, run.TenantID)
 		f = f.WithTenant(ctx)
@@ -405,13 +411,20 @@ func (f *Factory) materializeInvestigationDataset(req InvestigationRequest) ([]d
 			_ = decl
 		}
 	}
+	// The row limit counts rows the question is about, so it comes last.
+	raw, undated, err := applyFilters(raw, req.Filters, req.TimeRange, f.domainTimeFields(req.DomainID))
+	if err != nil {
+		return nil, snap, errs.Refuse(err.Error())
+	}
+	if undated > 0 {
+		snap.Warning = strings.TrimSpace(snap.Warning + fmt.Sprintf(" %d records without a readable time were left out of the time range", undated))
+	}
 	if req.MaxRows > 0 && len(raw) > req.MaxRows {
 		raw = raw[:req.MaxRows]
 		snap.Truncated = true
 		snap.Complete = false
-		snap.Warning = fmt.Sprintf("investigation truncated at max_rows=%d", req.MaxRows)
+		snap.Warning = strings.TrimSpace(snap.Warning+" ") + fmt.Sprintf("investigation truncated at max_rows=%d", req.MaxRows)
 	}
-	raw = applyFilters(raw, req.Filters, req.TimeRange)
 	records := make([]discovery.Record, 0, len(raw))
 	for i, row := range raw {
 		id := strings.TrimSpace(fmt.Sprint(row["id"]))
@@ -548,9 +561,9 @@ func (f *Factory) rehydrateInvestigations() error {
 		go func(id string, req InvestigationRequest) {
 			scoped := f
 			if run.TenantID != "" {
-				scoped = f.WithTenant(store.WithTenant(context.Background(), run.TenantID))
+				scoped = f.WithTenant(store.WithTenant(f.baseContext(), run.TenantID))
 			}
-			_, _ = scoped.runInvestigation(context.Background(), id, req)
+			_, _ = scoped.runInvestigation(scoped.baseContext(), id, req)
 		}(run.ID, req)
 	}
 	return nil
@@ -697,24 +710,38 @@ func rowsFromValue(v any) []map[string]any {
 	}
 }
 
-func applyFilters(rows []map[string]any, filters, timeRange map[string]any) []map[string]any {
-	if len(filters) == 0 && len(timeRange) == 0 {
-		return rows
+// applyFilters keeps the rows that match every filter and lie inside the time
+// range. undated counts rows left out because their time is unknown.
+func applyFilters(rows []map[string]any, filters, timeRange map[string]any, timeFields []string) (kept []map[string]any, undated int, err error) {
+	window, err := discovery.ParseTimeWindow(timeRange)
+	if err != nil {
+		return nil, 0, err
 	}
-	var out []map[string]any
-	for _, row := range rows {
-		keep := true
-		for k, want := range filters {
-			if fmt.Sprint(row[k]) != fmt.Sprint(want) {
-				keep = false
-				break
+	kept = rows
+	if len(filters) > 0 {
+		kept = nil
+		for _, row := range rows {
+			keep := true
+			for k, want := range filters {
+				if fmt.Sprint(row[k]) != fmt.Sprint(want) {
+					keep = false
+					break
+				}
+			}
+			if keep {
+				kept = append(kept, row)
 			}
 		}
-		if keep {
-			out = append(out, row)
-		}
 	}
-	return out
+	return window.Apply(kept, timeFields)
+}
+
+func (f *Factory) domainTimeFields(domainID string) []string {
+	d, err := f.getDomain(domainID)
+	if err != nil {
+		return nil
+	}
+	return d.PatternVocab.TimeFields
 }
 
 func timeField(req InvestigationRequest) string {
@@ -886,17 +913,19 @@ func appendHoldoutAssignments(existing, fresh learning.HoldoutSplit) learning.Ho
 	return out
 }
 
+// familiesNow is a copy, so a reader never sees a family change halfway.
+func (f *Factory) familiesNow() map[string]string {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return maps.Clone(f.Families)
+}
+
 func (f *Factory) holdoutRecords(domainID string) ([]learning.HoldoutRecord, error) {
 	rows, err := f.findDomain("case", domainID)
 	if err != nil {
 		return nil, err
 	}
-	f.mu.RLock()
-	families := map[string]string{}
-	for id, fam := range f.Families {
-		families[id] = fam
-	}
-	f.mu.RUnlock()
+	families := f.familiesNow()
 	tenant := f.Store.CurrentTenant()
 	var out []learning.HoldoutRecord
 	for _, raw := range rows {
@@ -1140,17 +1169,16 @@ func (f *Factory) ValidatePattern(domainID, statement, slice, runID string, disc
 		_ = f.save("pattern", validation.ID, validation)
 		return validation, nil
 	}
-	if leak := learning.DiscoveryLeak(append(discoveryIDs, split.Discovery...), confirmIDs, f.Families, f.duplicateIndex(domainID)); len(leak) > 0 {
+	if leak := learning.DiscoveryLeak(append(append([]string{}, discoveryIDs...), split.Discovery...), confirmIDs, f.familiesNow(), f.duplicateIndex(domainID)); len(leak) > 0 {
 		validation.Verdict = "failed"
 		validation.Reason = "confirmation reused discovery records"
 		_ = f.save("pattern", validation.ID, validation)
 		return validation, nil
 	}
 	filteredBase, filteredCand := filterScores(baseline, confirmIDs), filterScores(candidate, confirmIDs)
-	if len(filteredBase) == 0 && len(baseline) > 0 {
-		filteredBase, filteredCand = baseline, candidate
-	}
-	if len(filteredBase) == 0 {
+	if len(filteredBase) == 0 || len(filteredCand) == 0 {
+		// Scores of other cases, such as the ones the pattern was found on, prove
+		// nothing. The confirmation cases are scored here instead.
 		filteredBase, filteredCand = f.replayPatternScores(d, confirmIDs, statement)
 	}
 	pairs, err := learning.AssessPairs(filteredBase, filteredCand, learning.AssessRepeats)
@@ -1204,6 +1232,9 @@ func (f *Factory) ValidatePattern(domainID, statement, slice, runID string, disc
 	case !learning.ValidPValue(rawP) || !learning.ValidPValue(validation.AdjustedP):
 		validation.Verdict = "failed"
 		validation.Reason = "invalid p-value"
+	case len(filteredBase) == 0:
+		validation.Verdict = "inconclusive"
+		validation.Reason = "no confirmation case has a score"
 	case match.Verdict != "supports":
 		validation.Verdict = "inconclusive"
 		validation.Reason = first(match.Limitation, "matched controls did not confirm a slice-specific effect")
@@ -1258,8 +1289,8 @@ func (f *Factory) replayPatternScores(d model.Domain, ids []string, statement st
 			continue
 		}
 		for i := 0; i < learning.AssessRepeats; i++ {
-			before, err1 := f.replayAnswer(liveContext(), c, d, cfg, nil)
-			after, err2 := f.replayAnswer(liveContext(), c, d, cfg, &lesson)
+			before, err1 := f.replayAnswer(f.gradedContext(), c, d, cfg, nil)
+			after, err2 := f.replayAnswer(f.gradedContext(), c, d, cfg, &lesson)
 			if err1 != nil || err2 != nil {
 				continue
 			}
@@ -1306,25 +1337,34 @@ func (f *Factory) matchRecords(d model.Domain, policy model.DiscoveryPolicy) []l
 		if err != nil {
 			continue
 		}
-		truth, ok := f.groundTruth(c, AssessOptions{HeldOut: true, IncludeProposed: true})
-		before, after := 0.0, 0.0
-		if c.Metadata != nil {
-			before = asFloat(c.Metadata["before"])
-			after = asFloat(c.Metadata["after"])
-		}
-		outcome := after - before
-		if before == 0 && after == 0 && ok {
-			if learning.AnswersEqual(truth, "complete") || learning.AnswersEqual(truth, true) {
-				outcome = 1
-			}
-		}
-		out = append(out, learning.MatchRecord{
-			ID: c.ID, TenantID: tenant, Slice: learning.SliceFromRecord(c.Input, c.Metadata, policy.SliceKey),
-			Dimensions: learning.DimensionsFromRecord(c.Input, c.Metadata, policy.MatchDimensions),
-			Before:     before, After: after, Outcome: outcome,
-		})
+		rec, _ := f.matchRecord(c, policy, AssessOptions{HeldOut: true, IncludeProposed: true})
+		rec.TenantID = tenant
+		out = append(out, rec)
 	}
 	return out
+}
+
+// matchRecord reads one case's measured outcome. It is false when the case has
+// neither a settled answer nor a before and after value.
+func (f *Factory) matchRecord(c model.Case, policy model.DiscoveryPolicy, opts AssessOptions) (learning.MatchRecord, bool) {
+	truth, ok := f.groundTruth(c, opts)
+	before, after := 0.0, 0.0
+	if c.Metadata != nil {
+		before = asFloat(c.Metadata["before"])
+		after = asFloat(c.Metadata["after"])
+	}
+	measured := before != 0 || after != 0
+	outcome := after - before
+	if !measured && ok {
+		if learning.AnswersEqual(truth, "complete") || learning.AnswersEqual(truth, true) {
+			outcome = 1
+		}
+	}
+	return learning.MatchRecord{
+		ID: c.ID, Slice: learning.SliceFromRecord(c.Input, c.Metadata, policy.SliceKey),
+		Dimensions: learning.DimensionsFromRecord(c.Input, c.Metadata, policy.MatchDimensions),
+		Before:     before, After: after, Outcome: outcome,
+	}, ok || measured
 }
 
 func (f *Factory) duplicateIndex(domainID string) map[string]string {
@@ -1458,14 +1498,15 @@ func (f *Factory) applyHoldout(lesson model.Lesson, kept []string, opts AssessOp
 	}
 	discovery := append([]string{}, lesson.DiscoveryCaseIDs...)
 	discovery = append(discovery, split.Discovery...)
-	if leak := learning.DiscoveryLeak(discovery, opts.HeldOutCaseIDs, f.Families, f.duplicateIndex(lesson.DomainID)); len(leak) > 0 {
+	families := f.familiesNow()
+	if leak := learning.DiscoveryLeak(discovery, opts.HeldOutCaseIDs, families, f.duplicateIndex(lesson.DomainID)); len(leak) > 0 {
 		return nil, audit, f.refuse("Assess", "held-out cases cannot include discovery records or their duplicates")
 	}
 	allowed := map[string]bool{}
 	for _, id := range confirmIDs {
 		allowed[id] = true
 	}
-	filtered := learning.ExcludeDiscovery(kept, discovery, f.Families, f.duplicateIndex(lesson.DomainID))
+	filtered := learning.ExcludeDiscovery(kept, discovery, families, f.duplicateIndex(lesson.DomainID))
 	var out []string
 	for _, id := range filtered {
 		if allowed[id] {
@@ -1474,29 +1515,6 @@ func (f *Factory) applyHoldout(lesson model.Lesson, kept []string, opts AssessOp
 	}
 	audit["confirmation_cases"] = len(out)
 	return out, audit, nil
-}
-
-func harmCasesFromReplay(result map[string]any) []learning.HarmCase {
-	cases := harmCasesFrom(result)
-	replay := asMap(result["replay_cases"])
-	for i, item := range cases {
-		row := asMap(replay[item.CaseID])
-		if row == nil {
-			continue
-		}
-		if mag := asFloat(row["harm_magnitude"]); mag > 0 {
-			cases[i].Magnitude = mag
-		}
-		if critical, _ := row["critical"].(bool); critical {
-			cases[i].Critical = true
-		}
-		base := asFloat(row["baseline_score"])
-		cand := asFloat(row["candidate_score"])
-		if base > cand && base-cand > cases[i].Magnitude {
-			cases[i].Magnitude = base - cand
-		}
-	}
-	return cases
 }
 
 func (f *Factory) attachMatchedControls(d model.Domain, lesson model.Lesson, result map[string]any) {

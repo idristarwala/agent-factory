@@ -159,7 +159,7 @@ func (f *Factory) spawnOneDownstream(c model.Case, d model.Domain, prop model.Pr
 	}
 	itemID := c.ID + ":" + link.ID
 	auto := true
-	child, err := f.AdmitCase(AdmitOptions{
+	child, err := f.admitLinked(f.callContext(c.ID), "upstream_case", AdmitOptions{
 		DomainID: downstream.ID, ItemID: itemID, Kind: downstream.CaseDefinition,
 		Input: input, AutoAdvance: &auto, Unattended: true,
 		Metadata: map[string]any{

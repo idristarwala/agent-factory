@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import sys
@@ -21,6 +22,9 @@ from proveit.runner import run_offline_suite  # noqa: E402
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Offline Prove It smoke check")
+    parser.add_argument("--without-trials", action="store_true", help="Leave the false-discovery trials to reproduce.py --offline, which runs the same ones")
+    args = parser.parse_args()
     os.environ.setdefault("AGENT_FACTORY_BIN", str(REPO / "agent-factory"))
     errors = coverage_errors()
     if missing_holdouts():
@@ -51,9 +55,8 @@ def main() -> int:
     except Exception as exc:
         pattern = {"error": str(exc)}
         errors.append(f"pattern eval failed: {exc}")
-    trials = run_offline_trials(null_seeds=list(range(100, 160)), planted_seeds=[7, 13])
-    gates = evaluate_offline_gates(trials)
-    gate, agents = gates["detector_baseline"], gates["agents"]
+    gates = {} if args.without_trials else evaluate_offline_gates(run_offline_trials())
+    gate, agents = gates.get("detector_baseline") or {}, gates.get("agents") or {}
     out = REPO / "eval-results"
     out.mkdir(exist_ok=True)
     report = {"baselines": suite, "pattern_eval": pattern, "fdr_gate": gate, "agents_fdr_gate": agents, "errors": errors}
@@ -62,7 +65,7 @@ def main() -> int:
         print("proveit smoke failed:", "; ".join(errors), file=sys.stderr)
         return 1
     for failed in (gate, agents):
-        if not failed["passed"]:
+        if failed and not failed["passed"]:
             print("FDR gate failed:", failed.get("reason"), file=sys.stderr)
             print(json.dumps(failed, indent=2), file=sys.stderr)
             return 1
@@ -70,8 +73,8 @@ def main() -> int:
         json.dumps(
             {
                 "ok": True,
-                "detector_baseline": {"pooled_fdr": gate["pooled_fdr"], "pooled_recall": gate["pooled_recall"]},
-                "agents_offline": {"pooled_fdr": agents["pooled_fdr"], "pooled_recall": agents["pooled_recall"]},
+                "detector_baseline": {"pooled_fdr": gate.get("pooled_fdr"), "pooled_recall": gate.get("pooled_recall")},
+                "agents_offline": {"pooled_fdr": agents.get("pooled_fdr"), "pooled_recall": agents.get("pooled_recall")},
             }
         )
     )

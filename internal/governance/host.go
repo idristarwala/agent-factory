@@ -7,6 +7,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
@@ -76,6 +77,8 @@ type Host interface {
 // Service runs trust, arbiter, critic, rules, approvals, and standing permissions.
 type Service struct {
 	Host Host
+	// arbiterSpan is set on the copy that handles one arbiter review.
+	arbiterSpan *obs.Span
 }
 
 func (s *Service) store() *store.Store {

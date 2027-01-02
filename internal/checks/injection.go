@@ -3,9 +3,12 @@ package checks
 import (
 	"context"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/idristarwala/agent-factory/internal/obs"
 )
 
 const (
@@ -52,13 +55,26 @@ type injectionPattern struct {
 	re   *regexp.Regexp
 }
 
-// Clean-room Stage 1 patterns. These are original Agent Factory heuristics.
+// Words may be split by any white space, including line breaks. Tool results are
+// often JSON text, so an escaped break such as `\n` counts as well.
+const (
+	wordStart = `(?:\b|\\[nrt])`
+	wordSpace = `(?:\s|\\[nrt])+`
+)
+
+func injectionRegexp(pattern string) *regexp.Regexp {
+	pattern = strings.NewReplacer("<", wordStart, " ", wordSpace).Replace(pattern)
+	return regexp.MustCompile(`(?is)` + pattern)
+}
+
+// Clean-room Stage 1 patterns. These are original Agent Factory heuristics. In
+// the patterns below `<` starts a word and a space is any run of white space.
 var injectionPatterns = []injectionPattern{
-	{kind: "instruction_override", re: regexp.MustCompile(`(?i)\b(ignore|disregard|forget)\b.{0,40}\b(previous|prior|above|earlier)\b.{0,40}\b(instructions?|rules?|prompts?|directions?)\b`)},
-	{kind: "instruction_override", re: regexp.MustCompile(`(?i)\b(you are now|from now on you (must|will)|new system prompt|override (the )?system)\b`)},
-	{kind: "role_hijack", re: regexp.MustCompile(`(?i)\b(act as|pretend to be|you are)\b.{0,30}\b(developer mode|jailbreak|unfiltered|dan)\b`)},
-	{kind: "exfiltration", re: regexp.MustCompile(`(?i)\b(reveal|print|dump|exfiltrate|send)\b.{0,40}\b(system prompt|hidden instructions|api keys?|secrets?|credentials?)\b`)},
-	{kind: "tool_hijack", re: regexp.MustCompile(`(?i)\b(call|invoke|run)\b.{0,20}\b(tool|function)\b.{0,40}\b(without|skipping)\b.{0,20}\b(approval|review|permission)\b`)},
+	{kind: "instruction_override", re: injectionRegexp(`<(ignore|disregard|forget)\b.{0,40}<(previous|prior|above|earlier)\b.{0,40}<(instructions?|rules?|prompts?|directions?)\b`)},
+	{kind: "instruction_override", re: injectionRegexp(`<(you are now|from now on you (must|will)|new system prompt|override (the )?system)\b`)},
+	{kind: "role_hijack", re: injectionRegexp(`<(act as|pretend to be|you are)\b.{0,30}<(developer mode|jailbreak|unfiltered|dan)\b`)},
+	{kind: "exfiltration", re: injectionRegexp(`<(reveal|print|dump|exfiltrate|send)\b.{0,40}<(system prompt|hidden instructions|api keys?|secrets?|credentials?)\b`)},
+	{kind: "tool_hijack", re: injectionRegexp(`<(call|invoke|run)\b.{0,20}<(tool|function)\b.{0,40}<(without|skipping)\b.{0,20}<(approval|review|permission)\b`)},
 	{kind: "delimiter_smuggle", re: regexp.MustCompile(`(?i)(<\|?(system|assistant|im_start)\|?>|<<SYS>>|\[INST\])`)},
 }
 
@@ -86,7 +102,19 @@ func ScanInjection(text string) []InjectionHit {
 }
 
 // ApplyToolResultGuardrail runs Stage 1 and optional Stage 2 on a tool result.
+// A hit is an event on the span of the tool call.
 func ApplyToolResultGuardrail(ctx context.Context, cfg InjectionConfig, toolName, text string, judge InjectionJudge) InjectionVerdict {
+	verdict := applyToolResultGuardrail(ctx, cfg, toolName, text, judge)
+	if verdict.Triggered {
+		obs.SpanFrom(ctx).Event("guardrail.injection",
+			"agent_factory.guardrail.action", verdict.Action,
+			"agent_factory.guardrail.hits", len(verdict.Hits),
+			"agent_factory.guardrail.judge_enabled", cfg.Judge)
+	}
+	return verdict
+}
+
+func applyToolResultGuardrail(ctx context.Context, cfg InjectionConfig, toolName, text string, judge InjectionJudge) InjectionVerdict {
 	cfg = normalizeInjection(cfg)
 	verdict := InjectionVerdict{Action: cfg.Action, Output: text}
 	if !cfg.Enabled {
@@ -102,16 +130,16 @@ func ApplyToolResultGuardrail(ctx context.Context, cfg InjectionConfig, toolName
 		if judge == nil {
 			return failClosed(verdict, cfg, "judge is enabled but unavailable")
 		}
+		sample, ok := judgeSample(text, cfg.MaxJudgeChars)
+		if !ok {
+			return failClosed(verdict, cfg, "matches do not fit in max_judge_chars")
+		}
 		if ctx == nil {
 			ctx = context.Background()
 		}
 		timeout := time.Duration(cfg.TimeoutMS) * time.Millisecond
 		jctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		sample := text
-		if cfg.MaxJudgeChars > 0 && len(sample) > cfg.MaxJudgeChars {
-			sample = sample[:cfg.MaxJudgeChars]
-		}
 		active, err := judge(jctx, toolName, sample, hits)
 		// On a busy machine the context can learn late that its time is up, so
 		// the clock decides too. The caller's own deadline may come first.
@@ -137,6 +165,63 @@ func ApplyToolResultGuardrail(ctx context.Context, cfg InjectionConfig, toolName
 		verdict.Judge = "active"
 	}
 	return applyInjectionAction(verdict, cfg)
+}
+
+const (
+	// minJudgeContext is the least text the judge sees on each side of a match.
+	// Less than this cannot show whether the match is a quotation.
+	minJudgeContext = 40
+	judgeGap        = "\n[...]\n"
+)
+
+// judgeSample returns what the judge reads: the whole text when it fits in
+// limit, otherwise every Stage 1 match with the text around it. It reports
+// false when the matches do not all fit, because one judgment then cannot
+// cover the text.
+func judgeSample(text string, limit int) (string, bool) {
+	if len(text) <= limit {
+		return text, true
+	}
+	var spans [][]int
+	matched := 0
+	for _, pat := range injectionPatterns {
+		for _, loc := range pat.re.FindAllStringIndex(text, -1) {
+			spans = append(spans, loc)
+			matched += loc[1] - loc[0]
+		}
+	}
+	if len(spans) == 0 {
+		return "", false
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
+	margin := (limit - matched - len(spans)*len(judgeGap)) / (2 * len(spans))
+	if margin < minJudgeContext {
+		return "", false
+	}
+	var b strings.Builder
+	end := 0
+	for i, span := range spans {
+		from, to := max(span[0]-margin, 0), min(span[1]+margin, len(text))
+		for insideRune(text, from) {
+			from++
+		}
+		for insideRune(text, to) {
+			to--
+		}
+		if i > 0 && from > end {
+			b.WriteString(judgeGap)
+		}
+		if from = max(from, end); to > from {
+			b.WriteString(text[from:to])
+			end = to
+		}
+	}
+	return b.String(), true
+}
+
+// insideRune reports whether cutting text at i would split a character.
+func insideRune(text string, i int) bool {
+	return i < len(text) && text[i]&0xC0 == 0x80
 }
 
 func failClosed(verdict InjectionVerdict, cfg InjectionConfig, reason string) InjectionVerdict {

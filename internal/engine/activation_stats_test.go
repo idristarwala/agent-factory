@@ -85,7 +85,7 @@ func TestBoundedHarmLetsMinorRegressionPass(t *testing.T) {
 	base, cand := syntheticPairs(180, 1)
 	pairs, _ := learning.AssessPairs(base, cand, 5)
 	applyNonRegressionVerdict(pairs, 181, 3, f.harmPolicy(d, model.LessonJudgment), harmCasesFrom(pairs))
-	if pairs["verdict"] != "passed_no_regressions" {
+	if pairs["verdict"] != learning.VerdictBoundedHarm {
 		t.Fatalf("180/1 should pass bounded harm: %#v", pairs)
 	}
 	strict := true

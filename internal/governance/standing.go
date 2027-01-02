@@ -40,7 +40,10 @@ func (s *Service) GrantStanding(grantor, domainID, caseKind, action string, min,
 	if err != nil {
 		return model.StandingPermission{}, err
 	}
-	if !hasAuthority(person, d, action) && !hasAuthority(person, d, "decide") {
+	// Owner and policy may grant anything. Everyone else can only pass on an
+	// action they may take themselves, and so never every action at once.
+	ownerOrPolicy := contains(person.Authorities, "owner") || contains(person.Authorities, "policy")
+	if !ownerOrPolicy && (action == "" || action == "*" || !hasAuthority(person, d, action)) {
 		return model.StandingPermission{}, s.refuse("standing", "granted only by a person who holds that authority")
 	}
 	perm := model.StandingPermission{

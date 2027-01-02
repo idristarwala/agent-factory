@@ -62,10 +62,10 @@ class PathMetricsTests(unittest.TestCase):
         null = {"path": "hypothesis_loop", "confirmed": [], "detector_baseline": {"confirmed": []}}
 
         def run(planted_result):
-            def fake_run(binary, discovery, holdout, work):
-                return planted_result if "planted" in str(work) else null
+            def fake_run(seal, discovery, holdout):
+                return planted_result if discovery else null
 
-            with unittest.mock.patch("harness.path_metrics.scenario_records", return_value=([], [], [], [], labels)), unittest.mock.patch(
+            with unittest.mock.patch("harness.path_metrics.scenario_records", return_value=([{"sku": "SKU-G1"}], [], [], [], labels)), unittest.mock.patch(
                 "harness.path_metrics._run_discover", side_effect=fake_run
             ):
                 return report(Path("/bin/true"))
@@ -88,12 +88,12 @@ class PathMetricsTests(unittest.TestCase):
         }
         null = {"path": "model_plan", "confirmed": []}
 
-        def fake_run(binary, discovery, holdout, work):
-            return planted if "planted" in str(work) else null
+        def fake_run(seal, discovery, holdout):
+            return planted if discovery else null
 
         with unittest.mock.patch("harness.path_metrics._binary", return_value=Path("/bin/true")), unittest.mock.patch(
             "harness.path_metrics.scenario_records",
-            return_value=([], [], [], [], labels),
+            return_value=([{"sku": "SKU-G1"}], [], [], [], labels),
         ), unittest.mock.patch("harness.path_metrics._run_discover", side_effect=fake_run):
             summary = report(Path("/bin/true"))
         row = summary["by_path"]["model_plan"]
