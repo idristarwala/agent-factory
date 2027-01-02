@@ -71,6 +71,15 @@ func RobustZ(value, med, mad float64) float64 {
 	return math.Abs(value-med) / scale
 }
 
+// upperRobustZ scores only values above the median. Anything within tol of the
+// median scores 0, and tol is the smallest spread used as the scale.
+func upperRobustZ(value, med, mad, tol float64) float64 {
+	if value-med <= tol {
+		return 0
+	}
+	return (value - med) / math.Max(madScale*mad, math.Max(tol, 1e-12))
+}
+
 // RollingResidualMAD scores each residual against a centered rolling window.
 func RollingResidualMAD(residual []float64, window int) []float64 {
 	n := len(residual)

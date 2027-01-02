@@ -357,10 +357,10 @@ func (s *Service) ListReplicationGates(subjectKind, subjectID string) ([]model.R
 
 func passingVerdict(verdict string) bool {
 	switch strings.ToLower(strings.TrimSpace(verdict)) {
-	case "supports", "passed", "passed_no_regressions", "confirmed", "validated":
+	case "confirmed", "validated":
 		return true
 	default:
-		return false
+		return learning.PassingAssessment(verdict)
 	}
 }
 

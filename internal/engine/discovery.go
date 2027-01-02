@@ -1473,29 +1473,6 @@ func (f *Factory) applyHoldout(lesson model.Lesson, kept []string, opts AssessOp
 	return out, audit, nil
 }
 
-func harmCasesFromReplay(result map[string]any) []learning.HarmCase {
-	cases := harmCasesFrom(result)
-	replay := asMap(result["replay_cases"])
-	for i, item := range cases {
-		row := asMap(replay[item.CaseID])
-		if row == nil {
-			continue
-		}
-		if mag := asFloat(row["harm_magnitude"]); mag > 0 {
-			cases[i].Magnitude = mag
-		}
-		if critical, _ := row["critical"].(bool); critical {
-			cases[i].Critical = true
-		}
-		base := asFloat(row["baseline_score"])
-		cand := asFloat(row["candidate_score"])
-		if base > cand && base-cand > cases[i].Magnitude {
-			cases[i].Magnitude = base - cand
-		}
-	}
-	return cases
-}
-
 func (f *Factory) attachMatchedControls(d model.Domain, lesson model.Lesson, result map[string]any) {
 	policy := f.discoveryPolicy(d)
 	if len(policy.MatchDimensions) == 0 && lesson.DiscoveryRunID == "" {

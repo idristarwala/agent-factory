@@ -60,3 +60,15 @@ func TestNaNRejected(t *testing.T) {
 		t.Fatal("expected NaN rejection")
 	}
 }
+
+func TestAUPRCCountsTiedScoresTogether(t *testing.T) {
+	for _, labels := range [][]int{{1, 1, 0, 0}, {0, 0, 1, 1}} {
+		if got, err := AUPRC([]float64{0, 0, 0, 0}, labels); err != nil || got != 0.5 {
+			t.Fatalf("labels %v: got %v %v, want the base rate 0.5", labels, got, err)
+		}
+	}
+	// One clear hit, then a tie of one hit and one miss.
+	if got, _ := AUPRC([]float64{0.9, 0.5, 0.5}, []int{1, 0, 1}); got < 0.833 || got > 0.834 {
+		t.Fatalf("got %v, want (1 + 2/3) / 2", got)
+	}
+}

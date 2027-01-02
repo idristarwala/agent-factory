@@ -402,6 +402,7 @@ func (s *Service) DiscoverRules(ctx context.Context, d model.Domain, design stew
 				lesson.WaitReason = "it could not be compared with the other rules"
 			} else {
 				lesson.ConflictsWith = append(lesson.ConflictsWith, again.ConflictsWith...)
+				lesson.Affects = stricterAffects(lesson.Affects, again.Affects)
 			}
 		}
 		if err := s.Host.KeepRead(lesson, append(append([]model.Lesson{}, inPlay...), kept...), report); err != nil {
@@ -410,6 +411,16 @@ func (s *Service) DiscoverRules(ctx context.Context, d model.Domain, design stew
 		kept = append(kept, lesson)
 	}
 	return nil
+}
+
+// stricterAffects combines two readings of what a rule affects. A named area
+// (money, permissions or customers) outranks "unclear", and "none" needs both
+// readings to agree.
+func stricterAffects(first, second string) string {
+	if first == "none" || first == "unclear" && second != "none" {
+		return second
+	}
+	return first
 }
 
 // unusedFindings lists confirmed findings no rule came from yet, and whether
