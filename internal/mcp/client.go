@@ -562,7 +562,7 @@ func (c *Client) enforceCommandPolicy() error {
 	return err
 }
 
-func (c *Client) callOnce(ctx context.Context, method string, params map[string]any) (any, error) {
+func (c *Client) callOnce(ctx context.Context, method string, params map[string]any) (out any, err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -578,10 +578,9 @@ func (c *Client) callOnce(ctx context.Context, method string, params map[string]
 	c.next++
 	id := c.next
 	c.mu.Unlock()
-	req := map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}
-	ctx, span := obs.Start(ctx, "mcp."+method)
-	span.Set("mcp.method", method)
-	defer span.End()
+	ctx, span := c.startCall(ctx, method, params)
+	defer func() { endCall(span, out, err) }()
+	req := map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": withTraceMeta(ctx, method, params)}
 	if c.Transport == "http" || c.Transport == "streamable-http" {
 		value, err := c.callHTTP(ctx, req)
 		if err != nil && c.OAuth != nil && strings.Contains(err.Error(), "mcp http status 401") {
@@ -921,7 +920,7 @@ func (c *Client) callHTTP(ctx context.Context, req map[string]any) (any, error) 
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json, text/event-stream")
-	obs.InjectRequest(httpReq)
+	obs.InjectRequestBaggage(httpReq)
 	c.mu.Lock()
 	sessionID := c.sessionID
 	c.mu.Unlock()

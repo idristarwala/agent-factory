@@ -19,6 +19,12 @@ type (
 	Verifier = intern.Verifier
 	// Undoer reverses a delivered change when the target supports undo.
 	Undoer = intern.Undoer
+	// ContextSender is implemented by targets that take the case's context,
+	// which carries its trace, on Send.
+	ContextSender = intern.ContextSender
+	// ContextBinder is implemented by targets that take the case's context on
+	// every call.
+	ContextBinder = intern.ContextBinder
 )
 
 // Bool returns a pointer to v for SendResult.Applied.

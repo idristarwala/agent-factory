@@ -55,7 +55,7 @@ func (s *Service) VerifyDelivery(actionID string) (model.Action, error) {
 		}
 		return action, nil
 	}
-	tgt := s.Host.TargetFor(action.Target)
+	tgt := s.target(action.CaseID, action.Target)
 	if tgt == nil {
 		return model.Action{}, s.Host.Refuse("Verify", "unknown target "+action.Target)
 	}
@@ -63,7 +63,7 @@ func (s *Service) VerifyDelivery(actionID string) (model.Action, error) {
 	if action.State == model.ActionUndone {
 		expected = action.PriorState
 	}
-	read := readTarget(tgt, action.Key, expected)
+	read := s.readTarget(action.CaseID, tgt, action.Key, expected)
 	verification := model.DeliveryVerification{
 		State: read.State, Observed: read.Observed, VerifiedAt: s.Host.Clock().NowISO(), Note: read.Note, Error: read.Err,
 	}
@@ -144,7 +144,7 @@ func (s *Service) ReverseDelivery(actionID, actorID, reason string) (model.Actio
 	if action.Shadow {
 		return model.Action{}, s.Host.Refuse("Undo", "practice mode did not send a change, so there is nothing to reverse")
 	}
-	tgt := s.Host.TargetFor(action.Target)
+	tgt := s.target(action.CaseID, action.Target)
 	if tgt == nil {
 		return model.Action{}, s.Host.Refuse("Undo", "unknown target "+action.Target)
 	}
@@ -161,7 +161,7 @@ func (s *Service) ReverseDelivery(actionID, actorID, reason string) (model.Actio
 		return model.Action{}, err
 	}
 	s.Host.Event("undo_intent", map[string]any{"action_id": action.ID, "actor_id": actorID, "reason": action.UndoReason})
-	result := undoer.Undo(action.Key, action.Content, action.PriorState)
+	result := s.undoTarget(action, undoer)
 	if result.LostReply || result.Applied == nil {
 		action.State = model.ActionUnknown
 		if err := s.Host.Save("action", action.ID, action); err != nil {

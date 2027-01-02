@@ -80,10 +80,6 @@ func (f *Factory) UnbindWorkContext(caseID string) {
 	runtime.UnbindWorkContext(caseID)
 }
 
-func (f *Factory) callContext(caseID string) context.Context {
-	return runtime.CallContext(caseID)
-}
-
 func (f *Factory) CaseTraceContext(caseID string) (context.Context, error) {
 	return f.runtimeRunner().CaseTraceContext(caseID)
 }
@@ -302,7 +298,7 @@ func (h factoryRuntimeHost) CanAffordRetry(d model.Domain, c model.Case, cost fl
 }
 
 func (h factoryRuntimeHost) CallContext(caseID string) context.Context {
-	return runtime.CallContext(caseID)
+	return h.f.callContext(caseID)
 }
 
 func (h factoryRuntimeHost) Store() *store.Store {
@@ -568,8 +564,8 @@ func (h factoryRuntimeHost) SearchWeb(ctx context.Context, c model.Case, d model
 func (h factoryRuntimeHost) HandleCompareRecordsTool(name string, args map[string]any) (any, bool, error) {
 	return h.f.handleCompareRecordsTool(name, args)
 }
-func (h factoryRuntimeHost) HandleMCPResourceTool(d model.Domain, name string, args map[string]any) (any, bool, error) {
-	return h.f.handleMCPResourceTool(d, name, args)
+func (h factoryRuntimeHost) HandleMCPResourceTool(ctx context.Context, d model.Domain, name string, args map[string]any) (any, bool, error) {
+	return h.f.handleMCPResourceTool(ctx, d, name, args)
 }
 func (h factoryRuntimeHost) HandleMemoryTool(c model.Case, d model.Domain, name string, args map[string]any) (any, bool, error) {
 	return h.f.handleMemoryTool(c, d, name, args)
@@ -577,8 +573,8 @@ func (h factoryRuntimeHost) HandleMemoryTool(c model.Case, d model.Domain, name 
 func (h factoryRuntimeHost) HandleWikiTool(c model.Case, d model.Domain, name string, args map[string]any) (any, bool, error) {
 	return h.f.handleWikiTool(c, d, name, args)
 }
-func (h factoryRuntimeHost) CallAddonHTTPTool(d model.Domain, name string, args map[string]any) (any, error) {
-	return h.f.callAddonHTTPTool(d, name, args)
+func (h factoryRuntimeHost) CallAddonHTTPTool(ctx context.Context, d model.Domain, name string, args map[string]any) (any, error) {
+	return h.f.callAddonHTTPTool(ctx, d, name, args)
 }
 func (h factoryRuntimeHost) ScanToolSecrets(d model.Domain, toolName string, payload any) ([]model.SecretFinding, any, error) {
 	return h.f.scanToolSecrets(d, toolName, payload)

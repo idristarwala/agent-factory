@@ -29,7 +29,7 @@ func (r *Runner) PausedTurnError(c model.Case, pending model.DeferredToolRequest
 	}
 }
 
-func (r *Runner) HandleDeferredPause(c model.Case, d model.Domain, runID string, turn int, call providers.ToolCall, payload map[string]any) (model.DeferredToolRequest, map[string]any, bool, error) {
+func (r *Runner) handleDeferredPause(c model.Case, d model.Domain, runID string, turn int, call providers.ToolCall, payload map[string]any) (model.DeferredToolRequest, map[string]any, bool, error) {
 	kind := deferredKind(payload)
 	mode := domainGovernanceMode(d)
 	if kind == model.DeferredKindHumanApproval && mode == model.GovernanceAutonomous {

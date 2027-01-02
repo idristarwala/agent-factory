@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"context"
 	"fmt"
 	"strings"
 
@@ -34,11 +33,13 @@ func (r *Runner) ColdVerifierProvider(d model.Domain) providers.Provider {
 }
 
 type coldVerifierResult struct {
-	Verdict string
-	Claims  []model.ColdClaim
-	Answer  any
-	Notes   string
-	Usage   providers.Usage
+	// Unreadable is true when the reply held no verdict and the default was used.
+	Unreadable bool
+	Verdict    string
+	Claims     []model.ColdClaim
+	Answer     any
+	Notes      string
+	Usage      providers.Usage
 }
 
 func (r *Runner) RunColdVerifier(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, lessons []string) (model.Proposal, error) {
@@ -89,7 +90,7 @@ func (r *Runner) RunColdVerifier(c model.Case, d model.Domain, prop model.Propos
 	return prop, nil
 }
 
-func (r *Runner) InspectCold(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, round int, lessons []string) (coldVerifierResult, error) {
+func (r *Runner) inspectCold(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, round int, lessons []string) (coldVerifierResult, error) {
 	provider := r.ColdVerifierProvider(d)
 	if provider.Name() == "offline" {
 		verdict := "confirm"
@@ -144,10 +145,10 @@ func (r *Runner) InspectCold(c model.Case, d model.Domain, prop model.Proposal, 
 	if parsed == nil {
 		parsed = providers.ExtractJSONObject(resp.Text)
 	}
-	result := coldVerifierResult{Verdict: "confirm", Usage: resp.Usage, Answer: prop.Answer}
+	result := coldVerifierResult{Verdict: "confirm", Unreadable: true, Usage: resp.Usage, Answer: prop.Answer}
 	if parsed != nil {
 		if v := strings.ToLower(strings.TrimSpace(fmt.Sprint(parsed["verdict"]))); v == "reject" || v == "correct" || v == "confirm" {
-			result.Verdict = v
+			result.Verdict, result.Unreadable = v, false
 		}
 		result.Notes = fmt.Sprint(parsed["notes"])
 		if parsed["corrected_answer"] != nil {
@@ -296,10 +297,12 @@ func (r *Runner) VerifierProvider(d model.Domain) providers.Provider {
 }
 
 type verifierResult struct {
-	Verdict string
-	Defects []string
-	Notes   string
-	Usage   providers.Usage
+	// Unreadable is true when the reply held no verdict and the default was used.
+	Unreadable bool
+	Verdict    string
+	Defects    []string
+	Notes      string
+	Usage      providers.Usage
 }
 
 func (r *Runner) RunAdversarialVerifier(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request) (model.Proposal, error) {
@@ -380,7 +383,7 @@ func (r *Runner) ReviewProposal(caseID string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	facts, err := r.host.SnapshotFacts(context.Background(), c.SnapshotID)
+	facts, err := r.host.SnapshotFacts(r.live(c.ID), c.SnapshotID)
 	if err != nil {
 		return nil, err
 	}
@@ -400,7 +403,7 @@ func (r *Runner) ReviewProposal(caseID string) (map[string]any, error) {
 	}, nil
 }
 
-func (r *Runner) InspectProposal(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, round int) (verifierResult, error) {
+func (r *Runner) inspectProposal(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, round int) (verifierResult, error) {
 	cfg := d.AdversarialVerifier
 	provider := r.VerifierProvider(d)
 	if provider.Name() == "offline" {
@@ -431,11 +434,13 @@ func (r *Runner) InspectProposal(c model.Case, d model.Domain, prop model.Propos
 	if parsed == nil {
 		parsed = providers.ExtractJSONObject(resp.Text)
 	}
-	result := verifierResult{Verdict: model.VerifierApprove, Usage: resp.Usage}
+	result := verifierResult{Verdict: model.VerifierApprove, Unreadable: true, Usage: resp.Usage}
 	if parsed != nil {
-		if v := strings.ToLower(strings.TrimSpace(fmt.Sprint(parsed["verdict"]))); v == model.VerifierReject || v == "challenge" {
+		v := strings.ToLower(strings.TrimSpace(fmt.Sprint(parsed["verdict"])))
+		if v == model.VerifierReject || v == "challenge" {
 			result.Verdict = model.VerifierReject
 		}
+		result.Unreadable = parsed["verdict"] == nil || v == ""
 		result.Defects = stringSlice(parsed["defects"])
 		result.Notes = fmt.Sprint(parsed["notes"])
 	}
@@ -455,7 +460,7 @@ func (r *Runner) ReviseAfterVerifier(c model.Case, d model.Domain, prop model.Pr
 	if author.Name() == "offline" && (len(d.OfflineRules) > 0 || domainHasFields(d)) {
 		resp, err = r.host.Complete(d, reviseReq, facts, req.Lessons)
 	} else {
-		resp, err = author.Complete(context.Background(), reviseReq)
+		resp, err = author.Complete(r.live(c.ID), reviseReq)
 		r.host.RecordModelCall(d.ID, "worker", author, resp)
 	}
 	if err != nil {

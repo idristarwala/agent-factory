@@ -31,7 +31,7 @@ func (d *Declarative) lookupHTTP(spec Spec, req Request) Lookup {
 	if spec.TimeoutSeconds > 0 {
 		timeout = time.Duration(spec.TimeoutSeconds * float64(time.Second))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(req.context(), timeout)
 	defer cancel()
 
 	var body io.Reader

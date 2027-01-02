@@ -281,6 +281,13 @@ func (s *Store) ClaimWork(workerID, token, now, leaseUntil string) (*model.WorkI
 		if err != nil {
 			return err
 		}
+		raw, err := s.GetTx(tx, "work", item.ID)
+		if err != nil {
+			return err
+		}
+		item.Trace, _ = raw["trace"].(string)
+		item.AttemptTrace, _ = raw["attempt_trace"].(string)
+		item.TakenOver = item.Status == "leased"
 		item.Status = "leased"
 		item.WorkerID = workerID
 		item.FencingToken = token
@@ -297,6 +304,26 @@ func (s *Store) ClaimWork(workerID, token, now, leaseUntil string) (*model.WorkI
 		return nil
 	})
 	return claimed, err
+}
+
+// NoteWorkAttempt records the trace of the attempt that holds the lease, so the
+// next attempt can link to it. It does nothing when the lease is gone.
+func (s *Store) NoteWorkAttempt(workID, token, traceparent string) error {
+	return s.Tx(func(tx *sql.Tx) error {
+		held, err := s.lockHeldWork(tx, workID, token, false)
+		if err == sql.ErrNoRows {
+			return nil
+		}
+		if err != nil || !held {
+			return err
+		}
+		raw, err := s.GetTx(tx, "work", workID)
+		if err != nil || raw == nil {
+			return err
+		}
+		raw["attempt_trace"] = traceparent
+		return s.PutTx(tx, "work", workID, raw)
+	})
 }
 
 func (s *Store) CompleteWork(workID, token string, result map[string]any) (bool, error) {

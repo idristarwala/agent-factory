@@ -44,8 +44,10 @@ type Span struct {
 	SpanID       string
 	ParentSpanID string
 
-	otel trace.Span
-	once sync.Once
+	name  string
+	otel  trace.Span
+	once  sync.Once
+	onEnd func()
 }
 
 type startConfig struct {
@@ -97,7 +99,7 @@ func Start(ctx context.Context, name string, opts ...StartOption) (context.Conte
 	}
 	ctx, started := currentTracer().Start(ctx, name, trace.WithSpanKind(cfg.kind), trace.WithLinks(cfg.links...), trace.WithAttributes(attrs...))
 	sc := started.SpanContext()
-	span := &Span{TraceID: sc.TraceID().String(), SpanID: sc.SpanID().String(), otel: started}
+	span := &Span{TraceID: sc.TraceID().String(), SpanID: sc.SpanID().String(), name: name, otel: started}
 	if parent.IsValid() {
 		span.ParentSpanID = parent.SpanID().String()
 	}
@@ -154,9 +156,18 @@ func (s *Span) Set(key string, value any) {
 	}
 }
 
+// Name is the span's name.
+func (s *Span) Name() string {
+	if s == nil {
+		return ""
+	}
+	return s.name
+}
+
 // SetName renames the span.
 func (s *Span) SetName(name string) {
 	if s != nil && s.otel != nil && name != "" {
+		s.name = name
 		s.otel.SetName(name)
 	}
 }
@@ -222,7 +233,12 @@ func (s *Span) End() {
 	if s == nil || s.otel == nil {
 		return
 	}
-	s.once.Do(func() { s.otel.End() })
+	s.once.Do(func() {
+		if s.onEnd != nil {
+			s.onEnd()
+		}
+		s.otel.End()
+	})
 }
 
 // Traceparent is the span's W3C traceparent, with its real sampling flag.
@@ -313,6 +329,12 @@ func Rejoin(ctx, from context.Context) context.Context {
 	ctx = WithDomain(ctx, Domain(from))
 	if contentForbidden(from) {
 		ctx = WithoutContent(ctx)
+	}
+	if branched(from) {
+		ctx = Branch(ctx)
+	}
+	if id, ok := from.Value(traceSeedKey{}).(trace.TraceID); ok {
+		ctx = context.WithValue(ctx, traceSeedKey{}, id)
 	}
 	return ctx
 }

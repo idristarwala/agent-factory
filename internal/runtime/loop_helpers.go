@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -223,8 +222,6 @@ func forecastToolsEnabled(d model.Domain) bool {
 	}
 	return false
 }
-
-func liveContext() context.Context { return context.Background() }
 
 func stampMessage(msg model.ChatMessage, source, authority string) model.ChatMessage {
 	msg.Source = source

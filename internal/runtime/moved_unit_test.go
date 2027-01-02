@@ -82,7 +82,7 @@ func TestToolWithdrawalRefusesStaleCalls(t *testing.T) {
 	}
 	host := newLoopHost(t, nil)
 	host.seedCase(t, d, model.Case{ID: "c1"})
-	trace := New(host).ExecuteToolCall(liveContext(), model.Case{ID: "c1"}, d, rt.InlineTools(), providers.ToolCall{
+	trace := New(host).ExecuteToolCall(context.Background(), model.Case{ID: "c1"}, d, rt.InlineTools(), providers.ToolCall{
 		ID: "t1", Function: providers.ToolCallFunction{Name: "discover", Arguments: `{}`},
 	}, 1, nil, rt)
 	if !trace.IsError || !strings.Contains(fmtString(trace.Result), "withdrawn") {

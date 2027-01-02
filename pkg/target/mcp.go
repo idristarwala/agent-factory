@@ -98,26 +98,26 @@ func (m *MCP) Capabilities() Capabilities {
 
 func (m *MCP) SupportsUndo() bool { return m.UndoTool != "" }
 
-func (m *MCP) Verify(key string, expected map[string]any) Readback {
-	state, err := m.ReadState()
+func (m *MCP) verify(ctx context.Context, key string, expected map[string]any) Readback {
+	state, err := m.readState(ctx)
 	if err != nil {
 		return Readback{State: "still_waiting", Note: "target state cannot be read", Err: err.Error()}
 	}
 	if contentMatchesMCP(state, expected) {
 		return Readback{State: "matched", Observed: state, Note: "readback matches the delivered change"}
 	}
-	found := m.Lookup(key)
+	found := m.lookup(ctx, key)
 	if found != nil && found.Applied == nil {
 		return Readback{State: "still_waiting", Observed: state, Note: firstNonEmpty(found.Proof, "not visible yet")}
 	}
 	return Readback{State: "not_matched", Observed: state, Note: "readback differs from the delivered change"}
 }
 
-func (m *MCP) Undo(key string, content, prior map[string]any) SendResult {
+func (m *MCP) undo(ctx context.Context, key string, content, prior map[string]any) SendResult {
 	if m.UndoTool == "" {
 		return SendResult{Applied: Bool(false), Proof: "target does not support undo"}
 	}
-	raw, err := m.call(m.UndoTool, map[string]any{"key": key, "content": content, "prior_state": prior})
+	raw, err := m.call(ctx, m.UndoTool, map[string]any{"key": key, "content": content, "prior_state": prior})
 	if err != nil {
 		return SendResult{Proof: "reply lost: " + err.Error(), LostReply: true}
 	}
@@ -141,13 +141,13 @@ func contentMatchesMCP(observed, expected map[string]any) bool {
 	return valuesMatch(observed, expected)
 }
 
-func (m *MCP) ReadState() (map[string]any, error) {
+func (m *MCP) readState(ctx context.Context) (map[string]any, error) {
 	if m.StateTool == "" {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		return cloneMap(m.state), nil
 	}
-	raw, err := m.call(m.StateTool, map[string]any{})
+	raw, err := m.call(ctx, m.StateTool, map[string]any{})
 	if err != nil {
 		return nil, err
 	}
@@ -158,14 +158,15 @@ func (m *MCP) ReadState() (map[string]any, error) {
 	return state, nil
 }
 
-func (m *MCP) Send(key string, content, reliedOn map[string]any) SendResult {
+// SendContext applies the change through the MCP tool.
+func (m *MCP) SendContext(ctx context.Context, key string, content, reliedOn map[string]any) SendResult {
 	m.mu.Lock()
 	if prev, ok := m.applied[key]; ok {
 		m.mu.Unlock()
 		return prev
 	}
 	m.mu.Unlock()
-	raw, err := m.call(m.Tool, map[string]any{"key": key, "content": content, "relied_on": reliedOn})
+	raw, err := m.call(ctx, m.Tool, map[string]any{"key": key, "content": content, "relied_on": reliedOn})
 	if err != nil {
 		return SendResult{Proof: "reply lost: " + err.Error(), LostReply: true}
 	}
@@ -181,7 +182,7 @@ func (m *MCP) Send(key string, content, reliedOn map[string]any) SendResult {
 	return result
 }
 
-func (m *MCP) Lookup(key string) *SendResult {
+func (m *MCP) lookup(ctx context.Context, key string) *SendResult {
 	if m.LookupTool == "" {
 		m.mu.Lock()
 		defer m.mu.Unlock()
@@ -191,7 +192,7 @@ func (m *MCP) Lookup(key string) *SendResult {
 		}
 		return &SendResult{Proof: "not found"}
 	}
-	raw, err := m.call(m.LookupTool, map[string]any{"key": key})
+	raw, err := m.call(ctx, m.LookupTool, map[string]any{"key": key})
 	if err != nil {
 		return &SendResult{Proof: "not found yet"}
 	}
@@ -199,14 +200,14 @@ func (m *MCP) Lookup(key string) *SendResult {
 	return &result
 }
 
-func (m *MCP) Remembers(key string) bool {
+func (m *MCP) remembers(ctx context.Context, key string) bool {
 	m.mu.Lock()
 	_, ok := m.applied[key]
 	m.mu.Unlock()
 	if ok {
 		return true
 	}
-	found := m.Lookup(key)
+	found := m.lookup(ctx, key)
 	return found != nil && found.Applied != nil && *found.Applied
 }
 
@@ -218,8 +219,8 @@ func (m *MCP) Close() error {
 	return m.client.Close()
 }
 
-func (m *MCP) call(tool string, args map[string]any) (any, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), clientTimeout(m.client))
+func (m *MCP) call(ctx context.Context, tool string, args map[string]any) (any, error) {
+	ctx, cancel := context.WithTimeout(ctx, clientTimeout(m.client))
 	defer cancel()
 	return m.client.CallTool(ctx, tool, args)
 }

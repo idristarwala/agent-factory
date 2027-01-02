@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"context"
 	"database/sql"
 	"regexp"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
 
@@ -131,7 +131,7 @@ func (r *Runner) PostBoardMessage(caseID string, in BoardPostInput) (model.CaseB
 	return msg, nil
 }
 
-func (r *Runner) AppendBoard(c model.Case, d model.Domain, authorID, role, kind, body string, mentions, refs []string, usage model.TokenUsage, dryRun bool) (model.CaseBoardMessage, error) {
+func (r *Runner) appendBoard(c model.Case, d model.Domain, authorID, role, kind, body string, mentions, refs []string, usage model.TokenUsage, dryRun bool) (model.CaseBoardMessage, error) {
 	r.swarmMu.Lock()
 	defer r.swarmMu.Unlock()
 	policy := NormalizeSwarmPolicy(d.SwarmPolicy, d.SpecialistPolicy)
@@ -185,7 +185,7 @@ func (r *Runner) SubscribeBoard(caseID string) (<-chan model.CaseBoardMessage, f
 	if r.host.Store() != nil {
 		scoped := r.host.Store()
 		if tenant := r.host.Store().CurrentTenant(); tenant != "" {
-			scoped = r.host.Store().For(store.WithTenant(context.Background(), tenant))
+			scoped = r.host.Store().For(store.WithTenant(r.live(caseID), tenant))
 		}
 		peer, peerCancel := scoped.SubscribeNotify("board")
 		go func() {
@@ -395,7 +395,7 @@ func (r *Runner) WakeMentioned(c model.Case, d model.Domain, msg model.CaseBoard
 	return r.host.Store().Tx(func(tx *sql.Tx) error {
 		return r.host.Store().EnqueueWork(tx, model.WorkItem{
 			ID: ids.New("work"), CaseID: c.ID, Kind: "advance", Status: "ready",
-			NextAttemptAt: now, CreatedAt: now,
+			NextAttemptAt: now, CreatedAt: now, Trace: obs.Traceparent(r.host.CallContext(c.ID)),
 		})
 	})
 }

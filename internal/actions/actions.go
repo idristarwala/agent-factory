@@ -11,14 +11,20 @@ import (
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/target"
 )
 
 func sendTarget(ctx context.Context, tgt target.Target, key string, content, reliedOn map[string]any) target.SendResult {
+	ctx, span := obs.Start(ctx, "target.send", obs.WithKind(obs.KindClient), obs.WithAttrs("agent_factory.target", tgt.Name()))
+	var result target.SendResult
 	if sender, ok := tgt.(target.ContextSender); ok {
-		return sender.SendContext(ctx, key, content, reliedOn)
+		result = sender.SendContext(ctx, key, content, reliedOn)
+	} else {
+		result = tgt.Send(key, content, reliedOn)
 	}
-	return tgt.Send(key, content, reliedOn)
+	endSend(span, result)
+	return result
 }
 
 func (s *Service) Preview(caseID, targetName string, content, reliedOn map[string]any, rev model.Reversibility, lessonIDs []string, undoOf string) (model.Action, model.Preview, error) {
@@ -37,7 +43,7 @@ func (s *Service) Preview(caseID, targetName string, content, reliedOn map[strin
 	if err := s.Host.RefusePinOverwrite(c, d, dec.ConfirmedAnswer, nil, false); err != nil {
 		return model.Action{}, model.Preview{}, err
 	}
-	tgt := s.Host.TargetFor(targetName)
+	tgt := s.target(caseID, targetName)
 	if tgt == nil && s.Host.PracticeDomain(d) {
 		tgt = missingPracticeTarget{name: targetName}
 	}
@@ -288,7 +294,7 @@ func (s *Service) Execute(actionID string, content map[string]any) (model.Receip
 	if auth.Status == "pending_second_approval" {
 		return model.Receipt{}, s.Host.Refuse("Execute", "second approval is required")
 	}
-	tgt := s.Host.TargetFor(action.Target)
+	tgt := s.target(action.CaseID, action.Target)
 	if tgt == nil && !s.Host.PracticeDomain(d) {
 		return model.Receipt{}, s.Host.Refuse("Execute", "no action target is configured for "+action.Target+"; the approval was not used")
 	}
@@ -540,12 +546,12 @@ func (s *Service) settleAction(actorID, actionID string, personOutcome *model.Re
 	if action.State != model.ActionUnknown {
 		return model.Receipt{}, s.Host.Refuse("Settle", "only an unknown receipt is settled")
 	}
-	tgt := s.Host.TargetFor(action.Target)
+	tgt := s.target(action.CaseID, action.Target)
 	if tgt == nil {
 		return model.Receipt{}, s.Host.Refuse("Settle", "unknown target")
 	}
 	if tgt.Capabilities().RemembersKey && tgt.Remembers(action.Key) {
-		result := tgt.Send(action.Key, action.Content, action.ReliedOn)
+		result := sendTarget(s.targetContext(action.CaseID), tgt, action.Key, action.Content, action.ReliedOn)
 		if result.Applied != nil && *result.Applied {
 			return s.confirmSettled(action, result.Proof)
 		}

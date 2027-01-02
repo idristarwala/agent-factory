@@ -1,6 +1,7 @@
 package source
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
@@ -148,7 +149,7 @@ type fakeMCP struct {
 	err   error
 }
 
-func (f fakeMCP) CallReadOnly(server, tool string, args map[string]any) (any, error) {
+func (f fakeMCP) CallReadOnly(_ context.Context, server, tool string, args map[string]any) (any, error) {
 	return f.value, f.err
 }
 

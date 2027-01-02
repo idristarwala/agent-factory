@@ -24,6 +24,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/lessons"
 	"github.com/idristarwala/agent-factory/internal/mcp"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/observe"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/redact"
@@ -102,6 +103,8 @@ type Factory struct {
 	FrontierAdvisor    providers.Provider
 	escalateMu         *sync.Mutex
 	caseEscalation     map[string]*EscalatingModel
+	// traceCtx is the trace of the request or job that holds this copy.
+	traceCtx context.Context
 }
 
 const (
@@ -309,6 +312,9 @@ func (f *Factory) WithTenant(ctx context.Context) *Factory {
 	clone := *f
 	if f.Store != nil {
 		clone.Store = f.Store.For(ctx)
+	}
+	if obs.Traceparent(ctx) != "" {
+		clone.traceCtx = obs.Detach(ctx)
 	}
 	return &clone
 }

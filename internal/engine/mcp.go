@@ -92,7 +92,7 @@ func (f *Factory) ensureMCP(d model.Domain) (*mcpSession, error) {
 	timeout := toolTimeout(d, loaded)
 	dir := first(loaded.Dir, d.DomainDir)
 	sess := &mcpSession{}
-	ctx := context.Background()
+	ctx := f.domainContext(d.ID)
 	for _, server := range servers {
 		transport := server.Transport
 		if transport == "" {
@@ -194,7 +194,7 @@ func (f *Factory) refreshMCPTools(d model.Domain, sess *mcpSession) error {
 	}
 	loaded := f.loadedDomain(d.ID)
 	timeout := toolTimeout(d, loaded)
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(f.domainContext(d.ID), timeout)
 	defer cancel()
 	var refreshed []registeredTool
 	servers := loaded.MCP

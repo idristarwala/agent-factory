@@ -80,8 +80,8 @@ func (r *Runner) GetDeferred(id string) (model.DeferredToolRequest, error) {
 	return *got, nil
 }
 
-// ResolveDeferred records a DeferredToolResult and resumes the paused run.
-func (r *Runner) ResolveDeferred(id, actorID string, result model.DeferredToolResult) (TurnResult, error) {
+// resolveDeferred records a DeferredToolResult and resumes the paused run.
+func (r *Runner) resolveDeferred(id, actorID string, result model.DeferredToolResult) (TurnResult, error) {
 	req, err := r.GetDeferred(id)
 	if err != nil {
 		return TurnResult{}, err
@@ -181,7 +181,7 @@ func (r *Runner) ResumeDeferredTurn(req model.DeferredToolRequest, result model.
 		return TurnResult{}, err
 	}
 	_ = r.SaveCheckpoint(c.ID, req.RunID, req.Turn, 0, "deferred_result", map[string]any{"deferred_id": req.ID, "result": output})
-	loop, err := r.RunToolLoopResume(liveContext(), c.ID, d, req.RunID, req.Turn, messages)
+	loop, err := r.RunToolLoopResume(r.live(c.ID), c.ID, d, req.RunID, req.Turn, messages)
 	if err != nil {
 		if pause, ok := IsDeferredPause(err); ok {
 			c, _ = r.host.GetCase(req.CaseID)
@@ -260,7 +260,7 @@ func TraceFromCheckpoint(payload map[string]any, turn int, call providers.ToolCa
 	return trace
 }
 
-func (r *Runner) RunToolLoopResume(ctx context.Context, caseID string, d model.Domain, runID string, turn int, messages []model.ChatMessage) (LoopOutcome, error) {
+func (r *Runner) runToolLoopResume(ctx context.Context, caseID string, d model.Domain, runID string, turn int, messages []model.ChatMessage) (LoopOutcome, error) {
 	c, err := r.host.GetCase(caseID)
 	if err != nil {
 		return LoopOutcome{}, err

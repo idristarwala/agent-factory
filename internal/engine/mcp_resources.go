@@ -9,6 +9,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/mcp"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
 
@@ -25,7 +26,7 @@ func (f *Factory) mcpResourceTools(d model.Domain) []registeredTool {
 	if err != nil || sess == nil {
 		return nil
 	}
-	_ = f.refreshMCPResources(d, sess)
+	_ = f.refreshMCPResources(f.domainContext(d.ID), d, sess)
 	return []registeredTool{
 		builtinTool(toolListMCPResources, "List MCP resources advertised by connected servers.", map[string]any{
 			"type": "object", "properties": map[string]any{
@@ -41,12 +42,12 @@ func (f *Factory) mcpResourceTools(d model.Domain) []registeredTool {
 	}
 }
 
-func (f *Factory) refreshMCPResources(d model.Domain, sess *mcpSession) error {
+func (f *Factory) refreshMCPResources(ctx context.Context, d model.Domain, sess *mcpSession) error {
 	if sess == nil {
 		return nil
 	}
 	timeout := toolTimeout(d, f.loadedDomain(d.ID))
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(obs.Detach(ctx), timeout)
 	defer cancel()
 	f.mcpMu.Lock()
 	if sess.advertised == nil {
@@ -93,7 +94,7 @@ func (f *Factory) refreshMCPResources(d model.Domain, sess *mcpSession) error {
 	return nil
 }
 
-func (f *Factory) handleMCPResourceTool(d model.Domain, name string, args map[string]any) (any, bool, error) {
+func (f *Factory) handleMCPResourceTool(ctx context.Context, d model.Domain, name string, args map[string]any) (any, bool, error) {
 	if name != toolListMCPResources && name != toolReadMCPResource {
 		return nil, false, nil
 	}
@@ -104,10 +105,10 @@ func (f *Factory) handleMCPResourceTool(d model.Domain, name string, args map[st
 	if sess == nil {
 		return nil, true, fmt.Errorf("no MCP servers are connected")
 	}
-	_ = f.refreshMCPResources(d, sess)
+	_ = f.refreshMCPResources(ctx, d, sess)
 	server := strings.TrimSpace(fmt.Sprint(args["server"]))
 	timeout := toolTimeout(d, f.loadedDomain(d.ID))
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(obs.Detach(ctx), timeout)
 	defer cancel()
 	if name == toolListMCPResources {
 		var listed []map[string]any

@@ -13,6 +13,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/llm"
 	"github.com/idristarwala/agent-factory/internal/mcp"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/redact"
 )
@@ -45,10 +46,6 @@ func ToolDefs(tools []RegisteredTool) []providers.ToolDef {
 		})
 	}
 	return out
-}
-
-func (r *Runner) RunTurn(caseID, message string) (TurnResult, error) {
-	return r.runTurn(liveContext(), caseID, message)
 }
 
 func (r *Runner) runTurn(ctx context.Context, caseID, message string) (TurnResult, error) {
@@ -226,7 +223,7 @@ func (r *Runner) LoopTools(d model.Domain, rt *CapabilityRuntime) ([]RegisteredT
 	return tools, nil
 }
 
-func (r *Runner) RunToolLoop(ctx context.Context, c model.Case, d model.Domain, userMessage string, proposalMode bool) (LoopOutcome, error) {
+func (r *Runner) runToolLoop(ctx context.Context, c model.Case, d model.Domain, userMessage string, proposalMode bool) (LoopOutcome, error) {
 	rt := NewCapabilityRuntime(d, c)
 	tools, err := r.LoopTools(d, rt)
 	if err != nil {
@@ -636,7 +633,7 @@ func (r *Runner) ChargeTurnUsage(d model.Domain, usage model.TokenUsage) {
 	_ = r.host.SettleModelCall(d, "worker", "", d.UnitCosts["propose"], toProviderUsage(usage), false)
 }
 
-func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Domain, tools []RegisteredTool, call providers.ToolCall, turn int, lessons []model.Lesson, rt *CapabilityRuntime) (trace model.ToolTrace) {
+func (r *Runner) executeToolCall(ctx context.Context, c model.Case, d model.Domain, tools []RegisteredTool, call providers.ToolCall, turn int, lessons []model.Lesson, rt *CapabilityRuntime) (trace model.ToolTrace) {
 	started := time.Now()
 	trace = model.ToolTrace{Turn: turn, ToolName: call.Function.Name, ToolCallID: call.ID}
 	defer func() {
@@ -650,7 +647,7 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 				trace.IsError = true
 				trace.Result = scanErr.Error()
 			}
-		} else if guarded, verdict := r.ApplyToolResultGuardrail(context.Background(), c, d, call.Function.Name, trace.Result); verdict.Triggered {
+		} else if guarded, verdict := r.ApplyToolResultGuardrail(obs.Detach(ctx), c, d, call.Function.Name, trace.Result); verdict.Triggered {
 			trace.Result = guarded
 			if verdict.Blocked {
 				trace.IsError = true
@@ -663,12 +660,14 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 		trace.DurationMS = time.Since(started).Milliseconds()
 	}()
 	if blocked, reason := r.host.BlockToolAsOf(ctx, call.Function.Name); blocked {
+		toolDecision(ctx, "deny", "as_of", reason)
 		trace.IsError = true
 		trace.Result = reason
 		trace.DurationMS = time.Since(started).Milliseconds()
 		return trace
 	}
 	if rt != nil && rt.ToolWithdrawn(call.Function.Name) {
+		toolDecision(ctx, "deny", "withdrawn", "the tool was withdrawn")
 		trace.IsError = true
 		trace.Result = "tool " + call.Function.Name + " was withdrawn"
 		trace.DurationMS = time.Since(started).Milliseconds()
@@ -682,6 +681,7 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 	}
 	args, _, repairErr := RepairToolArguments(call.Function.Arguments, schema)
 	if repairErr != nil {
+		toolDecision(ctx, "deny", "arguments", repairErr.Error())
 		trace.Arguments = parseToolArgs(call.Function.Arguments)
 		trace.IsError = true
 		trace.Result = repairPrompt(call.Function.Name, repairErr.Error())
@@ -690,6 +690,7 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 	}
 	trace.Arguments = args
 	if err := r.host.RefuseProtectedWrite(args); err != nil {
+		toolDecision(ctx, "deny", "protected_write", err.Error())
 		trace.IsError = true
 		trace.Result = err.Error()
 		trace.DurationMS = time.Since(started).Milliseconds()
@@ -697,12 +698,14 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 		return trace
 	}
 	if err := r.host.EnforceNeverAndNotYet(d, defaultTrustAgent, call.Function.Name); err != nil {
+		toolDecision(ctx, "deny", "trust_tier", err.Error())
 		trace.IsError = true
 		trace.Result = err.Error()
 		trace.DurationMS = time.Since(started).Milliseconds()
 		return trace
 	}
 	if findings, redacted, scanErr := r.host.ScanToolSecrets(d, call.Function.Name, args); scanErr != nil {
+		toolDecision(ctx, "deny", "secret_scan", scanErr.Error())
 		if mapped, ok := redacted.(map[string]any); ok {
 			trace.Arguments = mapped
 		}
@@ -769,6 +772,7 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 	}
 	if ok && call.Function.Name == toolWebSearch {
 		if err := r.GuardTool(c, d, tool, args, lessons); err != nil {
+			toolDecision(ctx, "deny", "guard", err.Error())
 			trace.IsError = true
 			trace.Result = err.Error()
 			r.host.Event("tool_refused", map[string]any{"case_id": c.ID, "tool_name": tool.Name, "reason": err.Error()})
@@ -796,7 +800,7 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 		trace.Result = result
 		return trace
 	}
-	if result, handled, err := r.host.HandleMCPResourceTool(d, call.Function.Name, args); handled {
+	if result, handled, err := r.host.HandleMCPResourceTool(ctx, d, call.Function.Name, args); handled {
 		trace.DurationMS = time.Since(started).Milliseconds()
 		if err != nil {
 			trace.IsError = true
@@ -842,12 +846,14 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 		}
 	}
 	if !ok {
+		toolDecision(ctx, "deny", "allowlist", "the agent was not offered this tool")
 		trace.IsError = true
 		trace.Result = "unknown tool " + call.Function.Name
 		trace.DurationMS = time.Since(started).Milliseconds()
 		return trace
 	}
 	if err := r.GuardTool(c, d, tool, args, lessons); err != nil {
+		toolDecision(ctx, "deny", "guard", err.Error())
 		trace.IsError = true
 		trace.Result = err.Error()
 		trace.DurationMS = time.Since(started).Milliseconds()
@@ -855,6 +861,7 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 		return trace
 	}
 	if deferred, gateErr := r.host.DestructiveToolGate(ctx, c, d, call.Function.Name, args); gateErr != nil {
+		toolDecision(ctx, "deny", "destructive", gateErr.Error())
 		trace.IsError = true
 		trace.Result = gateErr.Error()
 		trace.DurationMS = time.Since(started).Milliseconds()
@@ -865,6 +872,7 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 		return trace
 	}
 	if deferred, gateErr := r.host.GateCriticForTool(c, d, call.Function.Name, args); gateErr != nil {
+		toolDecision(ctx, "deny", "critic", gateErr.Error())
 		trace.IsError = true
 		trace.Result = gateErr.Error()
 		trace.DurationMS = time.Since(started).Milliseconds()
@@ -875,7 +883,7 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 		return trace
 	}
 	if tool.Client == nil {
-		raw, err := r.host.CallAddonHTTPTool(d, tool.Name, args)
+		raw, err := r.host.CallAddonHTTPTool(ctx, d, tool.Name, args)
 		trace.DurationMS = time.Since(started).Milliseconds()
 		if err != nil {
 			trace.IsError = true
@@ -885,7 +893,7 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 		trace.Result = redact.Value(raw)
 		return trace
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), toolTimeout(d, r.host.LoadedDomain(d.ID)))
+	ctx, cancel := context.WithTimeout(obs.Detach(ctx), toolTimeout(d, r.host.LoadedDomain(d.ID)))
 	defer cancel()
 	callName := tool.OriginalName
 	if callName == "" {
@@ -963,7 +971,7 @@ func (r *Runner) ProposeWithTools(c model.Case, d model.Domain, req providers.Re
 	if len(c.Messages) == 0 {
 		seed = proposalUserPrompt(d, req.Snapshot, lessons)
 	}
-	loop, err := r.RunToolLoop(withProposeCall(liveContext(), req), c, d, seed, true)
+	loop, err := r.RunToolLoop(withProposeCall(r.live(c.ID), req), c, d, seed, true)
 	if err != nil {
 		return providers.Response{}, err
 	}

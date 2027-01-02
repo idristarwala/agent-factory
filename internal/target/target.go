@@ -53,6 +53,21 @@ type ContextSender interface {
 	SendContext(ctx context.Context, key string, content, reliedOn map[string]any) SendResult
 }
 
+// ContextBinder is implemented by targets whose reads, lookups and reversals
+// can also carry request context.
+type ContextBinder interface {
+	WithContext(ctx context.Context) Target
+}
+
+// Bind returns tgt with ctx as the context of all its calls. A target that is
+// not a ContextBinder is returned as it is.
+func Bind(ctx context.Context, tgt Target) Target {
+	if binder, ok := tgt.(ContextBinder); ok {
+		return binder.WithContext(ctx)
+	}
+	return tgt
+}
+
 func Bool(v bool) *bool { return &v }
 
 type Fake struct {

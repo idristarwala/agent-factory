@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"net/http"
 	"sync"
 	"time"
 
@@ -17,59 +16,40 @@ type claimNote struct {
 var (
 	claimMu sync.Mutex
 	claims  = map[string]claimNote{}
-	workMu  sync.Mutex
-	workCtx = map[string]context.Context{}
 )
 
 // BindWorkContext stores the worker/request context for a case.
-func BindWorkContext(caseID string, ctx context.Context) {
-	if caseID == "" || ctx == nil {
-		return
-	}
-	workMu.Lock()
-	workCtx[caseID] = ctx
-	workMu.Unlock()
-}
+func BindWorkContext(caseID string, ctx context.Context) { obs.BindCase(caseID, ctx) }
 
 // UnbindWorkContext drops a stored case context.
-func UnbindWorkContext(caseID string) {
-	workMu.Lock()
-	delete(workCtx, caseID)
-	workMu.Unlock()
-}
+func UnbindWorkContext(caseID string) { obs.UnbindCase(caseID) }
 
-// CallContext returns the bound worker context, or a background context tagged with the case.
+// CallContext returns the bound worker context with the running step as its
+// span, or a background context tagged with the case.
 func CallContext(caseID string) context.Context {
-	workMu.Lock()
-	ctx := workCtx[caseID]
-	workMu.Unlock()
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if caseID != "" {
-		ctx = obs.WithCaseID(ctx, caseID)
-	}
-	return ctx
+	return obs.WithCaseID(obs.CaseContext(caseID), caseID)
 }
 
-// CaseTraceContext rebuilds a worker context from stored case metadata.
+// CaseTraceContext rebuilds a context from a stored case, so work that starts
+// without a parent still joins the case's one trace.
 func (r *Runner) CaseTraceContext(caseID string) (context.Context, error) {
-	ctx := obs.WithCaseID(context.Background(), caseID)
+	ctx := obs.WithCaseID(obs.WithTenant(context.Background(), r.host.Store().CurrentTenant()), caseID)
 	c, err := r.host.GetCase(caseID)
 	if err != nil {
 		return ctx, err
 	}
-	if c.Metadata != nil {
-		if tp, ok := c.Metadata["traceparent"].(string); ok && tp != "" {
-			header := http.Header{}
-			header.Set("traceparent", tp)
-			ctx = obs.Extract(ctx, header)
-		}
-		if rid, ok := c.Metadata["request_id"].(string); ok && rid != "" {
-			ctx = obs.WithRequestID(ctx, rid)
-		}
+	ctx = obs.WithDomain(ctx, c.DomainID)
+	traceparent := c.Traceparent
+	if traceparent == "" {
+		traceparent, _ = c.Metadata["traceparent"].(string)
 	}
-	return ctx, nil
+	if rid, _ := c.Metadata["request_id"].(string); rid != "" {
+		ctx = obs.WithRequestID(ctx, rid)
+	}
+	if _, _, ok := obs.ParseTraceparent(traceparent); ok {
+		return obs.ExtractTraceparent(ctx, traceparent), nil
+	}
+	return obs.NewRoot(ctx, obs.CaseTraceID(r.host.Store().CurrentTenant(), caseID, "")), nil
 }
 
 // StampTrace copies the current W3C traceparent onto case metadata.
@@ -79,7 +59,7 @@ func StampTrace(ctx context.Context, metadata map[string]any) map[string]any {
 	}
 	span := obs.SpanFrom(ctx)
 	if span != nil && span.TraceID != "" {
-		metadata["traceparent"] = obs.FormatTraceparent(span.TraceID, span.SpanID)
+		metadata["traceparent"] = span.Traceparent()
 		if id := obs.RequestID(ctx); id != "" {
 			metadata["request_id"] = id
 		}

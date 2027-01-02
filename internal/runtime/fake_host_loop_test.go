@@ -293,7 +293,7 @@ func (h *fakeHost) HandleCompareRecordsTool(name string, args map[string]any) (a
 	return nil, false, nil
 }
 
-func (h *fakeHost) HandleMCPResourceTool(d model.Domain, name string, args map[string]any) (any, bool, error) {
+func (h *fakeHost) HandleMCPResourceTool(ctx context.Context, d model.Domain, name string, args map[string]any) (any, bool, error) {
 	return nil, false, nil
 }
 
@@ -305,7 +305,7 @@ func (h *fakeHost) HandleWikiTool(c model.Case, d model.Domain, name string, arg
 	return nil, false, nil
 }
 
-func (h *fakeHost) CallAddonHTTPTool(d model.Domain, name string, args map[string]any) (any, error) {
+func (h *fakeHost) CallAddonHTTPTool(ctx context.Context, d model.Domain, name string, args map[string]any) (any, error) {
 	return nil, nil
 }
 

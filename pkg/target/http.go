@@ -114,13 +114,13 @@ func (h *HTTP) Capabilities() Capabilities {
 
 func (h *HTTP) SupportsUndo() bool { return h.UndoURL != "" }
 
-func (h *HTTP) Verify(key string, expected map[string]any) Readback {
+func (h *HTTP) verify(ctx context.Context, key string, expected map[string]any) Readback {
 	url := h.ReadbackURL
 	if url == "" {
 		url = h.StateURL
 	}
 	if url == "" {
-		state, err := h.ReadState()
+		state, err := h.readState(ctx)
 		if err != nil {
 			return Readback{State: "still_waiting", Note: "target state cannot be read", Err: err.Error()}
 		}
@@ -133,10 +133,11 @@ func (h *HTTP) Verify(key string, expected map[string]any) Readback {
 	if err != nil {
 		return Readback{State: "still_waiting", Err: err.Error()}
 	}
-	req, err := http.NewRequest(http.MethodGet, parsed, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed, nil)
 	if err != nil {
 		return Readback{State: "still_waiting", Err: err.Error()}
 	}
+	obs.InjectRequestBaggage(req)
 	h.authorize(req)
 	resp, err := h.client().Do(req)
 	if err != nil {
@@ -163,12 +164,12 @@ func (h *HTTP) Verify(key string, expected map[string]any) Readback {
 	return Readback{State: "not_matched", Observed: observed, Note: "readback differs from the delivered change"}
 }
 
-func (h *HTTP) Undo(key string, content, prior map[string]any) SendResult {
+func (h *HTTP) undo(ctx context.Context, key string, content, prior map[string]any) SendResult {
 	if h.UndoURL == "" {
 		return SendResult{Applied: Bool(false), Proof: "target does not support undo"}
 	}
 	body, _ := json.Marshal(map[string]any{"key": key, "content": content, "prior_state": prior})
-	raw, status, err := h.postJSON(context.Background(), h.UndoURL, key+"-undo", body)
+	raw, status, err := h.postJSON(ctx, h.UndoURL, key+"-undo", body)
 	if err != nil {
 		return SendResult{Proof: "reply lost: " + err.Error(), LostReply: true}
 	}
@@ -208,17 +209,17 @@ func contentMatches(observed, expected map[string]any) bool {
 	return valuesMatch(observed, expected)
 }
 
-func (h *HTTP) ReadState() (map[string]any, error) {
+func (h *HTTP) readState(ctx context.Context) (map[string]any, error) {
 	if h.StateURL == "" {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		return cloneMap(h.state), nil
 	}
-	req, err := http.NewRequest(http.MethodGet, h.StateURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.StateURL, nil)
 	if err != nil {
 		return nil, err
 	}
-	obs.InjectRequest(req)
+	obs.InjectRequestBaggage(req)
 	h.authorize(req)
 	resp, err := h.client().Do(req)
 	if err != nil {
@@ -239,17 +240,10 @@ func (h *HTTP) ReadState() (map[string]any, error) {
 	return state, nil
 }
 
-func (h *HTTP) Send(key string, content, reliedOn map[string]any) SendResult {
-	return h.SendContext(context.Background(), key, content, reliedOn)
-}
-
 func (h *HTTP) SendContext(ctx context.Context, key string, content, reliedOn map[string]any) SendResult {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ctx, span := obs.Start(ctx, "target.send")
-	span.Set("target.name", h.N)
-	defer span.End()
 	h.mu.Lock()
 	if prev, ok := h.applied[key]; ok {
 		h.mu.Unlock()
@@ -277,7 +271,7 @@ func (h *HTTP) SendContext(ctx context.Context, key string, content, reliedOn ma
 	return result
 }
 
-func (h *HTTP) Lookup(key string) *SendResult {
+func (h *HTTP) lookup(ctx context.Context, key string) *SendResult {
 	if h.LookupURL == "" {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -295,10 +289,11 @@ func (h *HTTP) Lookup(key string) *SendResult {
 		parsed.RawQuery = q.Encode()
 		lookup = parsed.String()
 	}
-	req, err := http.NewRequest(http.MethodGet, lookup, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, lookup, nil)
 	if err != nil {
 		return &SendResult{Proof: "not found"}
 	}
+	obs.InjectRequestBaggage(req)
 	h.authorize(req)
 	resp, err := h.client().Do(req)
 	if err != nil {
@@ -316,14 +311,14 @@ func (h *HTTP) Lookup(key string) *SendResult {
 	return &result
 }
 
-func (h *HTTP) Remembers(key string) bool {
+func (h *HTTP) remembers(ctx context.Context, key string) bool {
 	h.mu.Lock()
 	_, ok := h.applied[key]
 	h.mu.Unlock()
 	if ok {
 		return true
 	}
-	found := h.Lookup(key)
+	found := h.lookup(ctx, key)
 	return found != nil && found.Applied != nil && *found.Applied
 }
 
@@ -356,7 +351,7 @@ func (h *HTTP) postJSON(ctx context.Context, rawURL, idempotencyKey string, body
 		if idempotencyKey != "" {
 			req.Header.Set("Idempotency-Key", idempotencyKey)
 		}
-		obs.InjectRequest(req)
+		obs.InjectRequestBaggage(req)
 		h.authorize(req)
 		h.sign(req, body)
 		resp, err := h.client().Do(req)

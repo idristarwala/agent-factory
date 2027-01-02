@@ -6,6 +6,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/source"
 )
 
@@ -24,6 +25,8 @@ type AdmitOptions struct {
 	Intake       *bool
 	Question     string
 	Unattended   bool
+	// Traceparent is the trace that the case belongs to.
+	Traceparent string
 }
 
 func (s *Service) Admit(domainID, itemID string, related []string, kind string) (model.Case, error) {
@@ -45,8 +48,9 @@ func (s *Service) AdmitCase(in AdmitOptions) (model.Case, error) {
 		ID: ids.New("case"), DomainID: in.DomainID, Kind: kind, Members: members,
 		Condition: model.CaseInProgress, ConfigurationID: d.CurrentConfigurationID,
 		CreatedAt: now, UpdatedAt: now, Input: in.Input, Metadata: in.Metadata,
-		RootCaseID: "", HopDepth: 0,
+		RootCaseID: "", HopDepth: 0, Traceparent: in.Traceparent,
 	}
+	c.TraceID = obs.CaseTraceID(s.Host.Store().CurrentTenant(), c.ID, c.Traceparent)
 	c.RootCaseID = c.ID
 	if err := s.Host.AttachAdmitCriteria(&c, d, in.DoneCriteria); err != nil {
 		return model.Case{}, err
@@ -99,7 +103,7 @@ func (s *Service) AdmitCase(in AdmitOptions) (model.Case, error) {
 		if !autoAdvance {
 			return nil
 		}
-		work := model.WorkItem{ID: ids.New("work"), CaseID: c.ID, Kind: "advance", Status: "ready", NextAttemptAt: now, CreatedAt: now}
+		work := model.WorkItem{ID: ids.New("work"), CaseID: c.ID, Kind: "advance", Status: "ready", NextAttemptAt: now, CreatedAt: now, Trace: c.Traceparent}
 		return s.Host.Store().EnqueueWork(tx, work)
 	})
 	if err != nil {
@@ -258,7 +262,7 @@ func (s *Service) Reopen(caseID, reason string) (model.Case, error) {
 		if err := s.Host.Store().PutTx(tx, "case", c.ID, c); err != nil {
 			return err
 		}
-		work := model.WorkItem{ID: ids.New("work"), CaseID: c.ID, Kind: "advance", Status: "ready", NextAttemptAt: now, CreatedAt: now}
+		work := model.WorkItem{ID: ids.New("work"), CaseID: c.ID, Kind: "advance", Status: "ready", NextAttemptAt: now, CreatedAt: now, Trace: obs.Traceparent(obs.CaseContext(c.ID))}
 		return s.Host.Store().EnqueueWork(tx, work)
 	})
 	if err != nil {
