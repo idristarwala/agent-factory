@@ -709,7 +709,7 @@ func (r *Runner) RunSpecialist(c model.Case, d model.Domain, req providers.Reque
 	var usage model.TokenUsage
 	turns := 0
 	var traces []model.ToolTrace
-	parsed := map[string]any{}
+	var parsed map[string]any // stays nil until the agent replies without tool calls
 	for turns < policy.MaxTurnsPerSpecialist {
 		if _, _, _, exhausted, reason, _ := budget.snapshot(); exhausted || budget.hitWall() {
 			budget.mu.Lock()
@@ -757,8 +757,9 @@ func (r *Runner) RunSpecialist(c model.Case, d model.Domain, req providers.Reque
 			}
 			break
 		}
-		for _, call := range resp.ToolCalls {
-			trace := r.ExecuteToolCall(liveContext(), c, d, scoped, call, turns, r.ApplicableLessonsFrom(c, d, facts), nil)
+		for _, toolCall := range resp.ToolCalls {
+			trace := r.ExecuteToolCall(call.context(), c, d, scoped, toolCall, turns, r.ApplicableLessonsFrom(c, d, facts), nil)
+			r.refuseDeferred(c, &trace)
 			traces = append(traces, trace)
 			if trace.Usage != nil {
 				spent := toProviderUsage(*trace.Usage)
@@ -774,10 +775,6 @@ func (r *Runner) RunSpecialist(c model.Case, d model.Domain, req providers.Reque
 	if turns >= policy.MaxTurnsPerSpecialist && parsed == nil && run.Status == "completed" {
 		run.Status = "budget_exhausted"
 		run.Detail = "max_turns_per_specialist"
-		budget.mu.Lock()
-		budget.exhausted = true
-		budget.reason = "max_turns_per_specialist"
-		budget.mu.Unlock()
 	}
 	if parsed != nil {
 		run.Answer = parsed["answer"]

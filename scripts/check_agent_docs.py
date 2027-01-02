@@ -26,6 +26,7 @@ REQUIRED_COMMANDS = [
     "npm ci && npm run typecheck && npm run build",
     "python3 scripts/check_agent_docs.py",
     "make release-prep VERSION=",
+    "make precheck",
 ]
 
 REQUIRED_INVARIANTS = [

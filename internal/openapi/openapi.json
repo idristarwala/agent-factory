@@ -680,7 +680,16 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "available_at": {
+                  "type": "string"
+                },
+                "event_at": {
+                  "type": "string"
+                },
                 "name": {
+                  "type": "string"
+                },
+                "observed_at": {
                   "type": "string"
                 },
                 "provenance": {

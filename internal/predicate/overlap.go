@@ -73,7 +73,11 @@ func legacyOverlap(left, right map[string]any) bool {
 	if lk == "case" || rk == "case" {
 		return fmt.Sprint(left["case_id"]) == fmt.Sprint(right["case_id"])
 	}
-	return fmt.Sprint(left["field"]) == fmt.Sprint(right["field"]) && (fmt.Sprint(left["equals"]) == fmt.Sprint(right["equals"]) || left["equals"] == nil || right["equals"] == nil)
+	if fmt.Sprint(left["field"]) != fmt.Sprint(right["field"]) {
+		// One record can match both, because they constrain different fields.
+		return true
+	}
+	return (fmt.Sprint(left["equals"]) == fmt.Sprint(right["equals"]) || left["equals"] == nil || right["equals"] == nil)
 }
 
 func dnf(expr Expr) ([][]Expr, bool) {
@@ -241,7 +245,7 @@ func conjunctionSAT(lits []Expr) bool {
 			present[field] = true
 		case "neq":
 			val := fmt.Sprint(lit.Value)
-			if eq[field] == val {
+			if prev, ok := eq[field]; ok && prev == val {
 				return false
 			}
 			if neq[field] == nil {
@@ -254,7 +258,7 @@ func conjunctionSAT(lits []Expr) bool {
 			}
 			present[field] = true
 		case "missing", "absent":
-			if present[field] || eq[field] != "" {
+			if present[field] {
 				return false
 			}
 			missing[field] = true

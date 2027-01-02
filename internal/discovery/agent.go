@@ -14,6 +14,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 
 	_ "modernc.org/sqlite"
@@ -640,6 +641,7 @@ func executeDiscoverySQLSchema(query string, records []map[string]any, maxRows i
 	var out []map[string]any
 	for rows.Next() {
 		if len(out) >= maxRows {
+			obs.IncSandboxLimit(obs.SandboxSQL, obs.SandboxRows)
 			return out, fmt.Errorf("sql result truncated at %d rows", maxRows)
 		}
 		vals := make([]any, len(colNames))

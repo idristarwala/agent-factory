@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+
+	"github.com/idristarwala/agent-factory/internal/obs"
 )
 
 var secretKeys = []string{
@@ -47,7 +49,11 @@ func Text(text string) string {
 		}
 		out = p.ReplaceAllString(out, "[redacted]")
 	}
-	return redactRegistered(out)
+	out = redactRegistered(out)
+	if out != text {
+		obs.IncRedaction()
+	}
+	return out
 }
 
 func Value(v any) any {
@@ -76,6 +82,9 @@ func redactValue(v any) any {
 		out := make(map[string]any, len(t))
 		for k, item := range t {
 			if looksSecretKey(k) && !emptyValue(item) {
+				if item != any("[redacted]") {
+					obs.IncRedaction()
+				}
 				out[k] = "[redacted]"
 			} else {
 				out[k] = redactValue(item)

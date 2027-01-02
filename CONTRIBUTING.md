@@ -23,9 +23,12 @@ make build
 
 ```bash
 make check
+make precheck
 (cd web && npm ci && npm run typecheck && npm run build)
 python3 scripts/check_webui_placeholder.py
 ```
+
+`make precheck` runs the same checks as required CI and prints a summary to paste into the pull request. Use `bash scripts/precheck.sh` when `make` is unavailable. Add `--postgres` when `DATABASE_URL` is set.
 
 Do not commit hashed files under `internal/webui/dist/`. `make build` writes them locally for `go:embed`. `make clean` keeps `placeholder.html`.
 
@@ -41,7 +44,7 @@ DATABASE_URL="postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disabl
 1. Branch from the latest `main` and keep to one topic.
 2. Add tests. Changes to permissions, approvals, or storage need tests for the refusal cases on both SQLite and PostgreSQL. Name Go files after the topic they implement, not a build wave or version.
 3. Update the docs and the **Unreleased** section of `CHANGELOG.md`.
-4. Fill in the pull request template.
+4. Run `make precheck` and paste its summary into the pull request template.
 
 Branches in this repository are deleted after their pull request merges. A weekly job also removes branches whose pull request is closed, and branches without a pull request after 14 days without a commit.
 

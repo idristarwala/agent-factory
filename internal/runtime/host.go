@@ -176,7 +176,7 @@ type Host interface {
 	HandleMCPResourceTool(d model.Domain, name string, args map[string]any) (any, bool, error)
 	HandleMemoryTool(c model.Case, d model.Domain, name string, args map[string]any) (any, bool, error)
 	HandleWikiTool(c model.Case, d model.Domain, name string, args map[string]any) (any, bool, error)
-	CallAddonHTTPTool(d model.Domain, name string, args map[string]any) (any, error)
+	CallAddonHTTPTool(ctx context.Context, d model.Domain, name string, args map[string]any) (any, error)
 	ScanToolSecrets(d model.Domain, toolName string, payload any) ([]model.SecretFinding, any, error)
 	ApplyToolOutcome(d model.Domain, agentID, toolName, outcome string) (model.ToolTrustRecord, error)
 	BlockToolAsOf(ctx context.Context, tool string) (bool, string)
