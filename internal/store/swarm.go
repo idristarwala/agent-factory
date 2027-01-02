@@ -8,6 +8,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 )
 
 func (s *Store) tenantKey() string {
@@ -262,7 +263,7 @@ func (s *Store) ClaimPartition(investigationID, partitionKey, holder, fencing st
 		now = time.Now().UTC()
 	}
 	var out model.InvestigationPartition
-	held := false
+	held, contended, takenOver := false, false, false
 	err := s.Tx(func(tx *sql.Tx) error {
 		query := `SELECT body FROM investigation_partitions WHERE investigation_id = ? AND partition_key = ? AND tenant_id = ?`
 		if s.dialect == Postgres {
@@ -277,6 +278,8 @@ func (s *Store) ClaimPartition(investigationID, partitionKey, holder, fencing st
 		if err != nil {
 			return err
 		}
+		// A retried transaction starts over.
+		held, contended, takenOver = false, false, false
 		if part.Status == "completed" {
 			out = part
 			held = false
@@ -290,9 +293,10 @@ func (s *Store) ClaimPartition(investigationID, partitionKey, holder, fencing st
 		}
 		if part.Holder != "" && part.Holder != holder && !expired {
 			out = part
-			held = false
+			contended = true
 			return nil
 		}
+		takenOver = part.Holder != "" && part.Holder != holder
 		part.Holder = holder
 		part.FencingToken = fencing
 		part.LeaseUntil = clock.Format(now.Add(ttl))
@@ -311,6 +315,12 @@ func (s *Store) ClaimPartition(investigationID, partitionKey, holder, fencing st
 		held = true
 		return nil
 	})
+	if err == nil && contended {
+		obs.IncPartitionLeaseContention()
+	}
+	if err == nil && takenOver {
+		obs.IncPartitionLeaseExpired()
+	}
 	return out, held, err
 }
 

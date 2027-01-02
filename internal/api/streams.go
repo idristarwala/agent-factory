@@ -271,15 +271,10 @@ func (s *Server) sseStream(w http.ResponseWriter, r *http.Request, id, offset st
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "offset is required"})
 		return
 	}
-	flusher, ok := w.(http.Flusher)
+	stream, ok := openStream(w)
 	if !ok {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "streaming is not supported"})
 		return
 	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.WriteHeader(http.StatusOK)
 	deadline := time.Now().Add(55 * time.Second)
 	next := offset
 	// Subscribe before reading, so an append between a read and the wait below
@@ -292,7 +287,7 @@ func (s *Server) sseStream(w http.ResponseWriter, r *http.Request, id, offset st
 			return
 		}
 		if len(got.Body) > 0 {
-			writeStreamEvent(w, got.NextOffset, "data", got.Body)
+			writeStreamEvent(stream, got.NextOffset, "data", got.Body)
 		}
 		control := map[string]any{"streamNextOffset": got.NextOffset}
 		if got.UpToDate {
@@ -305,8 +300,8 @@ func (s *Server) sseStream(w http.ResponseWriter, r *http.Request, id, offset st
 			control["streamCursor"] = got.Cursor
 		}
 		raw, _ := json.Marshal(control)
-		writeStreamEvent(w, got.NextOffset, "control", raw)
-		flusher.Flush()
+		writeStreamEvent(stream, got.NextOffset, "control", raw)
+		stream.Flush()
 		next = got.NextOffset
 		if got.Closed {
 			return
@@ -325,8 +320,8 @@ func (s *Server) sseStream(w http.ResponseWriter, r *http.Request, id, offset st
 		case <-wake:
 			timer.Stop()
 		case <-timer.C:
-			fmt.Fprintf(w, ": keepalive\n\n")
-			flusher.Flush()
+			fmt.Fprintf(stream, ": keepalive\n\n")
+			stream.Flush()
 			return
 		}
 	}
