@@ -260,12 +260,16 @@ func (r *run) claimBuild() error {
 		liveBuilds.Delete(r.build.ID)
 		return r.host.Refuse("BuildSwarm", "build "+r.build.ID+" is still running")
 	}
-	stop := make(chan struct{})
+	stop, done := make(chan struct{}), make(chan struct{})
 	r.leaseMu.Lock()
 	r.leaseToken = token
 	r.leaseStop = stop
+	r.leaseDone = done
 	r.leaseMu.Unlock()
-	go r.beatLease(stop, token)
+	go func() {
+		defer close(done)
+		r.beatLease(stop, token)
+	}()
 	return nil
 }
 
@@ -297,13 +301,14 @@ func (r *run) beatLease(stop <-chan struct{}, token string) {
 
 func (r *run) releaseBuild() {
 	r.leaseMu.Lock()
-	stop := r.leaseStop
+	stop, done := r.leaseStop, r.leaseDone
 	token := r.leaseToken
 	r.leaseStop = nil
 	r.leaseToken = ""
 	r.leaseMu.Unlock()
 	if stop != nil {
 		close(stop)
+		<-done // a renewal must not still be running once the build has returned
 	}
 	if r.build.ID == "" || token == "" {
 		return

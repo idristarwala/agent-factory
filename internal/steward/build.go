@@ -460,6 +460,7 @@ type run struct {
 	leaseMu     sync.Mutex
 	leaseToken  string
 	leaseStop   chan struct{}
+	leaseDone   chan struct{}
 	leaseCancel context.CancelFunc
 	// tokenStopped is set when the token cap, not the spending limit, ended design work.
 	tokenStopped bool

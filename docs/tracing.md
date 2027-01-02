@@ -94,7 +94,7 @@ A case keeps one trace across queues, retries, and workers on different machines
 | Queue | `work.advance`, `trigger.fire`, `triage.run` |
 | Model and tools | `chat <model>`, `execute_tool <name>`, `mcp.<method>`, `addon.http` |
 | Team | `steward.plan`, `steward.review_team`, `team.run`, `invoke_agent <role>`, `specialist.turn`, `team_talk.round`, `team.synthesize`, `board.publish`, `board.consume` |
-| Review | `review.verifier`, `review.cold_verifier`, `review.arbiter`, `review.critic`, `review.judge` |
+| Review | `review.verifier`, `review.cold_verifier`, `review.arbiter`, `review.critic`, `review.judge`, `review.tools` |
 | Approval | `approval.request`, `approval.resolve`, `review.bulk_decide`, `proposal_set.decide` |
 | Outside action | `action.preview`, `action.authorize`, `action.cosign`, `action.execute`, `action.settle`, `action.late_proof`, `action.verify`, `action.undo`, `target.send`, `target.readback`, `target.undo` |
 | Discovery | `investigation.run`, `discovery.round`, `discovery.partition`, `discovery.turn`, `discovery.confirm`, `investigation.turn`, `invoke_agent discovery`, `invoke_agent <agent>` |
