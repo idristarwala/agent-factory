@@ -20,6 +20,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+var topicRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
 type Domain struct {
 	ID      string `json:"id" yaml:"id"`
 	Version string `json:"version" yaml:"version"`
@@ -597,6 +599,11 @@ func validateWave2(d *Domain) error {
 	}
 	if d.SwarmPolicy.MaxBoardRounds < 0 || d.SwarmPolicy.MaxReplies < 0 || d.SwarmPolicy.MaxCaseTokens < 0 {
 		return fmt.Errorf("swarm_policy caps must be zero or positive")
+	}
+	for _, topic := range d.SwarmPolicy.Subscriptions {
+		if !topicRE.MatchString(topic) {
+			return fmt.Errorf("swarm_policy.subscriptions: %q is not a topic name; use letters, digits, dots, dashes and underscores", topic)
+		}
 	}
 	if d.AdversarialVerifier.MaxVerifierRounds < 0 {
 		return fmt.Errorf("adversarial_verifier.max_verifier_rounds must be zero or positive")

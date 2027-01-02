@@ -263,7 +263,11 @@ func (f *Factory) gateCaseCompletion(c model.Case) (model.Case, bool, error) {
 	return f.decide().GateCaseCompletion(c)
 }
 func (f *Factory) finishInvestigationDone(run model.InvestigationRun) (model.InvestigationRun, error) {
-	return f.decide().FinishInvestigationDone(run)
+	done, err := f.decide().FinishInvestigationDone(run)
+	if err == nil {
+		f.sharePatterns(done)
+	}
+	return done, err
 }
 func (f *Factory) ListDoneEvaluations(subjectKind, subjectID string) ([]model.DoneEvaluation, error) {
 	return f.decide().ListDoneEvaluations(subjectKind, subjectID)

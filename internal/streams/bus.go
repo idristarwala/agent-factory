@@ -3,573 +3,477 @@ package streams
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"sort"
+	"log/slog"
 	"strings"
-	"time"
 
+	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
 
-// Standard agent-bus message kinds.
+// Kinds of agent messages. Board posts keep their board kind.
 const (
-	KindBoard         = "board"
-	KindFinding       = "finding"
+	KindFinding       = model.BoardKindFinding
+	KindChallenge     = model.BoardKindChallenge
+	KindRevision      = model.BoardKindRevision
+	KindSteer         = model.BoardKindSteer
+	KindVerdict       = model.BoardKindVerdict
+	KindHandoff       = model.BoardKindHandoff
+	KindQuestion      = model.BoardKindQuestion
+	KindReply         = model.BoardKindReply
 	KindHypothesis    = "hypothesis"
 	KindLesson        = "lesson"
 	KindDecision      = "decision"
-	KindVerdict       = "verdict"
-	KindQuestion      = "question"
-	KindHandoff       = "handoff"
-	KindSteer         = "steer"
-	KindCheckpoint    = "checkpoint"
 	KindPatternShared = "pattern_shared"
+	KindCheckpoint    = "checkpoint"
 
-	CrossDomainPrefix = "cross-domain/"
+	CrossDomainPrefix = store.CrossDomainPrefix
+	// ModelSummaryLabel marks text that a model wrote, unlike the rest of a checkpoint.
 	ModelSummaryLabel = "model_summary"
+
+	// envelopeVersion tells an agent message from an engine event on the same stream.
+	envelopeVersion = 1
+	pageLimit       = 1000
+	tailChunk       = 200
+	// maxTail bounds how far back a budget read looks before it uses a checkpoint.
+	maxTail = 2000
 )
 
-// Stream addressing helpers.
 func CaseStreamID(caseID string) string { return "cases/" + strings.TrimSpace(caseID) }
 func DomainStreamID(domainID string) string {
 	return "domains/" + strings.TrimSpace(domainID) + "/events"
 }
 func CrossDomainStreamID(topic string) string { return CrossDomainPrefix + strings.TrimSpace(topic) }
 
-// AgentMessage is the structured envelope carried on Durable Streams when
-// agents communicate across rounds, cases, and domains.
+// AgentMessage is one message between agents.
 type AgentMessage struct {
-	Kind         string            `json:"kind"`
+	Envelope int    `json:"envelope"`
+	ID       string `json:"id,omitempty"`
+	Kind     string `json:"kind"`
+	// Key names what the message is about. A later finding, hypothesis, lesson or
+	// pattern with the same key replaces the earlier one in a checkpoint.
 	Key          string            `json:"key,omitempty"`
 	CaseID       string            `json:"case_id,omitempty"`
 	DomainID     string            `json:"domain_id,omitempty"`
 	AuthorID     string            `json:"author_id,omitempty"`
 	AuthorRole   string            `json:"author_role,omitempty"`
 	Status       string            `json:"status,omitempty"`
+	BoardSeq     int               `json:"board_seq,omitempty"`
 	Mentions     []string          `json:"mentions,omitempty"`
 	EvidenceRefs []string          `json:"evidence_refs,omitempty"`
 	Body         string            `json:"body,omitempty"`
 	Payload      map[string]any    `json:"payload,omitempty"`
 	Checkpoint   *StreamCheckpoint `json:"checkpoint,omitempty"`
 	CreatedAt    string            `json:"created_at,omitempty"`
-	Seq          int64             `json:"seq,omitempty"`
-	Offset       string            `json:"offset,omitempty"`
+	// Trace is the W3C traceparent of the step that wrote it. Agents never see it.
+	Trace  string `json:"trace,omitempty"`
+	Seq    int64  `json:"-"`
+	Offset string `json:"-"`
 }
 
-// CheckpointEntry captures one structured item inside a deterministic stream
-// checkpoint along with the offset it came from.
-type CheckpointEntry struct {
-	Key        string         `json:"key,omitempty"`
-	Kind       string         `json:"kind"`
-	Status     string         `json:"status,omitempty"`
-	AuthorID   string         `json:"author_id,omitempty"`
-	AuthorRole string         `json:"author_role,omitempty"`
-	Body       string         `json:"body,omitempty"`
-	Payload    map[string]any `json:"payload,omitempty"`
-	Offset     string         `json:"offset"`
-	Seq        int64          `json:"seq"`
-}
-
-// EvidenceRefOffset ties an evidence reference to the stream offset where it
-// was cited.
-type EvidenceRefOffset struct {
-	Ref    string `json:"ref"`
-	Offset string `json:"offset"`
-	Seq    int64  `json:"seq"`
-}
-
-// StreamCheckpoint is the deterministic structured state appended by the stream
-// compactor. Decisions and verdicts are never dropped. Any model-written
-// summary is explicitly labelled via ModelSummaryLabel.
-type StreamCheckpoint struct {
-	ThroughSeq        int64                      `json:"through_seq"`
-	ThroughOffset     string                     `json:"through_offset"`
-	OpenFindings      map[string]CheckpointEntry `json:"open_findings,omitempty"`
-	Hypotheses        map[string]CheckpointEntry `json:"hypotheses,omitempty"`
-	Lessons           map[string]CheckpointEntry `json:"lessons,omitempty"`
-	Decisions         []CheckpointEntry          `json:"decisions,omitempty"`
-	Verdicts          []CheckpointEntry          `json:"verdicts,omitempty"`
-	OpenQuestions     []CheckpointEntry          `json:"open_questions,omitempty"`
-	EvidenceRefs      []EvidenceRefOffset        `json:"evidence_refs,omitempty"`
-	ModelSummary      string                     `json:"model_summary,omitempty"`
-	ModelSummaryLabel string                     `json:"model_summary_label,omitempty"`
-}
-
-// ReadOptions configures an agent's read from a Durable Stream.
+// ReadOptions configures one read.
 type ReadOptions struct {
-	// Limit bounds how many messages are read from the store (default 1000).
+	// Limit is the page size of a read without a budget.
 	Limit int
-	// ContextBudgetBytes bounds the serialized backlog returned to the agent.
-	// When exceeded, the bus returns the latest checkpoint plus the newest tail
-	// that fits inside the budget.
+	// ContextBudgetBytes bounds what one read returns, the checkpoint included. A
+	// longer backlog comes back as a checkpoint and the newest messages.
 	ContextBudgetBytes int
-	// AsOf restricts reads to messages with created_at <= AsOf (for backtests).
+	// AsOf hides everything written after it, for backtests.
 	AsOf string
-	// CompactKeyed collapses state-like messages (finding, hypothesis, lesson)
-	// to the latest message per key. Decisions and verdicts are never dropped.
+	// CompactKeyed keeps only the latest message of each key.
 	CompactKeyed bool
+	// Replay starts at the newest checkpoint even when the consumer is further
+	// along. A model forgets between calls, so it needs the state again and not
+	// only what is new. CommittedSeq says where the new part starts.
+	Replay bool
 }
 
-// ConsumerReadResult is one durable read for an agent consumer.
+// ConsumerReadResult is what one consumer reads. Nothing is committed by reading.
 type ConsumerReadResult struct {
-	StreamID         string
-	ConsumerID       string
-	StartOffset      string
-	NextOffset       string
-	NextSeq          int64
+	StreamID     string
+	ConsumerID   string
+	StartOffset  string
+	CommittedSeq int64
+	NextOffset   string
+	NextSeq      int64
+	// Checkpoint is set when the read starts from it or needs it to cover messages
+	// that are not returned. CheckpointOffset always names the newest one.
 	Checkpoint       *StreamCheckpoint
 	CheckpointOffset string
 	Messages         []AgentMessage
-	Truncated        bool
-	EarliestOffset   string
-	BudgetTrimmed    bool
-	UpToDate         bool
+	// Truncated means that messages this consumer never saw are no longer stored.
+	Truncated      bool
+	EarliestOffset string
+	BudgetTrimmed  bool
+	UpToDate       bool
 }
 
-// Bus provides tenant-isolated agent-to-agent pub/sub, durable consumer
-// offsets, checkpoints, keyed compaction, truncation detection, and as-of reads
-// over a Local Durable Streams backend.
+// Bus carries messages between the agents of one tenant. It always uses the
+// factory's own database, because offsets and checkpoints have to commit together
+// with the messages they describe.
 type Bus struct {
 	Local *Local
+	// Mirror also receives every published message, for readers of a remote stream
+	// server. A failure there does not fail the publish.
+	Mirror Backend
 }
 
-func NewBus(local *Local) *Bus {
-	return &Bus{Local: local}
-}
+func NewBus(local *Local) *Bus { return &Bus{Local: local} }
 
-// For returns a tenant-scoped Bus view bound to ctx.
+// For returns a view of the bus for the tenant on ctx.
 func (b *Bus) For(ctx context.Context) *Bus {
-	if b == nil || b.Local == nil {
+	if !b.ready() {
 		return &Bus{}
 	}
-	return &Bus{Local: b.Local.For(ctx)}
-}
-
-// sealedFieldNames lists answer/holdout keys that must never cross domains.
-var sealedFieldNames = map[string]bool{
-	"truth": true, "ground_truth": true, "label": true, "labels": true,
-	"latent_demand": true, "expected": true, "expected_answer": true,
-	"answer_key": true, "gold": true, "gold_answer": true, "oracle": true,
-	"confirmed_answer": true, "holdout_labels": true, "sealed_labels": true,
-}
-
-func hasSealedField(v any) bool {
-	switch t := v.(type) {
-	case map[string]any:
-		for k, val := range t {
-			norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(k), "-", "_"))
-			if sealedFieldNames[norm] {
-				return true
-			}
-			if hasSealedField(val) {
-				return true
-			}
-		}
-	case []any:
-		for _, item := range t {
-			if hasSealedField(item) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// Publish appends an AgentMessage to streamID. Cross-domain streams refuse
-// payloads containing sealed labels or holdout keys.
-func (b *Bus) Publish(ctx context.Context, streamID string, msg AgentMessage) (model.StreamAppendResult, error) {
-	if b == nil || b.Local == nil {
-		return model.StreamAppendResult{}, fmt.Errorf("stream bus is not initialized")
-	}
-	streamID = strings.TrimSpace(streamID)
-	if streamID == "" {
-		return model.StreamAppendResult{}, fmt.Errorf("stream_id is required")
-	}
-	if strings.HasPrefix(streamID, CrossDomainPrefix) && hasSealedField(msg.Payload) {
-		return model.StreamAppendResult{}, fmt.Errorf("cross-domain message refused: payload contains sealed label or holdout field")
-	}
-	if msg.CreatedAt == "" {
-		msg.CreatedAt = time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z")
-	}
-	raw, err := json.Marshal(msg)
-	if err != nil {
-		return model.StreamAppendResult{}, err
-	}
-	return b.Local.Append(ctx, streamID, raw, model.StreamAppend{At: msg.CreatedAt})
-}
-
-// Commit durably advances the consumer's offset for streamID after the agent
-// has acted on the messages.
-func (b *Bus) Commit(streamID, consumerID string, seq int64, at string) (model.StreamConsumerOffset, error) {
-	if b == nil || b.Local == nil || b.Local.Store == nil {
-		return model.StreamConsumerOffset{}, fmt.Errorf("stream bus store is not initialized")
-	}
-	return b.Local.Store.CommitStreamConsumerOffset(streamID, consumerID, seq, at)
-}
-
-// Reset clears the consumer's committed offset so its next read starts from the
-// latest checkpoint.
-func (b *Bus) Reset(streamID, consumerID string) error {
-	if b == nil || b.Local == nil || b.Local.Store == nil {
-		return fmt.Errorf("stream bus store is not initialized")
-	}
-	return b.Local.Store.ResetStreamConsumerOffset(streamID, consumerID)
-}
-
-// ReadForConsumer reads unread messages for consumerID on streamID without
-// committing the offset.
-//   - On a first read or after Reset, it starts from the latest checkpoint (not -1).
-//   - If committed offset is older than the earliest retained message, it returns
-//     Truncated=true with EarliestOffset and CheckpointOffset instead of silently skipping.
-//   - If ContextBudgetBytes is set and the backlog exceeds it, it returns the
-//     latest checkpoint plus the newest tail that fits within the budget.
-//   - If AsOf is set, only messages with created_at <= AsOf are visible.
-func (b *Bus) ReadForConsumer(ctx context.Context, streamID, consumerID string, opts ReadOptions) (ConsumerReadResult, error) {
-	if b == nil || b.Local == nil || b.Local.Store == nil {
-		return ConsumerReadResult{}, fmt.Errorf("stream bus is not initialized")
-	}
-	st := b.Local.Store
-	if _, err := b.Local.Head(ctx, streamID); err != nil {
-		return ConsumerReadResult{}, err
-	}
-	limit := opts.Limit
-	if limit <= 0 {
-		limit = 1000
-	}
-	committed, err := st.GetStreamConsumerOffset(streamID, consumerID)
-	if err != nil {
-		return ConsumerReadResult{}, err
-	}
-
-	// Scan retained messages (honoring AsOf) to locate the latest checkpoint
-	// and earliest retained sequence.
-	earliestSeq, hasAny, err := st.EarliestStreamSeq(streamID)
-	if err != nil {
-		return ConsumerReadResult{}, err
-	}
-	allRetained, err := st.ListStreamMessagesAsOf(streamID, 0, opts.AsOf, 10000)
-	if err != nil {
-		return ConsumerReadResult{}, err
-	}
-	var latestCP *StreamCheckpoint
-	var latestCPSeq int64
-	var latestCPOffset string
-	for i := len(allRetained) - 1; i >= 0; i-- {
-		am, ok := decodeAgentMessage(allRetained[i])
-		if ok && am.Kind == KindCheckpoint && am.Checkpoint != nil {
-			latestCP = am.Checkpoint
-			latestCPSeq = allRetained[i].Seq
-			latestCPOffset = allRetained[i].Offset
-			break
-		}
-	}
-
-	res := ConsumerReadResult{
-		StreamID:         streamID,
-		ConsumerID:       consumerID,
-		Checkpoint:       latestCP,
-		CheckpointOffset: latestCPOffset,
-	}
-	if hasAny {
-		res.EarliestOffset = store.FormatStreamOffset(earliestSeq)
-	}
-
-	var afterSeq int64
-	if committed == nil {
-		// First read or reset: start from latest checkpoint if one exists.
-		if latestCP != nil {
-			afterSeq = latestCPSeq
-			res.StartOffset = latestCPOffset
-		} else {
-			afterSeq = 0
-			res.StartOffset = store.FormatStreamOffset(0)
-		}
-	} else {
-		afterSeq = committed.Seq
-		res.StartOffset = committed.Offset
-		// Explicit truncation detection: messages between committed.Seq+1 and
-		// earliestSeq-1 were deleted by retention.
-		if hasAny && committed.Seq > 0 && earliestSeq > committed.Seq+1 {
-			res.Truncated = true
-			if latestCP != nil && latestCPSeq >= earliestSeq {
-				afterSeq = latestCPSeq
-			} else {
-				afterSeq = earliestSeq - 1
-			}
-		}
-	}
-
-	rawMsgs, err := st.ListStreamMessagesAsOf(streamID, afterSeq, opts.AsOf, limit)
-	if err != nil {
-		return ConsumerReadResult{}, err
-	}
-	msgs := make([]AgentMessage, 0, len(rawMsgs))
-	nextSeq := afterSeq
-	for _, rm := range rawMsgs {
-		if rm.Seq > nextSeq {
-			nextSeq = rm.Seq
-		}
-		am, ok := decodeAgentMessage(rm)
-		if !ok {
-			am = AgentMessage{Kind: "raw", Body: rm.Body, CreatedAt: rm.CreatedAt, Seq: rm.Seq, Offset: rm.Offset}
-		}
-		if am.Kind == KindCheckpoint {
-			continue
-		}
-		msgs = append(msgs, am)
-	}
-	if opts.CompactKeyed {
-		msgs = CompactKeyedMessages(msgs)
-	}
-	if opts.ContextBudgetBytes > 0 {
-		trimmed, didTrim := trimToBudget(msgs, opts.ContextBudgetBytes)
-		msgs = trimmed
-		res.BudgetTrimmed = didTrim
-	}
-	res.Messages = msgs
-	res.NextSeq = nextSeq
-	res.NextOffset = store.FormatStreamOffset(nextSeq)
-	res.UpToDate = len(rawMsgs) < limit
-	return res, nil
-}
-
-// CompactKeyedMessages keeps only the latest message per Key for state-like
-// kinds (finding, hypothesis, lesson). Decisions, verdicts, and unkeyed
-// messages are never dropped.
-func CompactKeyedMessages(msgs []AgentMessage) []AgentMessage {
-	lastIndex := map[string]int{}
-	for i, m := range msgs {
-		if isCompactableKind(m.Kind) && strings.TrimSpace(m.Key) != "" {
-			lastIndex[m.Kind+"\x1f"+m.Key] = i
-		}
-	}
-	out := make([]AgentMessage, 0, len(msgs))
-	for i, m := range msgs {
-		if isCompactableKind(m.Kind) && strings.TrimSpace(m.Key) != "" {
-			if lastIndex[m.Kind+"\x1f"+m.Key] != i {
-				continue
-			}
-		}
-		out = append(out, m)
+	out := &Bus{Local: b.Local.For(ctx), Mirror: b.Mirror}
+	if remote, ok := b.Mirror.(*HTTP); ok {
+		out.Mirror = remote.For(out.Local.Store.CurrentTenant())
 	}
 	return out
 }
 
-func isCompactableKind(kind string) bool {
-	switch kind {
-	case KindFinding, KindHypothesis, KindLesson:
-		return true
-	default:
-		return false
-	}
-}
+func (b *Bus) ready() bool { return b != nil && b.Local != nil && b.Local.Store != nil }
 
-func trimToBudget(msgs []AgentMessage, budget int) ([]AgentMessage, bool) {
-	if budget <= 0 || len(msgs) == 0 {
-		return msgs, false
-	}
-	total := 0
-	sizes := make([]int, len(msgs))
-	for i, m := range msgs {
-		raw, _ := json.Marshal(m)
-		sizes[i] = len(raw)
-		total += sizes[i]
-	}
-	if total <= budget {
-		return msgs, false
-	}
-	// Keep the newest tail that fits inside budget.
-	used := 0
-	start := len(msgs)
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if used+sizes[i] > budget && start < len(msgs) {
-			break
-		}
-		used += sizes[i]
-		start = i
-	}
-	return append([]AgentMessage(nil), msgs[start:]...), true
-}
+var errNoBus = errors.New("the agent message bus has no store")
 
-// CompactCheckpoint deterministically folds all messages on streamID since the
-// last checkpoint into a structured StreamCheckpoint and appends it to the
-// stream. Decisions and verdicts are never dropped. If modelSummary is provided,
-// it is stored with ModelSummaryLabel = "model_summary".
-func (b *Bus) CompactCheckpoint(ctx context.Context, streamID, modelSummary string) (model.StreamAppendResult, *StreamCheckpoint, error) {
-	if b == nil || b.Local == nil || b.Local.Store == nil {
-		return model.StreamAppendResult{}, nil, fmt.Errorf("stream bus is not initialized")
+// Publish appends one message. The store refuses answer keys and held-out data on
+// streams that domains share.
+func (b *Bus) Publish(ctx context.Context, streamID string, msg AgentMessage) (model.StreamAppendResult, error) {
+	if !b.ready() {
+		return model.StreamAppendResult{}, errNoBus
 	}
-	all, err := b.Local.Store.ListStreamMessages(streamID, 0, 10000)
+	streamID = strings.TrimSpace(streamID)
+	if streamID == "" || msg.Kind == "" {
+		return model.StreamAppendResult{}, fmt.Errorf("a stream id and a kind are required")
+	}
+	if msg.Kind == KindCheckpoint {
+		return model.StreamAppendResult{}, fmt.Errorf("only CompactCheckpoint writes checkpoints")
+	}
+	msg.Envelope, msg.Checkpoint = envelopeVersion, nil
+	if msg.CreatedAt == "" {
+		msg.CreatedAt = clock.Format(clock.Real{}.Now())
+	}
+	msg.Trace = obs.Traceparent(ctx)
+	raw, err := json.Marshal(msg)
 	if err != nil {
-		return model.StreamAppendResult{}, nil, err
+		return model.StreamAppendResult{}, err
 	}
-	cp := &StreamCheckpoint{
-		OpenFindings: map[string]CheckpointEntry{},
-		Hypotheses:   map[string]CheckpointEntry{},
-		Lessons:      map[string]CheckpointEntry{},
+	got, err := b.Local.Append(ctx, streamID, raw, model.StreamAppend{At: msg.CreatedAt})
+	if err != nil || b.Mirror == nil {
+		return got, err
 	}
-	startIdx := 0
-	for i := len(all) - 1; i >= 0; i-- {
-		am, ok := decodeAgentMessage(all[i])
-		if ok && am.Kind == KindCheckpoint && am.Checkpoint != nil {
-			// Seed from previous checkpoint so older decisions/verdicts/open items survive.
-			prev := am.Checkpoint
-			for k, v := range prev.OpenFindings {
-				cp.OpenFindings[k] = v
-			}
-			for k, v := range prev.Hypotheses {
-				cp.Hypotheses[k] = v
-			}
-			for k, v := range prev.Lessons {
-				cp.Lessons[k] = v
-			}
-			cp.Decisions = append(cp.Decisions, prev.Decisions...)
-			cp.Verdicts = append(cp.Verdicts, prev.Verdicts...)
-			cp.OpenQuestions = append(cp.OpenQuestions, prev.OpenQuestions...)
-			cp.EvidenceRefs = append(cp.EvidenceRefs, prev.EvidenceRefs...)
-			cp.ThroughSeq = prev.ThroughSeq
-			cp.ThroughOffset = prev.ThroughOffset
-			startIdx = i + 1
-			break
-		}
+	if _, err := b.Mirror.Ensure(ctx, streamID, DefaultContentType); err == nil {
+		_, err = b.Mirror.Append(ctx, streamID, raw, model.StreamAppend{At: msg.CreatedAt})
 	}
+	if err != nil {
+		slog.WarnContext(ctx, "agent message not copied to the remote stream server", "stream", streamID, "error", err)
+	}
+	return got, nil
+}
 
-	seenRefs := map[string]bool{}
-	for _, er := range cp.EvidenceRefs {
-		seenRefs[er.Ref+"@"+er.Offset] = true
+// Commit records that the consumer has acted on everything up to seq.
+func (b *Bus) Commit(streamID, consumerID string, seq int64, at string) (model.StreamConsumerOffset, error) {
+	if !b.ready() {
+		return model.StreamConsumerOffset{}, errNoBus
 	}
-	for _, rm := range all[startIdx:] {
-		am, ok := decodeAgentMessage(rm)
-		if !ok || am.Kind == KindCheckpoint {
-			continue
+	return b.Local.Store.CommitStreamConsumerOffset(streamID, consumerID, seq, at)
+}
+
+// Reset makes the consumer's next read start at the newest checkpoint.
+func (b *Bus) Reset(streamID, consumerID string) error {
+	if !b.ready() {
+		return errNoBus
+	}
+	return b.Local.Store.ResetStreamConsumerOffset(streamID, consumerID)
+}
+
+// normalAsOf puts a cutoff in the stored format, because the two are compared as text.
+func normalAsOf(asOf string) (string, error) {
+	if strings.TrimSpace(asOf) == "" {
+		return "", nil
+	}
+	at, err := clock.Parse(strings.TrimSpace(asOf))
+	if err != nil {
+		return "", fmt.Errorf("as-of time: %w", err)
+	}
+	return clock.Format(at), nil
+}
+
+// ReadForConsumer returns what the consumer has not acted on yet. A first read
+// starts at the newest checkpoint. Call Commit with NextSeq after acting on it.
+func (b *Bus) ReadForConsumer(ctx context.Context, streamID, consumerID string, opts ReadOptions) (ConsumerReadResult, error) {
+	res := ConsumerReadResult{StreamID: streamID, ConsumerID: consumerID}
+	if !b.ready() {
+		return res, errNoBus
+	}
+	asOf, err := normalAsOf(opts.AsOf)
+	if err != nil {
+		return res, err
+	}
+	opts.AsOf = asOf
+	st := b.Local.Store
+	stream, err := b.Local.Head(ctx, streamID)
+	if err != nil {
+		return res, err
+	}
+	committed, err := st.GetStreamConsumerOffset(streamID, consumerID)
+	if err != nil {
+		return res, err
+	}
+	cp, err := b.checkpointAsOf(streamID, asOf)
+	if err != nil {
+		return res, err
+	}
+	earliest, stored, err := st.EarliestStreamSeq(streamID)
+	if err != nil {
+		return res, err
+	}
+	if !stored {
+		earliest = stream.NextSeq
+	}
+	through := int64(0)
+	if cp != nil {
+		through, res.CheckpointOffset = cp.ThroughSeq, cp.Offset
+	}
+	after := through
+	if committed != nil {
+		res.CommittedSeq = committed.Seq
+		if !opts.Replay {
+			after = committed.Seq
 		}
-		if rm.Seq > cp.ThroughSeq {
-			cp.ThroughSeq = rm.Seq
-			cp.ThroughOffset = rm.Offset
+	}
+	res.EarliestOffset = store.FormatStreamOffset(earliest)
+	withCheckpoint := cp != nil && (committed == nil || opts.Replay)
+	if earliest > after+1 || committed != nil && earliest > committed.Seq+1 {
+		res.Truncated, withCheckpoint = true, cp != nil
+		after = max(after, through, earliest-1)
+	}
+	res.StartOffset = store.FormatStreamOffset(after)
+	if opts.ContextBudgetBytes > 0 {
+		return b.readBudget(ctx, res, stream, cp, withCheckpoint, after, opts)
+	}
+	if withCheckpoint {
+		res.Checkpoint = cp
+	}
+	limit := opts.Limit
+	if limit <= 0 {
+		limit = pageLimit
+	}
+	raw, err := st.ListStreamMessagesAsOf(streamID, after, asOf, limit)
+	if err != nil {
+		return res, err
+	}
+	res.NextSeq = after
+	for _, item := range raw {
+		res.NextSeq = item.Seq
+		if msg, ok := decodeAgentMessage(item); ok && msg.Kind != KindCheckpoint {
+			res.Messages = append(res.Messages, msg)
 		}
-		entry := CheckpointEntry{
-			Key:        am.Key,
-			Kind:       am.Kind,
-			Status:     am.Status,
-			AuthorID:   am.AuthorID,
-			AuthorRole: am.AuthorRole,
-			Body:       am.Body,
-			Payload:    am.Payload,
-			Offset:     rm.Offset,
-			Seq:        rm.Seq,
+	}
+	if opts.CompactKeyed {
+		res.Messages = CompactKeyedMessages(res.Messages)
+	}
+	res.NextOffset = store.FormatStreamOffset(res.NextSeq)
+	res.UpToDate = len(raw) < limit
+	return res, nil
+}
+
+// readBudget reads from the newest message back. When the budget ends first, a
+// checkpoint covers everything up to the end of the stream, so a message that is
+// left out is never only skipped.
+func (b *Bus) readBudget(ctx context.Context, res ConsumerReadResult, stream model.DurableStream, cp *StreamCheckpoint, withCheckpoint bool, after int64, opts ReadOptions) (ConsumerReadResult, error) {
+	budget := opts.ContextBudgetBytes
+	msgs, last, complete, err := b.tail(res.StreamID, after, opts, budget)
+	if err != nil {
+		return res, err
+	}
+	res.NextSeq, res.NextOffset, res.UpToDate = last, store.FormatStreamOffset(last), true
+	room := budget - sizeOf(msgs)
+	if complete && room >= 0 && (!withCheckpoint || room >= budget/4 || cp.size() <= room) {
+		res.Messages = msgs
+		if withCheckpoint {
+			res.Checkpoint = cp.Fit(room)
 		}
-		switch am.Kind {
-		case KindFinding:
-			key := am.Key
-			if key == "" {
-				key = rm.Offset
-			}
-			if strings.EqualFold(am.Status, "closed") || strings.EqualFold(am.Status, "refuted") {
-				delete(cp.OpenFindings, key)
-			} else {
-				cp.OpenFindings[key] = entry
-			}
-		case KindHypothesis:
-			key := am.Key
-			if key == "" {
-				key = rm.Offset
-			}
-			cp.Hypotheses[key] = entry
-		case KindLesson:
-			key := am.Key
-			if key == "" {
-				key = rm.Offset
-			}
-			cp.Lessons[key] = entry
-		case KindDecision:
-			cp.Decisions = append(cp.Decisions, entry)
-		case KindVerdict:
-			cp.Verdicts = append(cp.Verdicts, entry)
-		case KindQuestion:
-			cp.OpenQuestions = append(cp.OpenQuestions, entry)
+		return res, nil
+	}
+	if cp == nil || cp.ThroughSeq < last {
+		if opts.AsOf != "" || stream.Closed {
+			cp, err = b.fold(res.StreamID, cp, opts.AsOf)
+		} else {
+			cp, err = b.refreshCheckpoint(ctx, res.StreamID)
 		}
-		for _, ref := range am.EvidenceRefs {
-			ref = strings.TrimSpace(ref)
-			if ref == "" {
+		if err != nil {
+			return res, err
+		}
+	}
+	res.BudgetTrimmed = true
+	res.CheckpointOffset = cp.Offset
+	res.Checkpoint = cp.Fit(budget / 2)
+	room = budget - res.Checkpoint.size()
+	for len(msgs) > 0 && sizeOf(msgs) > room {
+		msgs = msgs[1:]
+	}
+	res.Messages = msgs
+	return res, nil
+}
+
+// tail returns the newest messages after a position, oldest first, and the last
+// sequence number it saw. It stops early once they no longer fit the budget.
+func (b *Bus) tail(streamID string, after int64, opts ReadOptions, budget int) (msgs []AgentMessage, last int64, complete bool, err error) {
+	last = after
+	seen := map[string]bool{}
+	size, scanned := 0, 0
+	for before := int64(0); ; {
+		chunk, err := b.Local.Store.ListStreamTail(streamID, after, before, opts.AsOf, tailChunk)
+		if err != nil {
+			return nil, 0, false, err
+		}
+		for _, item := range chunk {
+			last, before = max(last, item.Seq), item.Seq
+			msg, ok := decodeAgentMessage(item)
+			if !ok || msg.Kind == KindCheckpoint {
 				continue
 			}
-			sig := ref + "@" + rm.Offset
-			if !seenRefs[sig] {
-				seenRefs[sig] = true
-				cp.EvidenceRefs = append(cp.EvidenceRefs, EvidenceRefOffset{Ref: ref, Offset: rm.Offset, Seq: rm.Seq})
+			if opts.CompactKeyed && msg.Key != "" && isKeyedState(msg.Kind) {
+				if seen[msg.Kind+"\x1f"+msg.Key] {
+					continue
+				}
+				seen[msg.Kind+"\x1f"+msg.Key] = true
+			}
+			size += messageSize(msg)
+			msgs = append(msgs, msg)
+			if size > budget {
+				reverse(msgs)
+				return msgs, last, false, nil
 			}
 		}
+		scanned += len(chunk)
+		if len(chunk) < tailChunk || scanned >= maxTail {
+			reverse(msgs)
+			return msgs, last, len(chunk) < tailChunk, nil
+		}
 	}
-	if strings.TrimSpace(modelSummary) != "" {
-		cp.ModelSummary = strings.TrimSpace(modelSummary)
-		cp.ModelSummaryLabel = ModelSummaryLabel
-	}
-	sort.SliceStable(cp.EvidenceRefs, func(i, j int) bool { return cp.EvidenceRefs[i].Seq < cp.EvidenceRefs[j].Seq })
-
-	res, err := b.Publish(ctx, streamID, AgentMessage{
-		Kind:       KindCheckpoint,
-		Checkpoint: cp,
-		Body:       fmt.Sprintf("checkpoint through %s", cp.ThroughOffset),
-	})
-	return res, cp, err
 }
 
-// SubscribeAgent subscribes to streamID using Durable Streams push
-// notifications, delivers unread pages to handler, and commits the consumer's
-// durable offset only after handler returns nil.
-func (b *Bus) SubscribeAgent(ctx context.Context, streamID, consumerID string, opts ReadOptions, handler func(ConsumerReadResult) error) error {
-	if b == nil || b.Local == nil {
-		return fmt.Errorf("stream bus is not initialized")
+func reverse(msgs []AgentMessage) {
+	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
+		msgs[i], msgs[j] = msgs[j], msgs[i]
 	}
-	if _, err := b.Local.Ensure(ctx, streamID, DefaultContentType); err != nil {
-		return err
-	}
-	wake, cancel := b.Local.Subscribe(streamID)
-	defer cancel()
+}
 
-	processOnce := func() error {
+func messageSize(msg AgentMessage) int {
+	raw, _ := json.Marshal(msg)
+	return len(raw)
+}
+
+func sizeOf(msgs []AgentMessage) int {
+	total := 0
+	for _, msg := range msgs {
+		total += messageSize(msg)
+	}
+	return total
+}
+
+// Drain hands the consumer every page it has not acted on, and commits each one
+// after handle returns nil. A page whose handler failed comes again next time.
+func (b *Bus) Drain(ctx context.Context, streamID, consumerID string, opts ReadOptions, handle func(ConsumerReadResult) error) error {
+	opts.Replay = false
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		page, err := b.ReadForConsumer(ctx, streamID, consumerID, opts)
 		if err != nil {
 			return err
 		}
-		if len(page.Messages) == 0 && !page.Truncated {
-			return nil
-		}
-		if err := handler(page); err != nil {
-			return err
-		}
-		if page.NextSeq > 0 {
-			_, err = b.Commit(streamID, consumerID, page.NextSeq, "")
-			return err
-		}
-		return nil
-	}
-
-	if err := processOnce(); err != nil {
-		return err
-	}
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-wake:
-			if err := processOnce(); err != nil {
+		if len(page.Messages) > 0 || page.Truncated || page.Checkpoint != nil && page.CommittedSeq < page.Checkpoint.ThroughSeq {
+			if err := handle(page); err != nil {
 				return err
 			}
+		}
+		if page.NextSeq > page.CommittedSeq {
+			if _, err := b.Commit(streamID, consumerID, page.NextSeq, ""); err != nil {
+				return err
+			}
+		}
+		if page.UpToDate {
+			return nil
 		}
 	}
 }
 
-func decodeAgentMessage(rm model.StreamMessage) (AgentMessage, bool) {
-	var am AgentMessage
-	if err := json.Unmarshal([]byte(rm.Body), &am); err != nil || am.Kind == "" {
+// CompactKeyedMessages keeps the latest message of each key for findings,
+// hypotheses, lessons and patterns, and every other message.
+func CompactKeyedMessages(msgs []AgentMessage) []AgentMessage {
+	latest := map[string]int{}
+	for i, msg := range msgs {
+		if msg.Key != "" && isKeyedState(msg.Kind) {
+			latest[msg.Kind+"\x1f"+msg.Key] = i
+		}
+	}
+	out := make([]AgentMessage, 0, len(msgs))
+	for i, msg := range msgs {
+		if at, keyed := latest[msg.Kind+"\x1f"+msg.Key]; keyed && at != i {
+			continue
+		}
+		out = append(out, msg)
+	}
+	return out
+}
+
+func isKeyedState(kind string) bool {
+	switch kind {
+	case KindFinding, KindHypothesis, KindLesson, KindPatternShared:
+		return true
+	}
+	return false
+}
+
+// decodeAgentMessage reads an agent message. Of the engine events on the same
+// stream only decisions count, because agents have to know what was decided.
+func decodeAgentMessage(item model.StreamMessage) (AgentMessage, bool) {
+	var head struct {
+		Envelope int    `json:"envelope"`
+		Kind     string `json:"kind"`
+	}
+	if err := json.Unmarshal([]byte(item.Body), &head); err != nil {
 		return AgentMessage{}, false
 	}
-	am.Seq = rm.Seq
-	am.Offset = rm.Offset
-	if am.CreatedAt == "" {
-		am.CreatedAt = rm.CreatedAt
+	var msg AgentMessage
+	switch {
+	case head.Envelope == envelopeVersion && head.Kind != "":
+		if err := json.Unmarshal([]byte(item.Body), &msg); err != nil {
+			return AgentMessage{}, false
+		}
+	case head.Envelope == 0 && head.Kind == "decide":
+		var event struct {
+			CaseID     string `json:"case_id"`
+			DomainID   string `json:"domain_id"`
+			DecisionID string `json:"decision_id"`
+			Verdict    string `json:"verdict"`
+			Answer     any    `json:"confirmed_answer"`
+		}
+		if err := json.Unmarshal([]byte(item.Body), &event); err != nil {
+			return AgentMessage{}, false
+		}
+		body := "decided " + event.Verdict
+		if event.Answer != nil {
+			answer, _ := json.Marshal(event.Answer)
+			body += " " + string(answer)
+		}
+		msg = AgentMessage{
+			ID: event.DecisionID, Kind: KindDecision, Key: event.DecisionID, CaseID: event.CaseID, DomainID: event.DomainID,
+			Status: event.Verdict, AuthorRole: "reviewer", Body: body,
+		}
+	default:
+		return AgentMessage{}, false
 	}
-	return am, true
+	msg.Seq, msg.Offset = item.Seq, item.Offset
+	if msg.CreatedAt == "" {
+		msg.CreatedAt = item.CreatedAt
+	}
+	return msg, true
 }

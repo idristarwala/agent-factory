@@ -404,6 +404,7 @@ swarm_policy:
   critic_stall_rounds: 2
   critic_similarity: 0.85
   max_discovery_cost_usd: 2.0
+  subscriptions: [patterns.validated]
 adversarial_verifier:
   enabled: true
   provider: anthropic
@@ -427,7 +428,7 @@ specialists:
     after: [matcher]
 ```
 
-An agent with `after` starts when those agents have reported, and reads the reports on the board first. Agents without it start together. `max_replies` is how many rounds of answers the team may give to questions its agents ask each other; `0`, the default, turns questions off.
+An agent with `after` starts when those agents have reported, and reads the reports on the board first. Agents without it start together. `max_replies` is how many rounds of answers the team may give to questions its agents ask each other; `0`, the default, turns questions off. `subscriptions` lists the topics this domain receives from other domains. `patterns.validated` carries every pattern that an investigation confirmed, and proposals in this domain then see it as `shared_patterns`.
 
 Idle specialists park until `@mentioned` or handed off. The operator UI Case Board, Roster, and Graph tabs read `GET /api/cases/{id}/board`.
 

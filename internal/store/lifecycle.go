@@ -30,20 +30,24 @@ type RetentionPolicy struct {
 	S3Prefix       string
 	S3Endpoint     string
 	S3Region       string
+	// ConsumerIdleTTL is how long an agent that stopped reading still keeps the
+	// messages it has not read. Zero means the default.
+	ConsumerIdleTTL time.Duration
 }
 
 // RetentionFromEnv loads TTL policy from the environment. Zero disables a class.
 func RetentionFromEnv() RetentionPolicy {
 	return RetentionPolicy{
-		EventsTTL:      parseDurationEnv("AGENT_FACTORY_RETENTION_EVENTS"),
-		WorkTTL:        parseDurationEnv("AGENT_FACTORY_RETENTION_WORK"),
-		SessionsTTL:    parseDurationEnv("AGENT_FACTORY_RETENTION_SESSIONS"),
-		IdempotencyTTL: parseDurationEnv("AGENT_FACTORY_RETENTION_IDEMPOTENCY"),
-		ArchiveDir:     firstEnv("AGENT_FACTORY_ARCHIVE_DIR", filepath.Join(".agent-factory", "archive")),
-		S3Bucket:       strings.TrimSpace(os.Getenv("AGENT_FACTORY_ARCHIVE_S3_BUCKET")),
-		S3Prefix:       strings.TrimSpace(os.Getenv("AGENT_FACTORY_ARCHIVE_S3_PREFIX")),
-		S3Endpoint:     strings.TrimSpace(os.Getenv("AGENT_FACTORY_ARCHIVE_S3_ENDPOINT")),
-		S3Region:       firstEnv("AGENT_FACTORY_ARCHIVE_S3_REGION", firstEnv("AWS_REGION", "us-east-1")),
+		EventsTTL:       parseDurationEnv("AGENT_FACTORY_RETENTION_EVENTS"),
+		WorkTTL:         parseDurationEnv("AGENT_FACTORY_RETENTION_WORK"),
+		SessionsTTL:     parseDurationEnv("AGENT_FACTORY_RETENTION_SESSIONS"),
+		IdempotencyTTL:  parseDurationEnv("AGENT_FACTORY_RETENTION_IDEMPOTENCY"),
+		ConsumerIdleTTL: parseDurationEnv("AGENT_FACTORY_STREAM_CONSUMER_IDLE"),
+		ArchiveDir:      firstEnv("AGENT_FACTORY_ARCHIVE_DIR", filepath.Join(".agent-factory", "archive")),
+		S3Bucket:        strings.TrimSpace(os.Getenv("AGENT_FACTORY_ARCHIVE_S3_BUCKET")),
+		S3Prefix:        strings.TrimSpace(os.Getenv("AGENT_FACTORY_ARCHIVE_S3_PREFIX")),
+		S3Endpoint:      strings.TrimSpace(os.Getenv("AGENT_FACTORY_ARCHIVE_S3_ENDPOINT")),
+		S3Region:        firstEnv("AGENT_FACTORY_ARCHIVE_S3_REGION", firstEnv("AWS_REGION", "us-east-1")),
 	}
 }
 
@@ -92,7 +96,7 @@ func (s *Store) Retain(policy RetentionPolicy, now time.Time) ([]ArchiveResult, 
 		}
 		out = append(out, got)
 		streamCutoff := clock.Format(now.Add(-policy.EventsTTL))
-		streams, err := s.retainStreamMessages(streamCutoff, policy)
+		streams, err := s.retainStreamMessages(streamCutoff, policy, now)
 		if err != nil {
 			return out, err
 		}

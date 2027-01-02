@@ -387,6 +387,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Why:** Committed hashed bundles conflict whenever two changes touch the UI. Building from source keeps the binary honest, and the placeholder keeps a Node-free Go toolchain able to compile.
 
+### Agents talk over durable streams
+
+**Decision:** Agents read each other from Durable Streams in the factory's own database. Each agent has a saved place in a stream and moves it only after its report is stored. A reader that is new or far behind gets a checkpoint and the newest messages. Code builds the checkpoint from the messages and never drops a decision or a verdict. Text that a model adds to it is labelled. Streams that domains share refuse answer keys and holdout data.
+
+**Why:** An agent that restarts should go on where it stopped, and a long history should fit a small context without losing what was decided.
+
 ### Vendor-neutral agent tracing
 
 **Decision:** Each case is one trace, recorded with the official OpenTelemetry Go SDK and exported over OTLP. Model, tool, and agent spans follow the OpenTelemetry semantic conventions for generative AI, version 1.41.0. Names those conventions do not have start with `agent_factory.`. Langfuse, Jaeger, and Grafana Tempo are set up with the standard `OTEL_*` settings, and no vendor SDK is a dependency. Every agent step has a span, including a round that did no work and a review that never reached a model. The W3C trace context travels through queues, other workers, tools, MCP servers, and action targets. Prompts and replies are off by default, scored work never exports them, and each tenant can have its own backend. Verdicts and scores are events on the trace, and agents never read a trace. [Tracing](docs/tracing.md) lists the spans and settings.

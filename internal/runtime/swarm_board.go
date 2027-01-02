@@ -75,6 +75,7 @@ func (r *Runner) PostInvestigationFinding(finding model.InvestigationFinding, dr
 	if err := r.host.Store().PutFinding(finding); err != nil {
 		return finding, err
 	}
+	r.publishFinding(finding)
 	r.host.Event("investigation_finding", map[string]any{
 		"id": finding.ID, "investigation_id": finding.InvestigationID, "kind": finding.Kind,
 		"execution_status": finding.ExecutionStatus, "author_id": finding.AuthorID,

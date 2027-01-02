@@ -14,6 +14,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/store"
+	"github.com/idristarwala/agent-factory/internal/streams"
 )
 
 // loopHost is a small factory stand-in for propose, the tool loop, deferred
@@ -52,8 +53,10 @@ func newLoopHost(t *testing.T, provider providers.Provider) *loopHost {
 	if provider == nil {
 		provider = providers.NewOffline()
 	}
+	fake := newFakeHost()
+	fake.bus = streams.NewBus(streams.NewLocal(st))
 	return &loopHost{
-		fakeHost:       newFakeHost(),
+		fakeHost:       fake,
 		store:          st,
 		clk:            clock.NewFrozen(),
 		provider:       provider,

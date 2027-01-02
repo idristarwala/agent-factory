@@ -14,6 +14,7 @@ import (
 const (
 	maxQuestionsPerReport = 2
 	maxQuestionLength     = 600
+	maxMentionRounds      = 2
 )
 
 // TeamTalk lets agents answer each other on the case board. Only an agent that
@@ -61,18 +62,55 @@ func (t *TeamTalk) Settle(team []model.SpecialistTemplate, outputs, runs []model
 		t.Left--
 		round++
 		replies := t.replies(team, outputs, asked, round)
-		for _, reply := range replies {
-			runs = append(runs, reply)
-			if reply.Status != "completed" || (reply.Finding == "" && reply.Answer == nil) {
-				continue
+		runs = append(runs, replies...)
+		keepLatest(outputs, replies)
+		asks = asksOf(replies)
+	}
+	return outputs, runs
+}
+
+// keepLatest puts each new report in the place of the agent's last one.
+func keepLatest(outputs, replies []model.SpecialistRun) (replaced bool) {
+	for _, reply := range replies {
+		if reply.Status != "completed" || (reply.Finding == "" && reply.Answer == nil) {
+			continue
+		}
+		for i := range outputs {
+			if outputs[i].Agent == reply.Agent {
+				outputs[i], replaced = reply, true
 			}
-			for i := range outputs {
-				if outputs[i].Agent == reply.Agent {
-					outputs[i] = reply
+		}
+	}
+	return replaced
+}
+
+// Mentioned wakes agents that someone named on the board after they last read it,
+// so a post made while the team works still reaches them. It uses the same limits
+// on posts, tokens, cost and time as the rest of the case.
+func (t *TeamTalk) Mentioned(team []model.SpecialistTemplate, outputs, runs []model.SpecialistRun) ([]model.SpecialistRun, []model.SpecialistRun) {
+	if t.Call.DryRun || t.R.host.AsOfActive(t.Call.context()) {
+		return outputs, runs
+	}
+	for round := 1; round <= maxMentionRounds; round++ {
+		asked := map[string][]model.TeamQuestion{}
+		for _, spec := range team {
+			id := first(spec.ID, spec.Role)
+			for _, run := range outputs {
+				if run.Agent == id && run.Status == "completed" && run.ReadThrough > 0 {
+					if asks := t.R.unreadMentions(t.Call.context(), t.C, spec); len(asks) > 0 {
+						asked[id] = asks
+					}
 				}
 			}
 		}
-		asks = asksOf(replies)
+		if len(asked) == 0 {
+			break
+		}
+		replies := t.replies(team, outputs, asked, round)
+		runs = append(runs, replies...)
+		if !keepLatest(outputs, replies) {
+			break
+		}
 	}
 	return outputs, runs
 }
@@ -111,6 +149,7 @@ func (t *TeamTalk) replies(team []model.SpecialistTemplate, outputs []model.Spec
 					to = append(to, ask.From)
 				}
 				_, _ = t.R.AppendBoard(t.C, t.D, first(spec.ID, spec.Role), first(spec.Role, spec.ID), model.BoardKindReply, fmt.Sprint(RunContribution(run)), to, nil, run.Usage, false)
+				t.R.commitBoard(ctx, t.C, spec, run)
 				t.R.RecordRosterUsage(t.C, spec, run.Usage, "idle", "parked", false)
 			}
 			replies[i] = run

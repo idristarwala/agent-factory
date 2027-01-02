@@ -14,7 +14,7 @@ Read this when you need more than the short map in `AGENTS.md`.
 - `internal/investigate` — open-ended investigation tools and the dataset interface. SQL is read-only, scripts run in the CodeMode sandbox, granted tools are enforced, and every tool call counts against the budget.
 - `internal/scorecard` — Prove It scorecard build, CSV and Markdown rendering, publication scans, and directory verification. It does not import `internal/engine`
 - `internal/codemode` — in-process Starlark CodeMode evaluator with gas, allocation, and timeout caps. Runtime-sized repeats, copies, and converted values count against `MemoryMB`.
-- `internal/streams` — Durable Streams backend (local SQLite/PostgreSQL by default, optional HTTP adapter)
+- `internal/streams` — Durable Streams backend and the agent message bus (local SQLite/PostgreSQL by default, optional HTTP adapter)
 - `internal/store` — SQLite WAL and PostgreSQL, with tenant-scoped queries and indexed `lesson_usage`. Live writes stamp the current tenant and refuse a disagreeing body `tenant_id`. Files are named by topic, such as `wiki.go` and `outcome_audit.go`.
 - `internal/providers` — OpenAI, Anthropic, Gemini, xAI, OpenAI-compatible, offline; strict `json_schema`, token streaming, fallback chains, and the USD pricing catalog
 - `tools/invariantlint` — `go vet` rules for the invariants in `AGENTS.md`, and a call-graph test. See `docs/agents/invariants.md`.

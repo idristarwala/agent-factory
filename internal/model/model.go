@@ -1325,8 +1325,10 @@ type SpecialistRun struct {
 	ToolTraces []ToolTrace    `json:"tool_traces,omitempty"`
 	Status     string         `json:"status"`
 	Detail     string         `json:"detail,omitempty"`
-	StartedAt  string         `json:"started_at"`
-	FinishedAt string         `json:"finished_at,omitempty"`
+	// ReadThrough is the last message of the case stream this agent had read.
+	ReadThrough int64  `json:"read_through,omitempty"`
+	StartedAt   string `json:"started_at"`
+	FinishedAt  string `json:"finished_at,omitempty"`
 }
 
 // TeamQuestion is a question one agent asks another on the case board.
@@ -1810,6 +1812,9 @@ type SwarmPolicy struct {
 	BusinessObjective    string  `json:"business_objective,omitempty" yaml:"business_objective"`
 	MaxDiscoveryCostUSD  float64 `json:"max_discovery_cost_usd,omitempty" yaml:"max_discovery_cost_usd"`
 	PartitionLeaseTTLSec int     `json:"partition_lease_ttl_sec,omitempty" yaml:"partition_lease_ttl_sec"`
+	// Subscriptions are the cross-domain topics whose messages reach this domain,
+	// for example patterns.validated.
+	Subscriptions []string `json:"subscriptions,omitempty" yaml:"subscriptions"`
 }
 
 // AdversarialVerifier configures the optional Propose-to-Decide verifier loop.

@@ -276,10 +276,12 @@ func (r *Runner) AppendBoard(c model.Case, d model.Domain, authorID, role, kind,
 }
 
 // readBoard reads the board messages that one agent should see.
-func (r *Runner) readBoard(ctx context.Context, c model.Case, spec model.SpecialistTemplate) string {
-	_, span := obs.Start(ctx, "board.consume", obs.WithKind(obs.KindConsumer), obs.WithAttrs("agent_factory.agent.role", spec.Role))
+// through is the last message it covers, for commitBoard once the agent has acted.
+func (r *Runner) readBoard(ctx context.Context, c model.Case, spec model.SpecialistTemplate, dryRun bool) (text string, through int64) {
+	ctx, span := obs.Start(ctx, "board.consume", obs.WithKind(obs.KindConsumer), obs.WithAttrs("agent_factory.agent.role", spec.Role))
 	defer span.End()
-	text := r.BoardContextFor(c, spec)
+	text, through = r.readBoardStream(ctx, c, spec, dryRun)
 	span.Set("agent_factory.board.bytes", len(text))
-	return text
+	span.Set("agent_factory.board.through", through)
+	return text, through
 }

@@ -155,7 +155,7 @@ Single sign-on uses `AGENT_FACTORY_OIDC_ISSUER`, `_CLIENT_ID`, `_CLIENT_SECRET`,
 
 `agent-factory db backup --out FILE` writes a copy while the server runs. `agent-factory db retain` archives expired rows.
 
-Set how long to keep each kind of row with `AGENT_FACTORY_RETENTION_EVENTS`, `_WORK`, `_SESSIONS`, and `_IDEMPOTENCY`. Archives go to `AGENT_FACTORY_ARCHIVE_DIR` or `AGENT_FACTORY_ARCHIVE_S3_BUCKET`.
+Set how long to keep each kind of row with `AGENT_FACTORY_RETENTION_EVENTS`, `_WORK`, `_SESSIONS`, and `_IDEMPOTENCY`. Messages between agents follow `_EVENTS`, but stay until every active reader has handled them. A reader counts as active for 7 days after it last read; change that with `AGENT_FACTORY_STREAM_CONSUMER_IDLE`. Archives go to `AGENT_FACTORY_ARCHIVE_DIR` or `AGENT_FACTORY_ARCHIVE_S3_BUCKET`.
 
 ## Logs, metrics, and traces
 

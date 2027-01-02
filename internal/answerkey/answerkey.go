@@ -14,12 +14,52 @@ var keys = map[string]bool{
 	"latent_demand": true, "expected": true, "expected_answer": true,
 	"answer_key": true, "gold": true, "gold_answer": true, "oracle": true,
 	"confirmed_answer": true, "correct": true, "is_correct": true,
+	"holdout": true, "holdout_label": true, "holdout_labels": true, "holdout_records": true,
+	"sealed_label": true, "sealed_labels": true,
 }
 
 // Key reports whether name holds an answer that only the scorer may read.
 func Key(name string) bool {
 	name = strings.ToLower(strings.TrimSpace(name))
 	return keys[strings.NewReplacer("-", "_", " ", "_").Replace(name)]
+}
+
+// Find returns the first answer key at any depth of a JSON document, also inside
+// text that is itself JSON. It refuses a document it cannot parse.
+func Find(raw []byte) (string, error) {
+	v, err := decode(raw)
+	if err != nil {
+		return "", err
+	}
+	return find(v), nil
+}
+
+func find(v any) string {
+	switch t := v.(type) {
+	case map[string]any:
+		for name, item := range t {
+			if Key(name) {
+				return name
+			}
+			if inner := find(item); inner != "" {
+				return inner
+			}
+		}
+	case []any:
+		for _, item := range t {
+			if inner := find(item); inner != "" {
+				return inner
+			}
+		}
+	case string:
+		text := strings.TrimSpace(t)
+		if strings.HasPrefix(text, "{") || strings.HasPrefix(text, "[") || strings.HasPrefix(text, `"`) {
+			if inner, err := decode([]byte(text)); err == nil {
+				return find(inner)
+			}
+		}
+	}
+	return ""
 }
 
 // Strip returns a copy of v without sealed keys at any depth.

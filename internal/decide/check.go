@@ -498,7 +498,7 @@ func (s *Service) DecidePinned(proposalID, actorID, verdict, comment, standingID
 			prepared.dec = stored
 		}
 	}
-	s.Host.Event("decide", map[string]any{"decision_id": prepared.dec.ID, "proposal_id": prepared.prop.ID, "field_decisions": prepared.dec.FieldDecisions, "confirmed_answer": prepared.dec.ConfirmedAnswer, "pinned": prepared.dec.Pinned, "pin_ids": prepared.dec.PinIDs})
+	s.Host.Event("decide", map[string]any{"case_id": prepared.c.ID, "domain_id": prepared.d.ID, "verdict": prepared.dec.Verdict, "decision_id": prepared.dec.ID, "proposal_id": prepared.prop.ID, "field_decisions": prepared.dec.FieldDecisions, "confirmed_answer": prepared.dec.ConfirmedAnswer, "pinned": prepared.dec.Pinned, "pin_ids": prepared.dec.PinIDs})
 	if prepared.dec.Verdict == "reject" {
 		s.Host.RecordAntiPrecedent(prepared.d, prepared.c, prepared.prop, prepared.dec.ActorID, prepared.dec.Comment, prepared.prop.Answer)
 	}

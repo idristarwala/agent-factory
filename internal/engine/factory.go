@@ -46,6 +46,8 @@ type Factory struct {
 	ruleMu *sync.Mutex
 	// designMu is held only while a saved swarm design is read and written back.
 	designMu *sync.Mutex
+	// streamsMaintained is when the scheduler last tidied the agents' streams.
+	streamsMaintained time.Time
 	// build is the budget a steward build's throwaway factory pays from.
 	build *steward.Budget
 	Store *store.Store

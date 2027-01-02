@@ -12,6 +12,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/runtime"
 	"github.com/idristarwala/agent-factory/internal/store"
+	"github.com/idristarwala/agent-factory/internal/streams"
 )
 
 type loopHit = runtime.LoopHit
@@ -652,6 +653,10 @@ func (h factoryRuntimeHost) GroundTruth(c model.Case, opts runtime.AssessOptions
 	return h.f.groundTruth(c, AssessOptions{IncludeProposed: opts.IncludeProposed})
 }
 func (h factoryRuntimeHost) AsOfActive(ctx context.Context) bool { return asOfActive(ctx) }
+func (h factoryRuntimeHost) AsOfCutoff(ctx context.Context) string {
+	return currentAsOf(ctx).Cutoff
+}
+func (h factoryRuntimeHost) Bus() *streams.Bus { return h.f.StreamBus() }
 func (h factoryRuntimeHost) CrashAfterSteps() int {
 	if h.f == nil {
 		return 0

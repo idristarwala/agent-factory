@@ -125,11 +125,15 @@ func (r *Runner) PostBoardMessage(caseID string, in BoardPostInput) (model.CaseB
 	if err != nil {
 		return model.CaseBoardMessage{}, err
 	}
+	if kind == model.BoardKindSteer || kind == model.BoardKindHandoff || len(msg.Mentions) > 0 {
+		_ = r.WakeMentioned(c, d, msg)
+	}
 	return msg, nil
 }
 
 func (r *Runner) appendBoard(c model.Case, d model.Domain, authorID, role, kind, body string, mentions, refs []string, usage model.TokenUsage, dryRun bool) (model.CaseBoardMessage, error) {
 	r.swarmMu.Lock()
+	defer r.swarmMu.Unlock()
 	policy := NormalizeSwarmPolicy(d.SwarmPolicy, d.SpecialistPolicy)
 	state, _ := r.LoadSwarmState(c)
 	tokens := usage.TotalTokens
@@ -139,13 +143,11 @@ func (r *Runner) appendBoard(c model.Case, d model.Domain, authorID, role, kind,
 	if state.Rounds >= policy.MaxBoardRounds {
 		state.CapReason = "max_board_rounds"
 		_ = r.SaveSwarmState(c, state, dryRun)
-		r.swarmMu.Unlock()
 		return model.CaseBoardMessage{}, r.host.Refuse("Board", "max_board_rounds reached")
 	}
 	if policy.MaxCaseTokens > 0 && state.Tokens+tokens > policy.MaxCaseTokens {
 		state.CapReason = "max_case_tokens"
 		_ = r.SaveSwarmState(c, state, dryRun)
-		r.swarmMu.Unlock()
 		return model.CaseBoardMessage{}, r.host.Refuse("Board", "max_case_tokens reached")
 	}
 	msg := model.CaseBoardMessage{
@@ -155,12 +157,10 @@ func (r *Runner) appendBoard(c model.Case, d model.Domain, authorID, role, kind,
 	}
 	if dryRun {
 		msg.Seq = state.Rounds + 1
-		r.swarmMu.Unlock()
 		return msg, nil
 	}
 	saved, err := r.host.Store().AppendBoardMessage(msg)
 	if err != nil {
-		r.swarmMu.Unlock()
 		return model.CaseBoardMessage{}, err
 	}
 	state.Rounds++
@@ -168,24 +168,9 @@ func (r *Runner) appendBoard(c model.Case, d model.Domain, authorID, role, kind,
 	state.Telemetry.BoardRounds = state.Rounds
 	state.Telemetry.CaseTokens = state.Tokens
 	_ = r.SaveSwarmState(c, state, false)
-	withinBudget := state.Rounds < policy.MaxBoardRounds && (policy.MaxCaseTokens <= 0 || state.Tokens < policy.MaxCaseTokens)
-	r.swarmMu.Unlock()
-
-	r.host.Event("case_board", map[string]any{
-		"case_id":       c.ID,
-		"domain_id":     c.DomainID,
-		"seq":           saved.Seq,
-		"kind":          saved.Kind,
-		"author_id":     saved.AuthorID,
-		"author_role":   saved.AuthorRole,
-		"mentions":      saved.Mentions,
-		"evidence_refs": saved.EvidenceRefs,
-		"body":          saved.Body,
-	})
+	r.host.Event("case_board", map[string]any{"case_id": c.ID, "seq": saved.Seq, "kind": saved.Kind, "author_role": saved.AuthorRole, "mentions": saved.Mentions})
+	r.publishBoardMessage(c, saved)
 	r.PublishBoard(c.ID, saved)
-	if len(saved.Mentions) > 0 && withinBudget {
-		_ = r.WakeMentioned(c, d, saved)
-	}
 	return saved, nil
 }
 
@@ -450,27 +435,10 @@ func (r *Runner) BoardContextFor(c model.Case, spec model.SpecialistTemplate) st
 	if err != nil || len(messages) == 0 {
 		return ""
 	}
-	id := strings.ToLower(first(spec.ID, spec.Role))
-	role := strings.ToLower(spec.Role)
-	share := false
-	if d, err := r.host.GetDomain(c.DomainID); err == nil {
-		share = d.SwarmPolicy.ShareFindings
-	}
+	share := r.sharesFindings(c)
 	var lines []string
 	for _, msg := range messages {
-		relevant := msg.AuthorRole == spec.Role || msg.AuthorID == spec.ID
-		for _, mention := range msg.Mentions {
-			if mention == id || mention == role {
-				relevant = true
-			}
-		}
-		if msg.Kind == model.BoardKindHandoff || msg.Kind == model.BoardKindSteer {
-			relevant = true
-		}
-		if share && (msg.Kind == model.BoardKindFinding || msg.Kind == model.BoardKindChallenge || msg.Kind == model.BoardKindRevision) {
-			relevant = true
-		}
-		if !relevant {
+		if !boardRelevant(msg, spec, share) {
 			continue
 		}
 		lines = append(lines, msg.AuthorRole+" "+msg.Kind+": "+msg.Body)

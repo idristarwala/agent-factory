@@ -303,6 +303,7 @@ func (r *Runner) RunSpecialistsBounded(c model.Case, d model.Domain, req provide
 			}
 			if !call.DryRun {
 				_, _ = r.AppendBoard(c, d, first(spec.ID, spec.Role), first(spec.Role, spec.ID), model.BoardKindFinding, fmt.Sprintf("%s finding: %v", first(spec.Role, spec.ID), RunContribution(run)), nil, nil, run.Usage, false)
+				r.commitBoard(ctx, c, spec, run)
 				_ = r.ParkSpecialist(c, d, spec, false)
 				r.RecordRosterUsage(c, spec, run.Usage, "idle", "parked", false)
 			}
@@ -388,6 +389,9 @@ func (r *Runner) proposeWithSpecialistsCall(c model.Case, d model.Domain, req pr
 			return providers.Response{}, moreFatal
 		}
 	}
+	before := len(runs)
+	outputs, runs = talk.Mentioned(planned, outputs, runs)
+	trace.Runs = append(trace.Runs, runs[before:]...)
 	budget.mu.Lock()
 	if budget.capped {
 		budget.exhausted = true
@@ -696,7 +700,8 @@ func (r *Runner) runSpecialist(c model.Case, d model.Domain, req providers.Reque
 	scoped = append(scoped, r.host.NamedInvestigationTools(d, spec.Tools)...)
 	specialistReq := req
 	specialistReq.Purpose = "specialist"
-	boardCtx := r.readBoard(call.context(), c, spec)
+	boardCtx, through := r.readBoard(call.context(), c, spec, call.DryRun)
+	run.ReadThrough = through
 	specialistReq.Instructions = redact.Text(req.Instructions + "\n" + scopedBrief(spec))
 	if boardCtx != "" {
 		specialistReq.Instructions += "\nRelevant case board:\n" + boardCtx

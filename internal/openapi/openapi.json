@@ -2710,6 +2710,12 @@
               },
               "share_findings": {
                 "type": "boolean"
+              },
+              "subscriptions": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               }
             },
             "type": "object"
