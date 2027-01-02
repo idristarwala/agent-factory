@@ -26,6 +26,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/lessons"
 	"github.com/idristarwala/agent-factory/internal/mcp"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/observe"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/redact"
@@ -49,14 +50,16 @@ type Factory struct {
 	build *steward.Budget
 	Store *store.Store
 	// WithoutSkills loads domains without their SKILL.md, for skill ablation runs.
-	WithoutSkills      bool
-	Provider           providers.Provider
-	Roles              providers.RoleSet
-	Clock              clock.Clock
-	RNG                *mathrand.Rand
-	Sources            map[string]source.Source
-	CustomSources      map[string]source.Source
-	Declaratives       map[string]*source.Declarative
+	WithoutSkills bool
+	Provider      providers.Provider
+	Roles         providers.RoleSet
+	Clock         clock.Clock
+	RNG           *mathrand.Rand
+	Sources       map[string]source.Source
+	CustomSources map[string]source.Source
+	Declaratives  map[string]*source.Declarative
+	// borrowed marks declarative sources another Factory owns and closes.
+	borrowed           map[*source.Declarative]bool
 	Targets            map[string]target.Target
 	People             map[string]model.Person
 	Domains            map[string]LoadedDomain
@@ -108,6 +111,12 @@ type Factory struct {
 	FrontierAdvisor    providers.Provider
 	escalateMu         *sync.Mutex
 	caseEscalation     map[string]*EscalatingModel
+	webhooks           *webhookQueue
+	// traceCtx is the trace of the request or job that holds this copy.
+	traceCtx context.Context
+	// throwaway marks a copy with a store of its own, made to test a design or
+	// to score past cases. Its work belongs to the tenant that asked for it.
+	throwaway bool
 }
 
 const (
@@ -134,8 +143,16 @@ func (f *Factory) EgressPolicy() egress.Policy {
 }
 
 type mcpSession struct {
-	clients    []*mcp.Client
+	clients []*mcp.Client
+	// servers and clients are fixed once the session is shared. mcpMu guards
+	// the fields below them.
+	servers   []domains.MCPServer
+	refreshMu sync.Mutex
+	// listed is what each server offers. tools holds the approved ones, and
+	// held the observed digest of each tool that waits for approval.
+	listed     [][]mcp.Tool
 	tools      []registeredTool
+	held       map[string]string
 	advertised map[*mcp.Client]map[string]bool
 }
 
@@ -285,6 +302,7 @@ func openWith(st *store.Store, provider providers.Provider, clk clock.Clock) (*F
 		criticMu: &sync.Mutex{}, redactMu: &sync.Mutex{}, tokenRedactors: map[string]*redact.StreamRedactor{},
 		escalateMu: &sync.Mutex{}, caseEscalation: map[string]*EscalatingModel{},
 		brokerLeases: map[string]string{},
+		webhooks:     newWebhookQueue(),
 	}
 	f.loadGovernance()
 	f.initStreams()
@@ -318,8 +336,14 @@ func (f *Factory) WithTenant(ctx context.Context) *Factory {
 	if f.Store != nil {
 		clone.Store = f.Store.For(ctx)
 	}
-	if local, ok := f.Streams.(*streams.Local); ok {
-		clone.Streams = local.For(ctx)
+	if obs.Traceparent(ctx) != "" {
+		clone.traceCtx = obs.Detach(ctx)
+	}
+	switch backend := f.Streams.(type) {
+	case *streams.Local:
+		clone.Streams = backend.For(ctx)
+	case *streams.HTTP:
+		clone.Streams = backend.For(clone.currentTenant())
 	}
 	return &clone
 }
@@ -476,6 +500,7 @@ func (f *Factory) persistGovernance() {
 }
 
 func (f *Factory) Close() error {
+	f.webhooks.close(webhookDrainTimeout)
 	f.persistGovernance()
 	f.closeMCP()
 	f.closeTargets()
@@ -1379,7 +1404,7 @@ func (f *Factory) registerDomainActionTargets(targets []domains.ActionTarget) er
 			UndoURL: item.UndoURL, ReadbackURL: item.ReadbackURL, UndoTool: item.UndoTool, Path: item.Path,
 		})
 	}
-	return publictarget.Register(specs, f.RegisterTarget)
+	return publictarget.RegisterWith(specs, f.TargetOptions(), f.RegisterTarget)
 }
 
 func provenanceFrom(loaded *domains.Domain) *model.DomainProvenance {

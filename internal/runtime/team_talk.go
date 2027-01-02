@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/redact"
 )
@@ -35,6 +36,7 @@ type TeamTalk struct {
 // the replies raise new questions. outputs keeps each agent's latest report for
 // the coordinator, and runs keeps every report, so a first opinion stays on record.
 func (t *TeamTalk) Settle(team []model.SpecialistTemplate, outputs, runs []model.SpecialistRun, asks []model.TeamQuestion) ([]model.SpecialistRun, []model.SpecialistRun) {
+	round := 0
 	for t.Left > 0 && len(asks) > 0 {
 		asked := map[string][]model.TeamQuestion{}
 		for _, ask := range asks {
@@ -57,7 +59,8 @@ func (t *TeamTalk) Settle(team []model.SpecialistTemplate, outputs, runs []model
 			return outputs, runs
 		}
 		t.Left--
-		replies := t.replies(team, outputs, asked)
+		round++
+		replies := t.replies(team, outputs, asked, round)
 		for _, reply := range replies {
 			runs = append(runs, reply)
 			if reply.Status != "completed" || (reply.Finding == "" && reply.Answer == nil) {
@@ -74,7 +77,11 @@ func (t *TeamTalk) Settle(team []model.SpecialistTemplate, outputs, runs []model
 	return outputs, runs
 }
 
-func (t *TeamTalk) replies(team []model.SpecialistTemplate, outputs []model.SpecialistRun, asked map[string][]model.TeamQuestion) []model.SpecialistRun {
+func (t *TeamTalk) replies(team []model.SpecialistTemplate, outputs []model.SpecialistRun, asked map[string][]model.TeamQuestion, round int) []model.SpecialistRun {
+	ctx, span := obs.Start(t.Call.context(), "team_talk.round", obs.WithAttrs("agent_factory.round", round, "agent_factory.team.asked", len(asked)))
+	defer span.End()
+	call := t.Call
+	call.Ctx = ctx
 	var awake []model.SpecialistTemplate
 	for _, spec := range team {
 		if len(asked[first(spec.ID, spec.Role)]) > 0 {
@@ -93,7 +100,7 @@ func (t *TeamTalk) replies(team []model.SpecialistTemplate, outputs []model.Spec
 			questions := asked[first(spec.ID, spec.Role)]
 			briefed := spec
 			briefed.Prompt += questionBrief(spec, outputs, questions, ReportRoom(t.C, t.Facts)) + teammates(spec, team)
-			run := t.R.RunSpecialist(t.C, t.D, t.Req, t.Facts, t.Lessons, briefed, t.Policy, t.Budget, t.Call)
+			run := t.R.RunSpecialist(t.C, t.D, t.Req, t.Facts, t.Lessons, briefed, t.Policy, t.Budget, call)
 			run.Prompt, run.Answers = spec.Prompt, questions
 			if err := t.R.ValidateSpecialistContribution(t.C, t.D, spec, run, t.Call.DryRun); err != nil {
 				run.Status, run.Detail = "failed", err.Error()

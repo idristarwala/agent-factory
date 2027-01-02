@@ -1,7 +1,6 @@
 package governance
 
 import (
-	"context"
 	"fmt"
 	"log/slog"
 	"math"
@@ -149,6 +148,9 @@ func factDocs(facts []model.Evidence) []any {
 			"id": fact.ID, "name": fact.Name, "status": fact.Status, "value": fact.Value,
 			"source": fact.Source, "observed_at": fact.ObservedAt,
 		}
+		if fact.Untrusted {
+			item["untrusted"] = true
+		}
 		if fact.Truncated || fact.Warning != "" {
 			item["truncated"] = fact.Truncated
 			item["complete"] = fact.Complete
@@ -223,5 +225,3 @@ func usageFields(u providers.Usage) map[string]any {
 		"total_tokens":      u.TotalTokens,
 	}
 }
-
-func liveContext() context.Context { return context.Background() }

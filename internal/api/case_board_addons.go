@@ -245,7 +245,7 @@ func (s *Server) domainPipelines(w http.ResponseWriter, r *http.Request, domainI
 			links = in.DownstreamDomains
 		}
 		d, err := s.fac(r).SetPipelineLinks(domainID, actor(r).ID, links)
-		writeResult(w, d, err)
+		writeResult(w, d.Public(), err)
 	default:
 		writeMethod(w, "GET or POST /api/domains/{id}/pipelines")
 	}

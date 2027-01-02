@@ -1,0 +1,99 @@
+# Langfuse on one machine, with a project and API keys made at the first start.
+# Every password and key here is a placeholder for local use. Set your own in the
+# environment before anyone else can reach it, and see
+# https://langfuse.com/self-hosting for a production setup.
+#   docker compose -f examples/tracing/langfuse.compose.yaml up -d
+# Open http://localhost:3000 and sign in with local@example.com / local-password
+x-langfuse: &langfuse
+  restart: unless-stopped
+  depends_on:
+    postgres: {condition: service_healthy}
+    clickhouse: {condition: service_healthy}
+    redis: {condition: service_healthy}
+    minio: {condition: service_healthy}
+  environment: &langfuse-env
+    NEXTAUTH_URL: http://localhost:3000
+    NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:-placeholder-secret}
+    SALT: ${SALT:-placeholder-salt}
+    ENCRYPTION_KEY: ${ENCRYPTION_KEY:-0000000000000000000000000000000000000000000000000000000000000000}
+    TELEMETRY_ENABLED: "false"
+    DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-placeholder}@postgres:5432/postgres
+    CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
+    CLICKHOUSE_URL: http://clickhouse:8123
+    CLICKHOUSE_USER: clickhouse
+    CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-placeholder}
+    CLICKHOUSE_CLUSTER_ENABLED: "false"
+    REDIS_HOST: redis
+    REDIS_PORT: "6379"
+    REDIS_AUTH: ${REDIS_AUTH:-placeholder}
+    LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+    LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+    LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: minio
+    LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-placeholder}
+    LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://minio:9000
+    LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+    LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+    LANGFUSE_INIT_ORG_ID: agent-factory
+    LANGFUSE_INIT_PROJECT_ID: agent-factory
+    LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-placeholder}
+    LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-placeholder}
+    LANGFUSE_INIT_USER_EMAIL: local@example.com
+    LANGFUSE_INIT_USER_NAME: Local
+    LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_USER_PASSWORD:-local-password}
+
+services:
+  langfuse-web:
+    <<: *langfuse
+    image: langfuse/langfuse:4.108.0
+    ports:
+      - 127.0.0.1:3000:3000
+  langfuse-worker:
+    <<: *langfuse
+    image: langfuse/langfuse-worker:4.108.0
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-placeholder}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      retries: 20
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.3.90.4
+    user: "101:101"
+    environment:
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-placeholder}
+    volumes:
+      - clickhouse:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8123/ping || exit 1"]
+      interval: 3s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    command: ["--requirepass", "${REDIS_AUTH:-placeholder}", "--maxmemory-policy", "noeviction"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+  minio:
+    image: cgr.dev/chainguard/minio
+    entrypoint: sh
+    command: -c 'mkdir -p /data/langfuse && minio server --address ":9000" /data'
+    environment:
+      MINIO_ROOT_USER: minio
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-placeholder}
+    volumes:
+      - minio:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 3s
+      retries: 20
+
+volumes:
+  postgres:
+  clickhouse:
+  minio:

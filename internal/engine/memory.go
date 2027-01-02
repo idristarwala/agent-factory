@@ -222,7 +222,14 @@ func (f *Factory) retrieveDecisionMemory(ctx context.Context, c model.Case, d mo
 		}
 	}
 	configs := f.configurationOrder(d.ID)
-	antis, _ := f.Store.ListAntiPrecedents(d.ID)
+	stored, _ := f.Store.ListAntiPrecedents(d.ID)
+	antis := make([]model.AntiPrecedent, 0, len(stored))
+	for _, item := range stored {
+		if f.antiPrecedentHidden(d.ID, item.CaseID) || !f.memoryVisibleAsOf(ctx, item.CreatedAt, "") {
+			continue
+		}
+		antis = append(antis, item)
+	}
 	antiByCase := map[string][]model.AntiPrecedent{}
 	for _, item := range antis {
 		antiByCase[item.CaseID] = append(antiByCase[item.CaseID], item)
@@ -249,6 +256,9 @@ func (f *Factory) retrieveDecisionMemory(ctx context.Context, c model.Case, d mo
 			continue
 		}
 		if dec.Verdict != "accept" && dec.Verdict != "reject" {
+			continue
+		}
+		if dec.Verdict == "reject" && f.antiPrecedentHidden(d.ID, other.ID) {
 			continue
 		}
 		if !f.memoryVisibleAsOf(ctx, "", dec.DecidedAt) {
@@ -616,7 +626,7 @@ func (f *Factory) recordAntiPrecedent(d model.Domain, c model.Case, prop model.P
 	_ = f.Store.PutAntiPrecedent(item)
 	body := verbatimEpisode(c, facts, model.Decision{Verdict: "reject", ConfirmedAnswer: rejected, Comment: rationale}, []model.AntiPrecedent{item})
 	_ = f.upsertMemory(model.MemoryRecord{
-		ID: "mem-anti-" + item.ID, DomainID: d.ID, Path: "/memories/precedents/" + c.ID + "-anti.md",
+		ID: "mem-anti-" + item.ID, DomainID: d.ID, Path: antiPrecedentPath(c.ID),
 		Kind: model.MemoryKindAntiPrecedent, Body: body, TrustTier: model.TrustHumanSettled,
 		SourceCaseID: c.ID, EvidenceHash: item.EvidenceHash, CreatedBy: actorID,
 		CreatedAt: item.CreatedAt, UpdatedAt: item.CreatedAt, ConfigurationID: c.ConfigurationID,
@@ -626,7 +636,21 @@ func (f *Factory) recordAntiPrecedent(d model.Domain, c model.Case, prop model.P
 }
 
 func (f *Factory) memoryCaseQuarantined(domainID, caseID string) bool {
-	rec, err := f.Store.GetMemoryByPath(domainID, "/memories/precedents/"+caseID+".md")
+	return f.memoryPathHidden(domainID, "/memories/precedents/"+caseID+".md")
+}
+
+func antiPrecedentPath(caseID string) string {
+	return "/memories/precedents/" + caseID + "-anti.md"
+}
+
+// antiPrecedentHidden is true when the rejection itself, or the whole case, is
+// quarantined or archived.
+func (f *Factory) antiPrecedentHidden(domainID, caseID string) bool {
+	return f.memoryPathHidden(domainID, antiPrecedentPath(caseID)) || f.memoryCaseQuarantined(domainID, caseID)
+}
+
+func (f *Factory) memoryPathHidden(domainID, path string) bool {
+	rec, err := f.Store.GetMemoryByPath(domainID, path)
 	if err != nil || rec == nil {
 		return false
 	}
@@ -663,6 +687,15 @@ func (f *Factory) upsertMemory(rec model.MemoryRecord) error {
 		rec.HelpfulCount = existing.HelpfulCount
 		rec.HarmfulCount = existing.HarmfulCount
 		rec.UtilityScore = existing.UtilityScore
+		// Only QuarantineMemory, PromoteMemory and the curator change these. A
+		// rewrite of the same memory must not undo them.
+		rec.Quarantined, rec.Archived = existing.Quarantined, existing.Archived
+		if existing.Archived {
+			rec.Kind = existing.Kind
+		}
+		if existing.TrustTier != "" {
+			rec.TrustTier = existing.TrustTier
+		}
 		if rec.CreatedBy == "" {
 			rec.CreatedBy = existing.CreatedBy
 		}

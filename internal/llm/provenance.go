@@ -39,8 +39,18 @@ type Window struct {
 	TaintSources []string `json:"taint_sources,omitempty"`
 }
 
+// Canonical returns one of the three known authorities. Anything it does not
+// recognize, including an empty string, is AuthorityNone.
+func Canonical(authority string) string {
+	authority = strings.ToLower(strings.TrimSpace(authority))
+	if !ValidAuthority(authority) {
+		return AuthorityNone
+	}
+	return authority
+}
+
 func Rank(authority string) int {
-	switch strings.ToLower(strings.TrimSpace(authority)) {
+	switch Canonical(authority) {
 	case AuthorityOperator:
 		return 3
 	case AuthorityUser:
@@ -52,15 +62,9 @@ func Rank(authority string) int {
 
 func Cap(authority, ceiling string) string {
 	if Rank(authority) > Rank(ceiling) {
-		return ceiling
+		return Canonical(ceiling)
 	}
-	if Rank(authority) == 0 {
-		return AuthorityNone
-	}
-	if authority == "" {
-		return AuthorityNone
-	}
-	return authority
+	return Canonical(authority)
 }
 
 func ValidAuthority(authority string) bool {
@@ -83,9 +87,7 @@ func PromoteToSystem(part Part) (Part, error) {
 }
 
 func (w *Window) Add(part Part) {
-	if part.Authority == "" {
-		part.Authority = AuthorityNone
-	}
+	part.Authority = Canonical(part.Authority)
 	if part.Source == "" {
 		part.Source = SourceEvidence
 	}
@@ -118,9 +120,10 @@ func (w Window) SystemText() (string, error) {
 func (w Window) Provenance() []map[string]any {
 	out := make([]map[string]any, 0, len(w.Parts))
 	for _, part := range w.Parts {
+		authority := Canonical(part.Authority)
 		out = append(out, map[string]any{
-			"role": part.Role, "source": part.Source, "authority": part.Authority,
-			"tainted": part.Authority == AuthorityNone,
+			"role": part.Role, "source": part.Source, "authority": authority,
+			"tainted": authority == AuthorityNone,
 		})
 	}
 	return out

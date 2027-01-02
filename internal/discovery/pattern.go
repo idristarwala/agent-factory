@@ -44,6 +44,9 @@ type Pattern struct {
 	// tested, both for the rows of the discovery run.
 	computed, readings []map[string]any
 	peers              *peerFit
+	// alsoWrong are the slices with a supported finding on the same kind of value.
+	// They do not show what is normal.
+	alsoWrong []map[string]any
 }
 
 func asString(v any) string {

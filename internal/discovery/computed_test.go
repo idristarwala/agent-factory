@@ -82,7 +82,7 @@ func TestAFindingIsJudgedOnTheValueItsQueryComputes(t *testing.T) {
 		t.Fatalf("every shop the query returned counts as a comparison, got %d", plan.HypothesesTested)
 	}
 	holds := func(later []map[string]any) bool {
-		ok, _, err := (&Loop{}).ReplicateDiscoveryHoldout(CandidateQueryPlan(hit, nil), hit, later, model.Domain{}, Request{})
+		ok, _, err := (&Loop{}).ReplicateDiscoveryHoldout(context.Background(), CandidateQueryPlan(hit, nil), hit, later, model.Domain{}, Request{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -243,4 +243,58 @@ func (p *cutOffProvider) Complete(_ context.Context, req providers.Request) (pro
 		return providers.Response{Text: `{"findings": [`, Truncated: true}, nil
 	}
 	return providers.Response{Parsed: map[string]any{"explore": []any{map[string]any{"sql": fmt.Sprintf("SELECT COUNT(*) + %d AS n FROM records", len(*p.seen))}}}}, nil
+}
+
+func TestAStoreThatTheShelfAlreadySettlesHidesNoPeers(t *testing.T) {
+	records := []map[string]any{}
+	for shelf := range 8 {
+		for range 5 {
+			records = append(records, map[string]any{
+				"shelf": fmt.Sprintf("K%d", shelf), "store": fmt.Sprintf("S%d", shelf%2), "sales": 10.0,
+			})
+		}
+	}
+	got := neededColumns(map[string]any{"shelf": "K3", "store": "S1"}, records, "sales")
+	if len(got) != 1 || got["shelf"] != "K3" {
+		t.Fatalf("the store says nothing more than the shelf, kept %v", got)
+	}
+	records = append(records, map[string]any{"shelf": "K3", "store": "S0", "sales": 10.0})
+	if got = neededColumns(map[string]any{"shelf": "K3", "store": "S1"}, records, "sales"); len(got) != 2 {
+		t.Fatalf("the shelf is in two stores, kept %v", got)
+	}
+}
+
+func TestOneNameForEachEventInASlice(t *testing.T) {
+	records := []map[string]any{}
+	for day := range 60 {
+		for _, item := range []string{"A", "B"} {
+			value := 50.0 + float64(day%3)
+			if item == "A" && day >= 40 {
+				value = 1
+			}
+			records = append(records, map[string]any{"item": item, "sales": value})
+		}
+	}
+	at := func(mechanism, path string, p float64) Pattern {
+		return Pattern{Mechanism: mechanism, Slice: map[string]any{"item": "A"}, Measure: "sales", Path: path, PValue: p}
+	}
+	names := func(found []Pattern) string {
+		out := []string{}
+		for _, hit := range found {
+			out = append(out, hit.Mechanism)
+		}
+		return strings.Join(out, ",")
+	}
+	scanned := []Pattern{at("regime_shift", "tool_scan", 1e-9)}
+	stopped := at("stopped_selling", discoveryPathDetector, 1e-6)
+	if got := names(addEvent(scanned, stopped, records)); got != "stopped_selling" {
+		t.Fatalf("the name from the field should replace the general one, got %s", got)
+	}
+	if got := names(addEvent([]Pattern{stopped}, at("regime_shift", discoveryPathDetector, 1e-9), records)); got != "stopped_selling" {
+		t.Fatalf("a later general name should not come back, got %s", got)
+	}
+	weak := at("stopped_selling", discoveryPathDetector, 0.4)
+	if got := names(addEvent(scanned, weak, records)); got != "regime_shift,stopped_selling" {
+		t.Fatalf("a check that will not pass must not remove another finding, got %s", got)
+	}
 }

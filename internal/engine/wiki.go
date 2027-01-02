@@ -167,6 +167,9 @@ func (f *Factory) PutWikiPage(in WikiPageInput) (model.WikiPage, model.WikiLintR
 	} else if existing, err := f.Store.GetWikiPage(id); err != nil {
 		return model.WikiPage{}, model.WikiLintResult{}, err
 	} else if existing != nil {
+		if existing.DomainID != in.DomainID {
+			return model.WikiPage{}, model.WikiLintResult{}, errs.Refuse("wiki page " + id + " belongs to another domain")
+		}
 		created = existing.CreatedAt
 		createdBy = existing.CreatedBy
 	}
@@ -287,7 +290,8 @@ func (f *Factory) citedWikiSources(page model.WikiPage) ([]model.WikiSource, err
 		if err != nil {
 			return err
 		}
-		if got == nil {
+		// A page can name any source id, so one from another domain is left out.
+		if got == nil || got.DomainID != page.DomainID {
 			return nil
 		}
 		seen[id] = true
@@ -307,10 +311,53 @@ func (f *Factory) citedWikiSources(page model.WikiPage) ([]model.WikiSource, err
 	return out, nil
 }
 
+// requireWikiPageDomain refuses a page of another domain in the same words as a
+// page that does not exist.
+func (f *Factory) requireWikiPageDomain(id, domainID string) error {
+	page, err := f.GetWikiPage(id)
+	if err != nil {
+		return err
+	}
+	if page.DomainID != domainID {
+		return fmt.Errorf("unknown wiki page %s", id)
+	}
+	return nil
+}
+
+func (f *Factory) requireWikiSourceDomain(id, domainID string) error {
+	src, err := f.GetWikiSource(id)
+	if err != nil {
+		return err
+	}
+	if src.DomainID != domainID {
+		return fmt.Errorf("unknown wiki source %s", id)
+	}
+	return nil
+}
+
+// requireWikiReviewer allows an owner, a policy person, or someone who may decide
+// in the page's domain.
+func (f *Factory) requireWikiReviewer(actorID, domainID string) error {
+	person, err := f.person(actorID)
+	if err != nil {
+		return f.refuse("wiki", "unknown reviewer")
+	}
+	if contains(person.Authorities, "owner") || contains(person.Authorities, "policy") {
+		return nil
+	}
+	if d, err := f.getDomain(domainID); err == nil && hasAuthority(person, d, "decide") {
+		return nil
+	}
+	return f.refuse("wiki", "the person lacks authority to review wiki pages in this domain")
+}
+
 // ReviewWikiPage records a reviewer decision for a human-governed wiki page.
 func (f *Factory) ReviewWikiPage(actorID, id, verdict string) (model.WikiPage, error) {
 	page, err := f.GetWikiPage(id)
 	if err != nil {
+		return model.WikiPage{}, err
+	}
+	if err := f.requireWikiReviewer(strings.TrimSpace(actorID), page.DomainID); err != nil {
 		return model.WikiPage{}, err
 	}
 	switch strings.TrimSpace(verdict) {
@@ -353,6 +400,9 @@ func (f *Factory) WikiAnswer(in WikiAnswerInput) (model.WikiAnswer, error) {
 	var parts []string
 	seenSrc := map[string]bool{}
 	for _, id := range in.PageIDs {
+		if err := f.requireWikiPageDomain(id, in.DomainID); err != nil {
+			return model.WikiAnswer{}, err
+		}
 		page, lint, sources, err := f.UseWikiPageAsEvidence(id)
 		if err != nil {
 			return model.WikiAnswer{}, err

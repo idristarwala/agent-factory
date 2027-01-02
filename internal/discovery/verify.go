@@ -59,15 +59,19 @@ func VerifyFinding(hit Pattern, records []map[string]any, plan DiscoveryQueryPla
 	} else {
 		add("faithfulness", true, "")
 	}
-	if ok, reason := confounderExplains(hit, records, measure, timeFields); !ok {
-		add("confounder", false, reason)
-	} else {
-		add("confounder", true, reason)
-	}
 	if ok, reason := dataQualityArtifact(hit, records, measure); !ok {
 		add("data_quality", false, reason)
 	} else {
 		add("data_quality", true, "")
+	}
+	if testedSeriesChange(hit) && changeKind(hit.Mechanism) == "swing" {
+		// The checks below compare averages, which a change in swings leaves alone.
+		return verdict
+	}
+	if ok, reason := confounderExplains(hit, records, measure, timeFields); !ok {
+		add("confounder", false, reason)
+	} else {
+		add("confounder", true, reason)
 	}
 	if ok, reason := outOfSampleStable(hit, records, measure, timeFields); !ok {
 		add("out_of_sample", false, reason)
@@ -79,7 +83,8 @@ func VerifyFinding(hit Pattern, records []map[string]any, plan DiscoveryQueryPla
 	} else {
 		add("placebo", true, "")
 	}
-	if cols, normal := insideNormalSpread(hit, records, measure); normal {
+	// A pack check says itself what is abnormal in its field, such as no sale for a day.
+	if cols, normal := insideNormalSpread(hit, records, measure); normal && hit.Path != discoveryPathDetector {
 		add("normal_spread", false, "the others differ from each other as much as this one differs from them (compared by "+cols+"), so it looks like a usual difference; if it changed, compare it with its own past, and if a part of it is much worse, such as one weekday or one value of another column, test that part")
 	} else {
 		add("normal_spread", true, "")

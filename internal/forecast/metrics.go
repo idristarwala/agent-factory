@@ -92,7 +92,8 @@ func WQL(actual []float64, quantiles map[float64][]float64) float64 {
 	return (2 * s / float64(k)) / den
 }
 
-// CRPSFromQuantiles approximates CRPS by averaging pinball losses.
+// CRPSFromQuantiles approximates CRPS as twice the average pinball loss, so a
+// point forecast scores its absolute error.
 func CRPSFromQuantiles(actual []float64, quantiles map[float64][]float64) float64 {
 	if len(quantiles) == 0 {
 		return 0
@@ -101,7 +102,7 @@ func CRPSFromQuantiles(actual []float64, quantiles map[float64][]float64) float6
 	for q, pred := range quantiles {
 		s += Pinball(actual, pred, q)
 	}
-	return s / float64(len(quantiles))
+	return 2 * s / float64(len(quantiles))
 }
 
 // Winkler is the interval score at coverage 1-alpha.
