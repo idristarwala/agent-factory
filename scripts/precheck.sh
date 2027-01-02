@@ -270,6 +270,12 @@ postgres_tests() {
   pattern="$("$GO_BIN" run scripts/postgres_tests.go ./internal/streams)" || return 1
   DATABASE_URL="${admin}/${PRECHECK_PG_ENGINE}${query}" \
     "$GO_BIN" test -race -timeout 5m ./internal/streams -count=1 -run "$pattern" || return 1
+  local package
+  for package in ./internal/actions ./internal/decide; do
+    pattern="$("$GO_BIN" run scripts/postgres_tests.go "$package")" || return 1
+    DATABASE_URL="${admin}/${PRECHECK_PG_ENGINE}${query}" \
+      "$GO_BIN" test -race -timeout 5m "$package" -count=1 -run "$pattern" || return 1
+  done
   pattern="$("$GO_BIN" run scripts/postgres_tests.go ./internal/store)" || return 1
   DATABASE_URL="${admin}/${PRECHECK_PG_STORE}${query}" \
     "$GO_BIN" test -race -timeout 10m ./internal/store -count=1 -run "$pattern" || return 1
@@ -460,6 +466,7 @@ run_step "agent docs" python3 scripts/check_agent_docs.py
 
 if [[ "$POSTGRES" -eq 1 ]]; then
   # ci-step: postgres/engine and stream tests on PostgreSQL
+  # ci-step: postgres/action and decision tests on PostgreSQL
   # ci-step: postgres/store tests on PostgreSQL
   # ci-step: postgres/api tests on PostgreSQL
   run_step "postgres" postgres_tests
