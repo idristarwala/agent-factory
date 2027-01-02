@@ -294,6 +294,44 @@ func TestScriptSeesMoreThanFiftyRows(t *testing.T) {
 	}
 }
 
+func TestLargeIntegerIdsStayExact(t *testing.T) {
+	data, err := OpenOneTable([]map[string]any{
+		{"id": int64(1234567890123456781)},
+		{"id": int64(1234567890123456782)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := &Session{Data: data, Budget: &Budget{MaxCalls: 8}, Limits: Limits{}}
+	got, err := session.Call(context.Background(), ToolQuerySQL, map[string]any{"query": "SELECT id FROM records ORDER BY id"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown, ok := PromptResult(got).(map[string]any)
+	if !ok {
+		t.Fatalf("prompt result %#v", PromptResult(got))
+	}
+	rows, _ := shown["rows"].([]any)
+	if len(rows) != 2 {
+		t.Fatalf("rows %#v", shown)
+	}
+	first, _ := rows[0].(map[string]any)
+	second, _ := rows[1].(map[string]any)
+	if fmt.Sprint(first["id"]) != "1234567890123456781" || fmt.Sprint(second["id"]) != "1234567890123456782" {
+		t.Fatalf("prompt rounded ids: %#v %#v", first["id"], second["id"])
+	}
+	scripted, err := session.Call(context.Background(), ToolRunScript, map[string]any{
+		"script": "rows = call('query_sql', {'query': 'SELECT id FROM records ORDER BY id'})\nresult = str(rows['rows'][0]['id']) + ',' + str(rows['rows'][1]['id'])",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, ok := scripted.(codemode.Result)
+	if !ok || fmt.Sprint(result.Value) != "1234567890123456781,1234567890123456782" {
+		t.Fatalf("script ids = %#v", scripted)
+	}
+}
+
 func TestWideDigitIdsStayDistinct(t *testing.T) {
 	data, err := OpenOneTable([]map[string]any{
 		{"wide": "12345678901234567890"},

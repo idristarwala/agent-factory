@@ -28,7 +28,7 @@ func (s *Session) runScript(ctx context.Context, script string, lim Limits) (any
 		if err != nil {
 			return nil, err
 		}
-		return integerize(normalizeResult(got)), nil
+		return normalizeResult(got), nil
 	}
 	allowed := s.allowedTools()
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(lim.TimeoutMS)*time.Millisecond)

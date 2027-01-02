@@ -1,6 +1,7 @@
 package investigate
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 
@@ -23,30 +24,36 @@ func normalizeResult(value any) any {
 	if err != nil {
 		return value
 	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
 	var decoded any
-	if err := json.Unmarshal(raw, &decoded); err != nil {
+	if err := dec.Decode(&decoded); err != nil {
 		return value
 	}
-	return decoded
+	return exactNumbers(decoded)
 }
 
-func integerize(value any) any {
+func exactNumbers(value any) any {
 	switch v := value.(type) {
-	case float64:
-		if v == float64(int64(v)) {
-			return int64(v)
+	case json.Number:
+		if n, err := v.Int64(); err == nil {
+			return n
 		}
-		return v
+		f, err := v.Float64()
+		if err != nil {
+			return v.String()
+		}
+		return f
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for key, item := range v {
-			out[key] = integerize(item)
+			out[key] = exactNumbers(item)
 		}
 		return out
 	case []any:
 		out := make([]any, len(v))
 		for i, item := range v {
-			out[i] = integerize(item)
+			out[i] = exactNumbers(item)
 		}
 		return out
 	default:
