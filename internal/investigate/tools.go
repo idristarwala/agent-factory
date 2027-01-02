@@ -8,6 +8,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/causal"
 	"github.com/idristarwala/agent-factory/internal/discovery"
+	"github.com/idristarwala/agent-factory/internal/economics"
 	"github.com/idristarwala/agent-factory/internal/rca"
 	"github.com/idristarwala/agent-factory/internal/timeseries"
 )
@@ -21,6 +22,7 @@ const (
 	ToolDiscoverCausal     = "discover_causal_graph"
 	ToolEstimateCausal     = "estimate_causal_effect"
 	ToolLocalizeRCA        = "localize_multidim_rca"
+	ToolEstimateImpact     = "estimate_impact"
 	ToolListTables         = "list_tables"
 )
 
@@ -28,7 +30,7 @@ const (
 func ToolNames() []string {
 	return []string{
 		ToolQuerySQL, ToolRunScript, ToolCompareRecords, ToolScoreAnomalies,
-		ToolDetectChangepoints, ToolDiscoverCausal, ToolEstimateCausal, ToolLocalizeRCA,
+		ToolDetectChangepoints, ToolDiscoverCausal, ToolEstimateCausal, ToolLocalizeRCA, ToolEstimateImpact,
 	}
 }
 
@@ -80,6 +82,13 @@ func Tools() []Tool {
 		}},
 		{ToolLocalizeRCA, "Localize a KPI change across dimensions.", map[string]any{
 			"type": "object", "properties": map[string]any{"table": text, "dimensions": map[string]any{"type": "array"}, "kpi": text},
+		}},
+		{ToolEstimateImpact, "Estimate what a finding is worth in money, with a 95% interval, from the prices, costs, and margins in the tables. A loss is negative. When an input is missing the answer says which one, and the impact is unknown, not zero. Give rates only for values someone told you.", map[string]any{
+			"type": "object", "properties": map[string]any{
+				"table": text, "measure": text, "slice": map[string]any{"type": "object"},
+				"compare_with": map[string]any{"type": "string", "enum": []any{"others", "past"}}, "onset": text,
+				"columns": map[string]any{"type": "object"}, "rates": map[string]any{"type": "object"}, "currency": text,
+			}, "required": []any{"measure", "slice"},
 		}},
 	}
 }
@@ -178,6 +187,8 @@ func (s *Session) Call(ctx context.Context, name string, args map[string]any) (a
 		got, err = causal.EstimateEffect(series, strings.TrimSpace(fmt.Sprint(args["treatment"])), strings.TrimSpace(fmt.Sprint(args["outcome"])), nil)
 	case ToolLocalizeRCA:
 		got, err = s.localize(args)
+	case ToolEstimateImpact:
+		got, err = s.impact(args)
 	default:
 		return nil, fmt.Errorf("unknown investigation tool %s", name)
 	}
@@ -260,7 +271,50 @@ func (s *Session) compare(args map[string]any) (any, error) {
 	}
 	return discovery.Compare(records, discovery.Options{
 		Measure: measure, Outcome: outcome, GroupBy: stringSlice(args["group_by"]), MinSupport: 2,
+		Valuer: economics.NewTableValuer(s.tablesByName(), economics.Economics{}),
 	})
+}
+
+func (s *Session) tablesByName() map[string][]map[string]any {
+	out := map[string][]map[string]any{}
+	for _, table := range s.Data.Tables() {
+		out[table.Name] = table.Rows
+	}
+	return out
+}
+
+// impact values the difference between one slice and the other rows, or its own
+// past. It reads only the tables this run may read.
+func (s *Session) impact(args map[string]any) (any, error) {
+	rows, err := s.tableRows(args)
+	if err != nil {
+		return nil, err
+	}
+	measure := cleanText(args["measure"])
+	slice, _ := args["slice"].(map[string]any)
+	if measure == "" || len(slice) == 0 {
+		return nil, fmt.Errorf("measure and slice are required")
+	}
+	econ := economics.Economics{Currency: cleanText(args["currency"]), Columns: map[string]string{}, Rates: map[string]float64{}}
+	if columns, ok := args["columns"].(map[string]any); ok {
+		for role, column := range columns {
+			econ.Columns[role] = cleanText(column)
+		}
+	}
+	if rates, ok := args["rates"].(map[string]any); ok {
+		for role, raw := range rates {
+			rate, ok := discovery.Number(raw)
+			if !ok {
+				return nil, fmt.Errorf("the rate for %s is not a number", role)
+			}
+			econ.Rates[role] = rate
+		}
+	}
+	if err := econ.Validate(); err != nil {
+		return nil, err
+	}
+	hit := discovery.Pattern{Slice: slice, Measure: measure, Onset: cleanText(args["onset"]), LevelShift: strings.EqualFold(cleanText(args["compare_with"]), "past")}
+	return discovery.FindingImpact(hit, rows, economics.NewTableValuer(s.tablesByName(), econ), measure, nil), nil
 }
 
 func (s *Session) localize(args map[string]any) (any, error) {

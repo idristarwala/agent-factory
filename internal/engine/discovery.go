@@ -11,6 +11,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/confine"
 	"github.com/idristarwala/agent-factory/internal/discovery"
 	"github.com/idristarwala/agent-factory/internal/done"
+	"github.com/idristarwala/agent-factory/internal/economics"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
@@ -60,6 +61,9 @@ type InvestigationRequest struct {
 	OpenEnded       bool                        `json:"open_ended,omitempty"`
 	HiddenColumns   []string                    `json:"hidden_columns,omitempty"`
 	Canaries        []string                    `json:"canaries,omitempty"`
+	// Economics names price and cost columns or gives rates, so that findings can be
+	// ranked by money. What the columns already say does not need repeating.
+	Economics *economics.Economics `json:"economics,omitempty"`
 }
 
 func (f *Factory) compareRecordsTool() registeredTool {
@@ -113,6 +117,9 @@ func (f *Factory) StartInvestigationContext(ctx context.Context, req Investigati
 	if _, err := f.getDomain(req.DomainID); err != nil {
 		return model.InvestigationRun{}, err
 	}
+	if err := investigationEconomics(req).Validate(); err != nil {
+		return model.InvestigationRun{}, f.refuse("Investigate", err.Error())
+	}
 	now := f.Clock.NowISO()
 	run := model.InvestigationRun{
 		ID: ids.New("inv"), DomainID: req.DomainID, TenantID: f.Store.CurrentTenant(),
@@ -122,7 +129,7 @@ func (f *Factory) StartInvestigationContext(ctx context.Context, req Investigati
 		Budget: map[string]any{
 			"max_rows": req.MaxRows, "max_tokens": req.MaxTokens, "max_prompt_tokens": req.MaxPromptTokens, "max_cost_usd": req.MaxCostUSD, "max_wall_ms": req.MaxWallMS,
 			"memory_scope": req.MemoryScope, "clean_memory": req.CleanMemory,
-			"temperature": req.Temperature,
+			"temperature": req.Temperature, "economics": req.Economics,
 		},
 		Swarm: req.Swarm || len(req.PartitionBy) > 0 || req.MaxRounds > 1, Seed: req.Seed,
 		PartitionBy: append([]string{}, req.PartitionBy...), PartitionKind: req.PartitionKind, MaxRounds: req.MaxRounds,
@@ -301,6 +308,7 @@ func (f *Factory) investigate(ctx context.Context, id string, req InvestigationR
 
 	compared, err := discovery.Compare(discoveryRecs, discovery.Options{
 		GroupBy: req.GroupBy, Measure: measure, Outcome: outcome, TimeField: timeField(req), MinSupport: 2,
+		Valuer: economics.NewValuer(recordsToMaps(discoveryRecs), investigationEconomics(req)),
 	})
 	if err != nil {
 		return f.failInvestigation(run, err)
@@ -516,6 +524,9 @@ func requestFromRun(run model.InvestigationRun) InvestigationRequest {
 		if v, ok := run.Budget["clean_memory"].(bool); ok {
 			req.CleanMemory = v
 		}
+		if econ, err := decode[economics.Economics](asMap(run.Budget["economics"])); err == nil && run.Budget["economics"] != nil {
+			req.Economics = &econ
+		}
 		if raw, ok := run.Budget["temperature"]; ok && raw != nil {
 			temp := asFloat(raw)
 			req.Temperature = &temp
@@ -615,7 +626,7 @@ func rankPatterns(question, measure string, compared discovery.Result, discovery
 			"question": question, "support": cand.Support, "effect_size": cand.EffectSize, "p_value": cand.PValue,
 			"supporting_ids": cand.SupportingIDs, "contradicting_ids": cand.ContradictingIDs,
 			"missing": cand.Missing, "type_mismatch": cand.TypeMismatch, "validation_status": status,
-			"measure_mean": cand.MeasureMean, "rest_mean": cand.RestMean,
+			"measure_mean": cand.MeasureMean, "rest_mean": cand.RestMean, "impact": cand.Impact,
 		}
 		if reason != "" {
 			item["reason"] = reason
@@ -716,6 +727,13 @@ func applyFilters(rows []map[string]any, filters, timeRange map[string]any) []ma
 	return out
 }
 
+func investigationEconomics(req InvestigationRequest) economics.Economics {
+	if req.Economics == nil {
+		return economics.Economics{}
+	}
+	return *req.Economics
+}
+
 func timeField(req InvestigationRequest) string {
 	if req.TimeRange != nil {
 		if field, _ := req.TimeRange["field"].(string); field != "" {
@@ -780,6 +798,8 @@ type PatternValidation struct {
 	// EventOver marks an event that ended before the holdout. Reason says how it
 	// was confirmed.
 	EventOver bool `json:"event_over,omitempty"`
+	// Impact is what the pattern is worth, or why nobody can say.
+	Impact *economics.Impact `json:"impact,omitempty"`
 }
 
 func (f *Factory) discoveryPolicy(d model.Domain) model.DiscoveryPolicy {

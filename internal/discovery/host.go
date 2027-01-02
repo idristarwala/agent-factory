@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/idristarwala/agent-factory/internal/economics"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
@@ -30,6 +31,8 @@ type Request struct {
 	// MaxPromptTokens caps what one turn sends to the model. Zero means
 	// DefaultPromptTokens.
 	MaxPromptTokens int
+	// Economics is what the caller knows about prices and costs.
+	Economics economics.Economics
 }
 
 // Tool is one read-only scan tool the discovery loop may call.

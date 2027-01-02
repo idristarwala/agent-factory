@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/answerkey"
+	"github.com/idristarwala/agent-factory/internal/economics"
 )
 
 const DecisionPolicy = "replenish_to_forecast_investigate_confirmed"
@@ -232,17 +233,17 @@ func Score(in Input, scenario string) (MeasureSet, error) {
 			if unmet == 0 && p.Censored && p.LatentDemand > available {
 				unmet = p.LatentDemand - available
 			}
-			stockout += unmet * cfg.Assumed.LostMarginPerUnit
+			events := 0.0
 			if unmet > 0 {
-				stockout += cfg.Assumed.StockoutPenaltyEvent
+				events = 1
 			}
+			stockout += economics.StockoutCost(unmet, events, cfg.Assumed.LostMarginPerUnit, cfg.Assumed.StockoutPenaltyEvent)
 		}
 		excess := (p.OnHand + p.Replenishment) - demand
 		if excess < 0 {
 			excess = 0
 		}
-		holdingYears := cfg.Assumed.HoldingDays / 365.0
-		carrying += excess * cfg.Assumed.UnitCost * cfg.Assumed.AnnualCarryingRate * holdingYears
+		carrying += economics.CarryingCost(excess, cfg.Assumed.UnitCost, cfg.Assumed.AnnualCarryingRate, cfg.Assumed.HoldingDays)
 	}
 
 	alerts := in.AlertCount
@@ -268,7 +269,7 @@ func Score(in Input, scenario string) (MeasureSet, error) {
 	// Only a correct finding spares an analyst the manual triage of one alert.
 	resolved := min(correct, alerts)
 	saved := float64(resolved)*cfg.Assumed.ManualMinutesPerAlert/60.0 - reviewHours
-	savedUSD := saved * cfg.Assumed.AnalystHourlyUSD
+	savedUSD := economics.LaborCost(saved, cfg.Assumed.AnalystHourlyUSD)
 
 	var costPer *float64
 	if correct > 0 {

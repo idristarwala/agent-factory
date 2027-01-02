@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/idristarwala/agent-factory/internal/economics"
 	"github.com/idristarwala/agent-factory/internal/model"
 )
 
@@ -18,6 +19,7 @@ func (l *Loop) RunDetectorBaseline(ctx context.Context, d model.Domain, req Requ
 	plan := DiscoveryQueryPlan{
 		Kind: "starlark", Path: discoveryPathDetector, SliceKeys: discoverySliceKeys(d, req, records),
 		Measure: detectorMeasure(d.PatternVocab), TimeFields: d.PatternVocab.TimeFields,
+		Valuer: economics.NewValuer(records, req.Economics),
 	}
 	if len(d.PatternVocab.Detectors) == 0 {
 		return plan, nil, nil

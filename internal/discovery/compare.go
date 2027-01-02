@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/idristarwala/agent-factory/internal/economics"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/predicate"
 )
@@ -52,6 +53,8 @@ type Options struct {
 	MinSupport    int      `json:"min_support,omitempty"`
 	NumericBands  int      `json:"numeric_bands,omitempty"`
 	AnomalyWhen   string   `json:"anomaly_when,omitempty"`
+	// Valuer ranks the slices by the money at stake before MaxSlices applies.
+	Valuer *economics.Valuer `json:"-"`
 }
 
 // Slice is one exact group definition.
@@ -73,16 +76,17 @@ type Candidate struct {
 	RestRate    *float64       `json:"rest_rate,omitempty"`
 	PValue      float64        `json:"p_value"`
 	// OutcomeLevel is the value the rates count when the outcome is not yes or no.
-	OutcomeLevel     string         `json:"outcome_level,omitempty"`
-	Distribution     map[string]int `json:"distribution,omitempty"`
-	RestDistribution map[string]int `json:"rest_distribution,omitempty"`
-	SupportingIDs    []string       `json:"supporting_ids"`
-	ContradictingIDs []string       `json:"contradicting_ids"`
-	Missing          int            `json:"missing"`
-	TypeMismatch     int            `json:"type_mismatch"`
-	Mechanism        string         `json:"mechanism"`
-	Trend            string         `json:"trend,omitempty"`
-	Correlation      *float64       `json:"correlation,omitempty"`
+	OutcomeLevel     string            `json:"outcome_level,omitempty"`
+	Distribution     map[string]int    `json:"distribution,omitempty"`
+	RestDistribution map[string]int    `json:"rest_distribution,omitempty"`
+	SupportingIDs    []string          `json:"supporting_ids"`
+	ContradictingIDs []string          `json:"contradicting_ids"`
+	Missing          int               `json:"missing"`
+	TypeMismatch     int               `json:"type_mismatch"`
+	Mechanism        string            `json:"mechanism"`
+	Trend            string            `json:"trend,omitempty"`
+	Correlation      *float64          `json:"correlation,omitempty"`
+	Impact           *economics.Impact `json:"impact,omitempty"`
 }
 
 // Quality reports values that were refused rather than coerced.
@@ -173,6 +177,9 @@ func Compare(records []Record, opt Options) (Result, error) {
 		warnings = append(warnings, "too many distinct values to compare: "+strings.Join(tooMany, ", "))
 	}
 	sort.SliceStable(candidates, func(i, j int) bool {
+		if by := economics.Compare(candidates[i].Impact, candidates[j].Impact); by != 0 {
+			return by < 0
+		}
 		ai, aj := math.Abs(candidates[i].EffectSize), math.Abs(candidates[j].EffectSize)
 		if ai != aj {
 			return ai > aj
@@ -295,6 +302,8 @@ type comparison struct {
 	// levels are the values of an outcome that is not yes or no.
 	levels []string
 	work   int
+	// rows are the fields of the records, for the valuer.
+	rows []map[string]any
 }
 
 type bucket struct {
@@ -465,6 +474,7 @@ func (c *comparison) score(key string, dims map[string]any, members []int) (Cand
 		return cand, false
 	}
 	cand.Mechanism = mechanismText(cand, c.measure.name, c.opt)
+	cand.Impact = c.weigh(dims, inside)
 	if c.opt.TimeField != "" {
 		rows := make([]Record, 0, len(members))
 		for _, i := range members {
@@ -484,6 +494,25 @@ func (c *comparison) score(key string, dims map[string]any, members []int) (Cand
 		}
 	}
 	return cand, math.Abs(cand.EffectSize) >= 0.15
+}
+
+// weigh says what the difference between a slice and the rest is worth.
+func (c *comparison) weigh(dims map[string]any, inside []bool) *economics.Impact {
+	if c.opt.Valuer == nil {
+		return nil
+	}
+	if c.rows == nil {
+		c.rows = make([]map[string]any, len(c.records))
+		for i, rec := range c.records {
+			c.rows[i] = rec.Fields
+		}
+	}
+	return c.opt.Valuer.Estimate(c.rows, first(c.measure.name, c.opt.Outcome), dims, func(i int) economics.Side {
+		if inside[i] {
+			return economics.SideAffected
+		}
+		return economics.SideBaseline
+	})
 }
 
 // scoreMeasure compares averages. It is not ok when the slice has no readings.

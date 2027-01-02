@@ -4,9 +4,15 @@ import (
 	"context"
 
 	"github.com/idristarwala/agent-factory/internal/discovery"
+	"github.com/idristarwala/agent-factory/internal/economics"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
+
+// findingImpact is here because several callers name their rows "discovery".
+func findingImpact(hit detectedPattern, records []map[string]any, valuer *economics.Valuer, timeFields []string) *economics.Impact {
+	return discovery.FindingImpact(hit, records, valuer, hit.Measure, timeFields)
+}
 
 type detectedPattern = discovery.Pattern
 type DiscoveryQueryPlan = discovery.DiscoveryQueryPlan
@@ -134,6 +140,7 @@ func discoveryRequest(req InvestigationRequest) discovery.Request {
 		TemperatureSet:  req.Temperature != nil,
 		Seed:            req.ModelSeed,
 		MaxPromptTokens: req.MaxPromptTokens,
+		Economics:       investigationEconomics(req),
 	}
 }
 

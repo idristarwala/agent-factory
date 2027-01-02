@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/idristarwala/agent-factory/internal/economics"
 )
 
 type Pattern struct {
@@ -37,6 +39,8 @@ type Pattern struct {
 	Basis *Basis
 	// Statement is what the agent says it found, in its own words.
 	Statement string
+	// Impact is what the finding is worth, or why nobody can say.
+	Impact *economics.Impact `json:",omitempty"`
 	// Checks are the verification stages this finding went through.
 	Checks []FindingCheck
 

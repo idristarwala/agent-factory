@@ -216,6 +216,7 @@ Rules:
 - Name a change over time by its signals. A level change alone is a jump in level. A swing change alone is a changed cycle or spread, not a jump. When both signals are present, report both.
 - For an event that ended, such as a run of zeros or a burst, use "tests", not "findings".
 - There can be several separate patterns, in different tables. Do not repeat what the ledger already settled.
+- "impact" on an idea is the change in profit the engine estimates from prices, costs, and margins in the tables. Spend your turns on what costs or earns the most. More sales at a lower margin can lose money, so check both.
 - When nothing is left to look at, return empty lists. If the data looks like noise, that is a good answer.
 
 SQL is one SELECT that may JOIN the named tables, or read the records union. A column whose name is a reserved word is also available under a safe alias, such as sql_table for table. Use that alias, or quote the original name.

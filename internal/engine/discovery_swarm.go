@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/discovery"
+	"github.com/idristarwala/agent-factory/internal/economics"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -370,7 +371,10 @@ func (f *Factory) runPartitionSearch(ctx context.Context, run model.Investigatio
 	if err != nil {
 		return nil, plan.HypothesesTested, err
 	}
-	sort.Slice(found, func(i, j int) bool {
+	sort.SliceStable(found, func(i, j int) bool {
+		if by := economics.Compare(found[i].Impact, found[j].Impact); by != 0 {
+			return by < 0
+		}
 		if found[i].Effect == found[j].Effect {
 			return found[i].Mechanism < found[j].Mechanism
 		}
@@ -406,6 +410,11 @@ func confirmedSwarmPatterns(verdicts []map[string]any) []map[string]any {
 			confirmed = append(confirmed, item)
 		}
 	}
+	sort.SliceStable(confirmed, func(i, j int) bool {
+		a, _ := confirmed[i]["impact"].(*economics.Impact)
+		b, _ := confirmed[j]["impact"].(*economics.Impact)
+		return economics.Compare(a, b) < 0
+	})
 	return confirmed
 }
 
@@ -431,10 +440,12 @@ func (f *Factory) confirmSwarmPatternVerdicts(ctx context.Context, d model.Domai
 	raws := make([]float64, 0, len(candidates))
 	loop, done := f.discoveryLoopFrom(ctx)
 	defer done()
+	valuer := economics.NewValuer(discovery, investigationEconomics(req))
 	for i := range candidates {
 		if err := loop.MeasureFinding(context.WithoutCancel(ctx), &candidates[i], d, discoveryRequest(req), discovery); err != nil {
 			candidates[i].PValue = 1
 		}
+		candidates[i].Impact = findingImpact(candidates[i], discovery, valuer, d.PatternVocab.TimeFields)
 		cand := candidates[i]
 		raws = append(raws, patternRawP(cand))
 	}
@@ -536,7 +547,7 @@ func (f *Factory) confirmSwarmPatternVerdicts(ctx context.Context, d model.Domai
 			"effect_size": cand.Effect, "p_value": cand.PValue, "adjusted_p": adjusted[i], "hypothesis_count": family,
 			"validation_status": verdict, "confirmed": verdict == "confirmed", "reason": reason,
 			"holdout": holdOK, "harm_pass": harm.Pass, "path": cand.Path, "source": discoveryFindingSource(cand.Path), "e_value": learning.PToE(cand.PValue),
-			"correction": method, "event_over": cand.EventOver, "query": query, "query_kind": queryKind, "statement": cand.Statement,
+			"correction": method, "event_over": cand.EventOver, "query": query, "query_kind": queryKind, "statement": cand.Statement, "impact": cand.Impact,
 			"checks": append(append([]findingCheck{}, cand.Checks...), findingCheck{Name: "holdout", Passed: holdOK}),
 		}
 		if verdict == "confirmed" {
@@ -557,7 +568,7 @@ func (f *Factory) confirmSwarmPatternVerdicts(ctx context.Context, d model.Domai
 					Holdout: map[string]any{"supported": holdOK, "investigation_id": run.ID},
 					RawP:    cand.PValue, AdjustedP: adjusted[i], Correction: method,
 					HypothesisCount: family, DiscoveryRunID: run.ID, CreatedAt: f.Clock.NowISO(),
-					Replication: &gate, EventOver: cand.EventOver,
+					Replication: &gate, EventOver: cand.EventOver, Impact: cand.Impact,
 				}
 				_ = f.save("pattern", pattern.ID, pattern)
 				item["id"] = pattern.ID

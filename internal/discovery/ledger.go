@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/idristarwala/agent-factory/internal/economics"
 )
 
 const (
@@ -30,6 +32,7 @@ type discoveryLedgerEntry struct {
 	Effect     float64
 	Support    int
 	Path       string
+	Impact     *economics.Impact
 	Round      int
 	Reasons    []string
 }
@@ -50,6 +53,9 @@ func (e discoveryLedgerEntry) view() map[string]any {
 	}
 	if e.Status != ledgerOpen && e.Status != ledgerDropped {
 		out["mechanism"], out["p_value"], out["effect"], out["support"], out["path"] = e.Mechanism, e.PValue, e.Effect, e.Support, e.Path
+		if e.Impact.Known() {
+			out["impact"] = e.Impact
+		}
 	}
 	return out
 }
@@ -168,7 +174,7 @@ func sameSlice(a, b map[string]any) bool {
 }
 
 func ledgerFromPattern(hit Pattern, status string, round int) discoveryLedgerEntry {
-	return discoveryLedgerEntry{Hypothesis: first(hit.Statement, hit.Mechanism+" "+fmt.Sprint(hit.Slice)), Slice: hit.Slice, Mechanism: hit.Mechanism, Measure: hit.Measure, Status: status, PValue: hit.PValue, Effect: hit.Effect, Support: hit.Support, Path: hit.Path, Round: round}
+	return discoveryLedgerEntry{Hypothesis: first(hit.Statement, hit.Mechanism+" "+fmt.Sprint(hit.Slice)), Slice: hit.Slice, Mechanism: hit.Mechanism, Measure: hit.Measure, Status: status, PValue: hit.PValue, Effect: hit.Effect, Support: hit.Support, Path: hit.Path, Impact: hit.Impact, Round: round}
 }
 
 // testFamily counts every comparison a run made or could have picked its

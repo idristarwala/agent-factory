@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/idristarwala/agent-factory/internal/economics"
 	"github.com/idristarwala/agent-factory/internal/model"
 )
 
@@ -27,6 +28,8 @@ type DiscoveryQueryPlan struct {
 	// SQLSchema is the discovery SQL layout. Holdout runs reuse it so an alias
 	// chosen during discovery still exists when a later partition omits a column.
 	SQLSchema SQLSchema `json:"-"`
+	// Valuer weighs findings in money. Without one, the columns of the records decide.
+	Valuer *economics.Valuer `json:"-"`
 	// StopReason says why the loop ended. See the Stop constants.
 	StopReason string `json:"stop_reason,omitempty"`
 	// HypothesesTested counts every comparison the run made or could have picked

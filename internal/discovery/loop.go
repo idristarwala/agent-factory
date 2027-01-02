@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/idristarwala/agent-factory/internal/economics"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -107,7 +108,7 @@ func (l *Loop) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain, r
 	x := &exploration{loop: l, domain: d, req: req, records: records, partition: partition, family: newTestFamily(), asked: map[string]int{}}
 	x.keys = discoverySliceKeys(d, req, records)
 	x.measure = inferMeasure(req, records, d.PatternVocab)
-	x.plan = DiscoveryQueryPlan{SliceKeys: x.keys, Measure: x.measure, Kind: "starlark", Path: discoveryPathLoop, TimeFields: d.PatternVocab.TimeFields}
+	x.plan = DiscoveryQueryPlan{SliceKeys: x.keys, Measure: x.measure, Kind: "starlark", Path: discoveryPathLoop, TimeFields: d.PatternVocab.TimeFields, Valuer: economics.NewValuer(records, req.Economics)}
 	x.turns = discoveryShortLoopTurns
 	if req.Budget.Enforced() {
 		x.turns = discoveryLoopMaxTurns
@@ -406,6 +407,7 @@ func clipObservation(raw any) (any, int) {
 // judge tests what a turn found and writes the verdict, with its reasons, into
 // the ledger. It returns how many ideas were new and how many were supported.
 func (x *exploration) judge(ctx context.Context, turn int, found []Pattern, parsed DiscoveryQueryPlan, spend turnSpend) (tested, fresh int) {
+	parsed.Valuer = x.plan.Valuer
 	x.family.add(found, x.records, parsed.Measure)
 	path := discoveryPathModelPlan
 	switch {
@@ -939,7 +941,7 @@ func (l *Loop) scanDiscoveryTools(d model.Domain, req Request, records []map[str
 		found = append(found, findingsFromToolResult(tool.Name, raw, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, Mechanism: "slice_difference"})...)
 		found = append(found, findingsFromForecastResult(tool.Name, raw, records, keys, measure)...)
 	}
-	return filterDiscoveryFindings(found, records, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, TimeFields: d.PatternVocab.TimeFields}), notes
+	return filterDiscoveryFindings(found, records, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, TimeFields: d.PatternVocab.TimeFields, Valuer: economics.NewValuer(records, req.Economics)}), notes
 }
 
 func (l *Loop) executeDiscoveryToolCalls(d model.Domain, req Request, records []map[string]any, keys []string, measure string, calls []providers.ToolCall) ([]Pattern, []map[string]any) {
@@ -1411,11 +1413,17 @@ func filterDiscoveryFindings(found []Pattern, records []map[string]any, plan Dis
 		seen[key] = true
 		kept = append(kept, hit)
 	}
-	return capDiscoveryFindings(kept)
+	return capDiscoveryFindings(kept, records, plan)
 }
 
-func capDiscoveryFindings(found []Pattern) []Pattern {
+// capDiscoveryFindings ranks the findings by the money at stake and then limits
+// how many of one kind are kept, so the limit never hides one that matters more.
+func capDiscoveryFindings(found []Pattern, records []map[string]any, plan DiscoveryQueryPlan) []Pattern {
+	weighFindings(found, records, plan)
 	sort.SliceStable(found, func(i, j int) bool {
+		if by := economics.Compare(found[i].Impact, found[j].Impact); by != 0 {
+			return by < 0
+		}
 		si, sj := len(found[i].Slice), len(found[j].Slice)
 		if si != sj {
 			return si > sj
@@ -1523,7 +1531,7 @@ func verifyDiscoveryFindings(found []Pattern, records []map[string]any, plan Dis
 		out = append(out, hit)
 	}
 	// Pieces of one pattern go first, so they cannot use up the cap.
-	return capDiscoveryFindings(dropRedundantSlices(out, records, plan.Measure, plan.TimeFields...)), rejected
+	return capDiscoveryFindings(dropRedundantSlices(out, records, plan.Measure, plan.TimeFields...), records, plan), rejected
 }
 
 func (l *Loop) recordRejectedFindings(rejected []RejectedFinding) {

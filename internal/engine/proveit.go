@@ -315,7 +315,7 @@ func (f *Factory) confirmCandidates(ctx context.Context, trial confirmTrial, pla
 			"support": cand.Support, "effect": cand.Effect, "raw_p": raw[i], "adjusted_p": adjusted[i],
 			"correction": discoveryCorrection, "hypotheses_tested": tested, "confirmed": false,
 			"query_kind": first(queryKind, plan.Kind), "query": query, "statement": cand.Statement, "path": path, "source": discoveryFindingSource(path),
-			"checks": checks,
+			"checks": checks, "impact": cand.Impact,
 		}
 		rows = append(rows, row)
 		check := func(name string, passed bool, reason string) bool {
