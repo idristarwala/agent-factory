@@ -295,6 +295,18 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Why:** A fixed token cap stopped design work after a larger spending limit had been set, so the extra budget could not be used.
 
+### Score exception sensing in three steps
+
+**Decision:** The exception-sensing eval scores detection and dedup, attribution, and routing as separate steps. Routing covers severity, owner role, and resolution kind. Each step is reported next to a simple baseline. Heizen severity and resolution kind use a text majority fitted on train descriptions. The per-code majority looks up the held-out code, so it is reported as `oracle_code_majority`. Without recorded answers, governance routing accuracy is not scored.
+
+**Why:** A single accuracy number hides a detector that finds the right rows and still routes them to the wrong owner. A baseline that reads a hidden label is not a fair comparison.
+
+### Route exception answers by governance mode
+
+**Decision:** `examples/exception-sensing` answers with detection, dedup, root cause, severity, owner role, and resolution kind. In hybrid and human-governed mode, a `judgment` resolution or severity `1` waits for a person. Autonomous mode keeps the ordinary review queue and does not hold those answers.
+
+**Why:** A judgment call and the most severe exceptions need a person when the domain is governed. Autonomous mode still records the answer and leaves review to the ordinary queue.
+
 ### Keep holdouts sealed
 
 **Decision:** Release holdouts stay outside the repository, with only commitment hashes published. Scoring rules are locked when a run starts.
