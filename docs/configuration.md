@@ -31,7 +31,7 @@ The offline provider is deterministic and makes no network calls. It answers fro
 
 ## Models per role
 
-Three roles call models. The **worker** proposes answers, the **steward** interprets feedback, and the **judge** comments on rule tests. Each can use its own model. This example uses a fast worker and stronger models for the other two through OpenRouter:
+Four roles call models. The **worker** proposes answers and explores data, the **steward** interprets feedback, the **judge** comments on rule tests, and the **arbiter** makes final decisions. Each can use its own model. This example uses a fast worker and stronger models for the others through OpenRouter:
 
 ```bash
 export AGENT_FACTORY_PROVIDER=openai-compatible
@@ -39,10 +39,12 @@ export OPENAI_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1
 export OPENAI_COMPATIBLE_API_KEY="$OPENROUTER_API_KEY"
 export OPENAI_COMPATIBLE_MODEL=google/gemini-2.5-flash-lite
 export AGENT_FACTORY_WORKER_MODEL=google/gemini-2.5-flash-lite
-export AGENT_FACTORY_STEWARD_MODEL=anthropic/claude-haiku-5.5
-export AGENT_FACTORY_JUDGE_MODEL=anthropic/claude-haiku-5.5
+export AGENT_FACTORY_STEWARD_MODEL=x-ai/grok-4.7
+export AGENT_FACTORY_JUDGE_MODEL=anthropic/claude-sonnet-5.6
 export AGENT_FACTORY_ARBITER_MODEL=openai/gpt-6.3-astra
 ```
+
+In a discovery swarm, the steward criticizes the findings, the judge tries to disprove them, and the arbiter decides which ones go on to the last test. That debate runs only when all four roles use different models. Otherwise the findings go through the statistical checks alone, and the run says so in `warning`.
 
 Gemini models need tool schemas in Gemini's accepted subset. Agent Factory rewrites those schemas for the native Gemini provider and for OpenAI-compatible Gemini model names such as `google/gemini-3.8-flash`. Other models on the same gateway keep the original JSON Schema.
 
