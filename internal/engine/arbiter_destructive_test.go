@@ -44,6 +44,10 @@ func (p *arbiterFake) Model() string {
 }
 
 func (p *arbiterFake) Complete(ctx context.Context, req providers.Request) (providers.Response, error) {
+	if req.Purpose == providers.PurposeActionCritic {
+		// The critic may share this model. It is not an arbiter call.
+		return providers.Response{Text: `{"objections":[]}`}, nil
+	}
 	p.calls++
 	p.lastReq = req
 	if p.wait {

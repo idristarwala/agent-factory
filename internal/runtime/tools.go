@@ -643,21 +643,29 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 		if _, paused := parseDeferredResult(trace.Result); paused {
 			return
 		}
-		if findings, redacted, scanErr := r.host.ScanToolSecrets(d, call.Function.Name, trace.Result); len(findings) > 0 {
+		findings, redacted, scanErr := r.host.ScanToolSecrets(d, call.Function.Name, trace.Result)
+		if len(findings) > 0 {
 			trace.Result = redacted
 			_, _ = r.host.ApplyToolOutcome(d, defaultTrustAgent, call.Function.Name, "secret")
-			if scanErr != nil {
-				trace.IsError = true
-				trace.Result = scanErr.Error()
-			}
-		} else if guarded, verdict := r.ApplyToolResultGuardrail(context.Background(), c, d, call.Function.Name, trace.Result); verdict.Triggered {
+		}
+		if len(findings) > 0 && scanErr != nil {
+			trace.IsError = true
+			trace.Result = scanErr.Error()
+			trace.DurationMS = time.Since(started).Milliseconds()
+			return
+		}
+		// A secret in the result must not hide an injection in the same result.
+		guarded, verdict := r.ApplyToolResultGuardrail(context.Background(), c, d, call.Function.Name, trace.Result)
+		switch {
+		case verdict.Triggered:
 			trace.Result = guarded
 			if verdict.Blocked {
 				trace.IsError = true
 			}
-		} else if trace.IsError {
+		case len(findings) > 0:
+		case trace.IsError:
 			_, _ = r.host.ApplyToolOutcome(d, defaultTrustAgent, call.Function.Name, "failure")
-		} else if call.Function.Name != "" {
+		case call.Function.Name != "":
 			_, _ = r.host.ApplyToolOutcome(d, defaultTrustAgent, call.Function.Name, "success")
 		}
 		trace.DurationMS = time.Since(started).Milliseconds()
@@ -715,6 +723,11 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 	} else if len(findings) > 0 {
 		if mapped, ok := redacted.(map[string]any); ok {
 			trace.Arguments = mapped
+			// A script runs here, not outside, and each call it makes comes back
+			// through this check. Redacting its source would only break it.
+			if call.Function.Name != toolCodeMode {
+				args = mapped
+			}
 		}
 		_, _ = r.host.ApplyToolOutcome(d, defaultTrustAgent, call.Function.Name, "secret")
 	}
