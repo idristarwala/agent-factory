@@ -287,7 +287,8 @@ func (s *Store) ClaimWork(workerID, token, now, leaseUntil string) (*model.WorkI
 		}
 		item.Trace, _ = raw["trace"].(string)
 		item.AttemptTrace, _ = raw["attempt_trace"].(string)
-		item.TakenOver = item.Status == "leased"
+		// The record still says leased when a worker lost the work without failing it.
+		item.TakenOver = raw["status"] == "leased"
 		item.Status = "leased"
 		item.WorkerID = workerID
 		item.FencingToken = token

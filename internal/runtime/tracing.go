@@ -273,3 +273,12 @@ func (r *Runner) AppendBoard(c model.Case, d model.Domain, authorID, role, kind,
 	endStep(span, err)
 	return msg, err
 }
+
+// readBoard reads the board messages that one agent should see.
+func (r *Runner) readBoard(ctx context.Context, c model.Case, spec model.SpecialistTemplate) string {
+	_, span := obs.Start(ctx, "board.consume", obs.WithKind(obs.KindConsumer), obs.WithAttrs("agent_factory.agent.role", spec.Role))
+	defer span.End()
+	text := r.BoardContextFor(c, spec)
+	span.Set("agent_factory.board.bytes", len(text))
+	return text
+}

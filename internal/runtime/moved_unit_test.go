@@ -8,6 +8,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/checks"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs/obstest"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/redact"
 )
@@ -80,6 +81,7 @@ func TestToolWithdrawalRefusesStaleCalls(t *testing.T) {
 	if names := namesOf(rt.InlineTools()); containsName(names, "discover") {
 		t.Fatalf("withdrawn tool still visible: %v", names)
 	}
+	recorder := obstest.Record(t)
 	host := newLoopHost(t, nil)
 	host.seedCase(t, d, model.Case{ID: "c1"})
 	trace := New(host).ExecuteToolCall(context.Background(), model.Case{ID: "c1"}, d, rt.InlineTools(), providers.ToolCall{
@@ -87,6 +89,10 @@ func TestToolWithdrawalRefusesStaleCalls(t *testing.T) {
 	}, 1, nil, rt)
 	if !trace.IsError || !strings.Contains(fmtString(trace.Result), "withdrawn") {
 		t.Fatalf("stale call=%#v", trace)
+	}
+	spans := recorder.Named("execute_tool discover")
+	if len(spans) != 1 || obstest.Attr(spans[0], "agent_factory.tool.decision") != "deny" || obstest.Attr(spans[0], "agent_factory.tool.gate") != "withdrawn" || obstest.Attr(spans[0], "agent_factory.tool.decision_reason") == nil {
+		t.Errorf("tool spans %v", spans)
 	}
 }
 

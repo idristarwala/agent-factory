@@ -8,6 +8,9 @@ import (
 )
 
 // Attribute names shared by every span, baggage and the resource.
+// defaultTenant names the tenant of a single-tenant install on spans.
+const defaultTenant = "default"
+
 const (
 	attrRequestID = "request_id"
 	attrCaseID    = "case_id"
@@ -100,6 +103,9 @@ func WithWork(ctx context.Context, workID, caseID string) context.Context {
 // WithTenant records the tenant that the work belongs to. Spans carry it, and it
 // decides where they are exported.
 func WithTenant(ctx context.Context, id string) context.Context {
+	if id == "" {
+		id = defaultTenant
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}

@@ -695,8 +695,7 @@ func (r *Runner) runSpecialist(c model.Case, d model.Domain, req providers.Reque
 	scoped := append(filterSpecialistTools(tools, spec.Tools), r.host.NamedForecastTools(d, spec.Tools)...)
 	specialistReq := req
 	specialistReq.Purpose = "specialist"
-	boardCtx := r.BoardContextFor(c, spec)
-	obs.SpanFrom(call.context()).Event("board.read", "agent_factory.board.bytes", len(boardCtx))
+	boardCtx := r.readBoard(call.context(), c, spec)
 	specialistReq.Instructions = redact.Text(req.Instructions + "\n" + scopedBrief(spec))
 	if boardCtx != "" {
 		specialistReq.Instructions += "\nRelevant case board:\n" + boardCtx
