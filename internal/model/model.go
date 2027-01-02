@@ -2348,7 +2348,9 @@ type PatternMonitorRecord struct {
 	BaselineSupport int                    `json:"baseline_support"`
 	History         []PatternMonitorSample `json:"history,omitempty"`
 	LastAlertKey    string                 `json:"last_alert_key,omitempty"`
-	UpdatedAt       string                 `json:"updated_at"`
+	// StartedAt is when monitoring began. Cases from before it helped find the pattern.
+	StartedAt string `json:"started_at,omitempty"`
+	UpdatedAt string `json:"updated_at"`
 }
 
 // PatternAlert is a deduplicated owner alert that a pattern stopped holding.

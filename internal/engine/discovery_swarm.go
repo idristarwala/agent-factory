@@ -441,7 +441,7 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 			}
 			pattern := PatternValidation{
 				ID: ids.New("pat"), DomainID: run.DomainID, Statement: cand.Mechanism + " " + fmt.Sprint(cand.Slice),
-				Slice: fmt.Sprint(cand.Slice), Verdict: "supports", Reason: reason,
+				Slice: sliceText(cand.Slice), Verdict: "supports", Reason: reason,
 				Holdout: map[string]any{"supported": holdOK, "investigation_id": run.ID},
 				RawP:    cand.PValue, AdjustedP: adjusted[i], Correction: method,
 				HypothesisCount: family, DiscoveryRunID: run.ID, CreatedAt: f.Clock.NowISO(),
