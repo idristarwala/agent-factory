@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -204,8 +205,14 @@ func (s *Span) FailErr(err error) {
 		return
 	}
 	kind := "_OTHER"
-	if typed, ok := err.(interface{ ErrorType() string }); ok {
+	var typed interface{ ErrorType() string }
+	switch {
+	case errors.As(err, &typed):
 		kind = typed.ErrorType()
+	case errors.Is(err, context.DeadlineExceeded):
+		kind = "timeout"
+	case errors.Is(err, context.Canceled):
+		kind = "cancelled"
 	}
 	s.Fail(kind, err.Error())
 }

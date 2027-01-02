@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 )
@@ -51,8 +52,20 @@ func (c *Chain) complete(ctx context.Context, req Request, onToken TokenHandler)
 		if i == len(c.Providers)-1 || !ShouldFallback(resp, err) {
 			return resp, err
 		}
+		ctx = WithCallReason(ctx, "fallback:"+failureType(resp, err))
 	}
 	return last, lastErr
+}
+
+func failureType(resp Response, err error) string {
+	var failed *ProviderError
+	if errors.As(err, &failed) {
+		return failed.ErrorType()
+	}
+	if err == nil && resp.Failed {
+		return "model_failed"
+	}
+	return "_OTHER"
 }
 
 // ShouldFallback reports whether a secondary gateway should run.

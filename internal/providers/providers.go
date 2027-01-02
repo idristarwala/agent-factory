@@ -522,10 +522,13 @@ func (p *httpProvider) completeWithLearning(ctx context.Context, req Request, ad
 }
 
 func (p *httpProvider) completeUnguarded(ctx context.Context, req Request) (Response, error) {
-	ctx, span := obs.Start(ctx, "llm.complete")
-	span.Set("llm.provider", p.kind)
-	span.Set("llm.model", p.model)
-	defer span.End()
+	ctx, call := p.startCall(ctx, req, false)
+	resp, err := p.completeCall(ctx, req)
+	call.finish(resp, err)
+	return resp, err
+}
+
+func (p *httpProvider) completeCall(ctx context.Context, req Request) (Response, error) {
 	normalized, err := normalizeRequest(req, p.SupportsAssistantPrefill())
 	if err != nil {
 		return Response{}, err
@@ -667,6 +670,7 @@ func (p *httpProvider) completeOnce(ctx context.Context, req Request, prompt str
 			if ctx.Err() != nil || attempt == attempts-1 {
 				return Response{}, lastErr
 			}
+			noteRetry(ctx, lastErr)
 			if waitErr := p.sleep(ctx, backoffDuration(attempt, 0, "")); waitErr != nil {
 				return Response{}, &ProviderError{Kind: ErrTimeout, Message: redact.Text(waitErr.Error())}
 			}
@@ -681,6 +685,7 @@ func (p *httpProvider) completeOnce(ctx context.Context, req Request, prompt str
 			}
 			lastErr = &ProviderError{Kind: kind, Message: readErr.Error()}
 			if transientReadError(readErr) && ctx.Err() == nil && attempt < attempts-1 {
+				noteRetry(ctx, lastErr)
 				if waitErr := p.sleep(ctx, backoffDuration(attempt, 0, "")); waitErr != nil {
 					return Response{}, &ProviderError{Kind: ErrTimeout, Message: redact.Text(waitErr.Error())}
 				}
@@ -689,10 +694,12 @@ func (p *httpProvider) completeOnce(ctx context.Context, req Request, prompt str
 			return Response{}, lastErr
 		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			noteReplyModel(ctx, raw)
 			text, truncated, toolCalls, finish, err := extractChat(p.wire(req), raw)
 			if err != nil {
 				lastErr = &ProviderError{Kind: ErrInvalid, Message: err.Error()}
 				if transientReadError(err) && ctx.Err() == nil && attempt < attempts-1 {
+					noteRetry(ctx, lastErr)
 					if waitErr := p.sleep(ctx, backoffDuration(attempt, 0, "")); waitErr != nil {
 						return Response{}, &ProviderError{Kind: ErrTimeout, Message: redact.Text(waitErr.Error())}
 					}
@@ -721,6 +728,7 @@ func (p *httpProvider) completeOnce(ctx context.Context, req Request, prompt str
 			return Response{}, lastErr
 		}
 		if retryableStatus(resp.StatusCode) && attempt < attempts-1 {
+			noteRetry(ctx, lastErr)
 			if waitErr := p.sleep(ctx, backoffDuration(attempt, resp.StatusCode, resp.Header.Get("Retry-After"))); waitErr != nil {
 				return Response{}, &ProviderError{Kind: ErrTimeout, Message: redact.Text(waitErr.Error())}
 			}
