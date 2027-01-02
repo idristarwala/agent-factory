@@ -180,9 +180,9 @@ func (l *Loop) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain, r
 	combined = append(combined, modelFindings...)
 	combined = filterDiscoveryFindings(combined, records, plan)
 	combined = l.criticDiscoveryFindings(ctx, d, req, combined, scanNotes, signals)
-	if modelWorked && plan.Path != discoveryPathFallback {
-		// The detector is the safety net for what the model missed, not only for a
-		// model that found nothing.
+	if modelWorked && plan.Path != discoveryPathFallback || !modelWorked && len(combined) > 0 {
+		// The detector is the safety net for what the model or the tools missed, not
+		// only for a run that found nothing.
 		combined = l.AddPackDetectorFindings(ctx, d, req, records, combined, measure, keys)
 	}
 	combined = VerifyDiscoveryFindings(combined, records, plan)
@@ -318,6 +318,11 @@ func (l *Loop) AddPackDetectorFindings(ctx context.Context, d model.Domain, req 
 			sameSlice := fmt.Sprint(old.Slice) == fmt.Sprint(hit.Slice) && sameMeasure
 			sameModelRows := sameMeasure && DiscoveryFindingSource(old.Path) == discoveryPathModelPlan && sameMeasureRows(old, hit, records, measure)
 			is, was := changeKind(hit.Mechanism), changeKind(old.Mechanism)
+			if old.LevelShift && old.QueryKind == "tool" && is == "level" && was == "level" {
+				// oneNamePerChange settles whether it was a step or a climb.
+				kept = append(kept, old)
+				continue
+			}
 			if (sameSlice || sameModelRows) && (is == "" || was == "" || is == was) {
 				continue
 			}
@@ -691,7 +696,7 @@ func (l *Loop) scanDiscoveryTools(d model.Domain, req Request, records []map[str
 		note["result"] = summarizeToolResult(raw)
 		notes = append(notes, note)
 		found = append(found, findingsFromToolResult(tool.Name, raw, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, Mechanism: "slice_difference"})...)
-		found = append(found, findingsFromForecastResult(tool.Name, raw, records, keys, measure)...)
+		found = append(found, findingsFromForecastResult(tool.Name, raw, records, keys, measure, d.PatternVocab.TimeFields...)...)
 	}
 	return filterDiscoveryFindings(found, records, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, TimeFields: d.PatternVocab.TimeFields}), notes
 }
@@ -720,7 +725,7 @@ func (l *Loop) executeDiscoveryToolCalls(d model.Domain, req Request, records []
 		note["result"] = summarizeToolResult(raw)
 		notes = append(notes, note)
 		found = append(found, findingsFromToolResult(call.Function.Name, raw, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, Mechanism: "slice_difference"})...)
-		found = append(found, findingsFromForecastResult(call.Function.Name, raw, records, keys, measure)...)
+		found = append(found, findingsFromForecastResult(call.Function.Name, raw, records, keys, measure, d.PatternVocab.TimeFields...)...)
 	}
 	return found, notes
 }
@@ -857,7 +862,14 @@ func firstPresentMeasure(records []map[string]any, names ...string) string {
 	return ""
 }
 
-func findingsFromForecastResult(tool string, raw any, records []map[string]any, keys []string, measure string) []Pattern {
+func findingsFromForecastResult(tool string, raw any, records []map[string]any, keys []string, measure string, timeFields ...string) []Pattern {
+	if poolsSeries(records, keys, measure, timeFields...) {
+		// The tool read several series as one. Look inside each series instead.
+		if tool == "detect_regime_shifts" {
+			return seriesChanges(records, keys, measure, timeFields...)
+		}
+		return nil
+	}
 	payload, _ := raw.(map[string]any)
 	if payload == nil {
 		encoded, err := json.Marshal(raw)
@@ -1221,7 +1233,9 @@ func VerifyDiscoveryFindings(found []Pattern, records []map[string]any, plan Dis
 		out = append(out, hit)
 	}
 	// Pieces of one pattern go first, so they cannot use up the cap.
-	return capDiscoveryFindings(dropRedundantSlices(out, records, plan.Measure, plan.TimeFields...))
+	out = oneNamePerChange(out, records, plan.Measure)
+	out = dropRedundantSlices(out, records, plan.Measure, plan.TimeFields...)
+	return capDiscoveryFindings(dropShadows(out, records, plan.Measure, plan.SliceKeys, plan.TimeFields...))
 }
 
 // DiscoveryEffectPasses applies the effect-size floor to the slice against the

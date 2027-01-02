@@ -359,6 +359,9 @@ func HoldoutEffectAgrees(p Pattern, holdout []map[string]any) bool {
 	if len(p.Slice) == 0 {
 		return false
 	}
+	if p.LevelShift && changeKind(p.Mechanism) == "swing" {
+		return swingAgrees(p, holdout)
+	}
 	in, out := []float64{}, []float64{}
 	measure := strings.TrimSpace(p.Measure)
 	if measure == "" || !holdoutHasField(holdout, measure) {
