@@ -30,6 +30,30 @@ func normalizeResult(value any) any {
 	return decoded
 }
 
+func integerize(value any) any {
+	switch v := value.(type) {
+	case float64:
+		if v == float64(int64(v)) {
+			return int64(v)
+		}
+		return v
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			out[key] = integerize(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = integerize(item)
+		}
+		return out
+	default:
+		return value
+	}
+}
+
 func shorten(value any) any {
 	switch v := value.(type) {
 	case map[string]any:

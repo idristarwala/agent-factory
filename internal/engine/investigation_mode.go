@@ -114,13 +114,6 @@ func (f *Factory) StartDatasetInvestigation(ctx context.Context, domainID, quest
 	if err := f.saveInvestigationDataset(domainID, datasets, hidden); err != nil {
 		return model.InvestigationRun{}, err
 	}
-	key := f.Store.CurrentTenant() + "/" + domainID
-	f.investMu.Lock()
-	if f.investBudget == nil {
-		f.investBudget = map[string]*investigate.Budget{}
-	}
-	f.investBudget[key] = &investigate.Budget{MaxCalls: 32}
-	f.investMu.Unlock()
 	req := InvestigationRequest{DomainID: domainID, Question: question, Datasets: datasets, Wait: true, OpenEnded: true, HiddenColumns: hidden}
 	if len(datasets) == 1 {
 		for _, rows := range datasets {

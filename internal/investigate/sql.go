@@ -194,6 +194,9 @@ func typedNumber(value any) string {
 		if _, err := strconv.ParseInt(text, 10, 64); err == nil {
 			return "INTEGER"
 		}
+		if !strings.Contains(text, ".") {
+			return "TEXT"
+		}
 		if _, err := strconv.ParseFloat(text, 64); err == nil {
 			return "REAL"
 		}

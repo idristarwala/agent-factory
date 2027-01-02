@@ -254,6 +254,24 @@ func TestPatternAndCompareToolsRun(t *testing.T) {
 	}
 }
 
+func TestScriptCanRangeOverWholeRowCount(t *testing.T) {
+	data, err := OpenOneTable([]map[string]any{{"qty": 1}, {"qty": 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := &Session{Data: data, Budget: &Budget{MaxCalls: 4}, Limits: Limits{}}
+	got, err := session.Call(context.Background(), ToolRunScript, map[string]any{
+		"script": "rows = call('query_sql', {'query': 'SELECT qty FROM records'})\nn = 0\nfor i in range(rows['row_count']):\n    n = n + 1\nresult = n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, ok := got.(codemode.Result)
+	if !ok || fmt.Sprint(result.Value) != "2" {
+		t.Fatalf("range over row_count = %#v", got)
+	}
+}
+
 func TestScriptSeesMoreThanFiftyRows(t *testing.T) {
 	rows := make([]map[string]any, 0, 1000)
 	for i := 0; i < 1000; i++ {
@@ -273,6 +291,23 @@ func TestScriptSeesMoreThanFiftyRows(t *testing.T) {
 	result, ok := got.(codemode.Result)
 	if !ok || fmt.Sprint(result.Value) != "999" {
 		t.Fatalf("script max = %#v", got)
+	}
+}
+
+func TestWideDigitIdsStayDistinct(t *testing.T) {
+	data, err := OpenOneTable([]map[string]any{
+		{"wide": "12345678901234567890"},
+		{"wide": "12345678901234567891"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := data.Query(context.Background(), `SELECT COUNT(DISTINCT wide) AS n FROM records`, Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(got.Rows[0]["n"]) != "2" {
+		t.Fatalf("wide ids were merged: %#v", got)
 	}
 }
 

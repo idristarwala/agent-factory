@@ -1183,16 +1183,6 @@ func datasetBrief(in BuildSwarmInput) []map[string]any {
 	return out
 }
 
-func forbiddenBriefColumn(name string) bool {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "mechanism", "planted", "ground_truth", "gold_label", "injection", "failure_mode",
-		"root_cause_label", "is_anomaly_label", "label", "labels", "answer", "answers",
-		"holdout", "scenario", "scenario_name", "planted_truth", "answer_file":
-		return true
-	}
-	return false
-}
-
 func draftDoc(draft Draft) map[string]any {
 	agents := []map[string]any{}
 	for _, agent := range draft.Agents {
