@@ -2,6 +2,7 @@ package steward
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -109,5 +110,46 @@ func TestBuildLimitsRefuseZeroAndKeepTheDefaults(t *testing.T) {
 	}
 	if err := CheckBuildTokenLimit(0); err == nil {
 		t.Fatal("a zero token limit was accepted")
+	}
+}
+
+type brokenOnce struct {
+	reply providers.Response
+	err   error
+	calls int
+}
+
+func (p *brokenOnce) Name() string { return "broken-once" }
+func (p *brokenOnce) Complete(context.Context, providers.Request) (providers.Response, error) {
+	if p.calls++; p.calls == 1 {
+		return p.reply, p.err
+	}
+	return providers.Response{Text: "ok", Usage: providers.Usage{TotalTokens: 10}}, nil
+}
+
+func TestAFailedFreeCallIsNotAKnownPrice(t *testing.T) {
+	cost := func(usage providers.Usage, _ string) float64 { return 0.01 * float64(usage.TotalTokens) }
+	for name, tc := range map[string]struct {
+		worker brokenOnce
+		known  bool
+	}{
+		"error":               {worker: brokenOnce{err: errors.New("down")}},
+		"failed without one":  {worker: brokenOnce{reply: providers.Response{Failed: true}}},
+		"failed but was paid": {worker: brokenOnce{reply: providers.Response{Usage: providers.Usage{TotalTokens: 5}}, err: errors.New("cut off")}, known: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, budget := WithBudget(context.Background(), 1, cost)
+			provider := PaidByBuild(ctx, &tc.worker, TeamCalls)
+			_, _ = provider.Complete(ctx, providers.Request{})
+			if budget.known[TeamCalls] != tc.known || budget.running != 0 {
+				t.Fatalf("known %v, running %d", budget.known[TeamCalls], budget.running)
+			}
+			if _, err := provider.Complete(ctx, providers.Request{}); err != nil {
+				t.Fatal(err)
+			}
+			if held, err := budget.Take(TeamCalls); err != nil || held != 0.1 {
+				t.Fatalf("the next call sets aside %v, %v", held, err)
+			}
+		})
 	}
 }

@@ -151,6 +151,36 @@ func TestPlainLanguageConflictSurfacedBeforeActivation(t *testing.T) {
 	}
 }
 
+func TestActivationConflictsOnlyWithinTheDomain(t *testing.T) {
+	for _, same := range []bool{false, true} {
+		t.Run(fmt.Sprint("same domain ", same), func(t *testing.T) {
+			f := openFactory(t)
+			d, other := define(t, f), define(t, f)
+			attach(f, d.ID)
+			_ = settleMany(t, f, d, 3)
+			lesson, _ := f.CaptureLesson(d.ID, "Always keep complete parcels complete", "owner", "", map[string]any{"kind": "all"}, "")
+			_, _ = f.PrepareActivation(lesson.ID, owner().ID, model.LessonJudgment)
+			consent := assessAndPreview(t, f, lesson.ID)
+			home := other.ID
+			if same {
+				home = d.ID
+			}
+			active, _ := f.CaptureLesson(home, "Never keep complete parcels complete", "owner", "", map[string]any{"kind": "all"}, "")
+			active.State = model.LessonActive
+			if err := f.Store.Put("lesson", active.ID, active); err != nil {
+				t.Fatal(err)
+			}
+			_, err := f.ActivateLesson(lesson.ID, owner().ID, consent)
+			if same && (err == nil || !strings.Contains(err.Error(), "conflicts with an active lesson")) {
+				t.Fatalf("a conflict in the same domain was let through: %v", err)
+			}
+			if !same && err != nil {
+				t.Fatalf("a lesson in another domain blocked activation: %v", err)
+			}
+		})
+	}
+}
+
 func TestActivationAuditTrailAndOverrideAuthority(t *testing.T) {
 	f := openFactory(t)
 	d := define(t, f)

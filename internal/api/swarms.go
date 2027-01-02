@@ -30,6 +30,8 @@ func (s *Server) startSwarmBuild(w http.ResponseWriter, r *http.Request) {
 		MaxRounds     int                         `json:"max_rounds"`
 		MaxAgents     int                         `json:"max_agents"`
 		MinSkill      float64                     `json:"min_skill"`
+		TimeField     string                      `json:"time_field"`
+		SplitBy       string                      `json:"split_by"`
 		Governance    string                      `json:"governance_mode"`
 		SpendingLimit *float64                    `json:"spending_limit"`
 		Unlimited     bool                        `json:"unlimited_spending"`
@@ -44,7 +46,7 @@ func (s *Server) startSwarmBuild(w http.ResponseWriter, r *http.Request) {
 	}
 	req := engine.BuildSwarmInput{
 		Goal: in.Goal, DomainID: in.DomainID, Rules: in.Rules, Answers: in.Answers, ActorID: actor(r).ID,
-		MaxRounds: in.MaxRounds, MaxAgents: in.MaxAgents, MinSkill: in.MinSkill, Governance: in.Governance,
+		MaxRounds: in.MaxRounds, MaxAgents: in.MaxAgents, MinSkill: in.MinSkill, TimeField: in.TimeField, SplitBy: in.SplitBy, Governance: in.Governance,
 		UnlimitedSpending: in.Unlimited, Mode: in.Mode, Datasets: in.Datasets, Records: in.Records,
 	}
 	if in.SpendingLimit != nil {

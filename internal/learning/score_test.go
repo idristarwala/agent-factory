@@ -121,3 +121,12 @@ func TestPinballAndMissingValues(t *testing.T) {
 		t.Fatalf("missing forecast should score 0, got %#v", missing)
 	}
 }
+
+func TestMASEIsScaledOnce(t *testing.T) {
+	for _, scale := range []float64{1, 10, 100} {
+		spec := ScoreSpec{Metric: MetricMASE, Scale: scale}
+		if got := boundedScore(metricError(spec, 100+scale, 100, scale), spec, 100); got != 0.5 {
+			t.Fatalf("MASE 1 at scale %v scored %v, want 0.5", scale, got)
+		}
+	}
+}

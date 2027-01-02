@@ -25,39 +25,8 @@ func contains(list []string, item string) bool {
 	}
 	return false
 }
-func asFloat(v any) float64 {
-	switch t := v.(type) {
-	case float64:
-		return t
-	case float32:
-		return float64(t)
-	case int:
-		return float64(t)
-	case int64:
-		return float64(t)
-	default:
-		return 0
-	}
-}
 func actionAmount(content map[string]any) float64 {
-	if content == nil {
-		return 0
-	}
-	for _, key := range []string{"amount", "value", "cost"} {
-		if v, ok := content[key]; ok {
-			if n := asFloat(v); n != 0 {
-				return n
-			}
-			if s, ok := v.(string); ok {
-				var n float64
-				_, _ = fmt.Sscanf(s, "%f", &n)
-				if n != 0 {
-					return n
-				}
-			}
-		}
-	}
-	return 0
+	return governance.SpendAmount(content, "amount", "value", "cost")
 }
 func hasAuthority(person model.Person, domain model.Domain, action string) bool {
 	return governance.HasAuthority(person, domain, action)

@@ -56,6 +56,10 @@ func Open(dsn string) (*Store, error) {
 		_ = st.Close()
 		return nil, err
 	}
+	if err := st.vaultStoredDomainSecrets(); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
 	return st, nil
 }
 
@@ -1159,6 +1163,14 @@ func (s *Store) StorePersonal(id, payload string) error {
 	_, err := s.db.Exec(s.q(`INSERT INTO personal(id, payload, removed, tenant_id) VALUES (?, ?, 0, ?)
 		ON CONFLICT(tenant_id, id) DO UPDATE SET payload = excluded.payload, removed = 0`), id, payload, s.currentTenantID())
 	return err
+}
+
+// HasPersonal reports whether this tenant holds a personal record with the id,
+// including one whose payload was already removed.
+func (s *Store) HasPersonal(id string) (bool, error) {
+	var n int
+	err := s.reader().QueryRow(s.q(`SELECT COUNT(*) FROM personal WHERE id = ? AND COALESCE(tenant_id, '') = ?`), id, s.currentTenantID()).Scan(&n)
+	return n > 0, err
 }
 
 func (s *Store) DeletePersonal(id string) error {

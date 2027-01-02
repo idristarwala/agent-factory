@@ -3,6 +3,7 @@ package streams
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 )
 
 // HTTP is an optional Durable Streams client for a standalone server or Electric Cloud.
@@ -20,6 +22,7 @@ type HTTP struct {
 	BaseURL string
 	APIKey  string
 	Client  *http.Client
+	tenant  string
 }
 
 func NewHTTP(baseURL, apiKey string) *HTTP {
@@ -42,17 +45,39 @@ func FromEnv() *HTTP {
 // maxRemoteBody bounds one page read from a remote stream server.
 const maxRemoteBody = 32 << 20
 
-// streamURL escapes each segment of id. It refuses empty and dot segments,
-// which a server or proxy could resolve to another path.
+// remoteTenantPrefix holds every stream that belongs to a named tenant.
+const remoteTenantPrefix = "tenants/"
+
+// For returns a view that keeps its streams under tenant on the shared server.
+// The default tenant keeps the plain stream ids.
+func (h *HTTP) For(tenant string) *HTTP {
+	if h == nil {
+		return nil
+	}
+	clone := *h
+	clone.tenant = tenant
+	return &clone
+}
+
+// streamURL maps a stream id to its address. The tenant is encoded, so no tenant
+// name can spell another tenant's path. Ids that could climb out are refused.
 func (h *HTTP) streamURL(id string) (string, error) {
-	parts := strings.Split(strings.TrimPrefix(id, "/"), "/")
+	id = strings.TrimPrefix(id, "/")
+	if h.tenant == "" && strings.HasPrefix(id, remoteTenantPrefix) {
+		return "", fmt.Errorf("reserved stream id %q", id)
+	}
+	parts := strings.Split(id, "/")
 	for i, part := range parts {
 		if part == "" || part == "." || part == ".." {
 			return "", fmt.Errorf("invalid stream id %q", id)
 		}
 		parts[i] = url.PathEscape(part)
 	}
-	return h.BaseURL + "/" + strings.Join(parts, "/"), nil
+	prefix := ""
+	if h.tenant != "" {
+		prefix = remoteTenantPrefix + base64.RawURLEncoding.EncodeToString([]byte(h.tenant)) + "/"
+	}
+	return h.BaseURL + "/" + prefix + strings.Join(parts, "/"), nil
 }
 
 func readRemoteBody(r io.Reader) ([]byte, error) {
@@ -75,6 +100,7 @@ func (h *HTTP) do(ctx context.Context, method, rawURL string, body []byte, heade
 	if err != nil {
 		return nil, err
 	}
+	obs.InjectRequestBaggage(req)
 	if h.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+h.APIKey)
 	}
@@ -215,6 +241,7 @@ func (h *HTTP) Wait(ctx context.Context, id, offset string, timeout time.Duratio
 	if err != nil {
 		return ReadResult{}, err
 	}
+	obs.InjectRequestBaggage(req)
 	if h.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+h.APIKey)
 	}

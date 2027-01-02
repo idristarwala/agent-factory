@@ -35,6 +35,9 @@ type doubt struct {
 type graded struct {
 	cases  []Case
 	scores []*model.SwarmScore
+	// heldOut marks the cases that decide whether the goal is met and which
+	// design is used. Checks of those are advice and change no answer or score.
+	heldOut bool
 }
 
 // checkPractice checks the practice cases. Every score was made on all of them,
@@ -58,8 +61,9 @@ func (r *run) checkPractice(ctx context.Context, scores ...*PracticeScore) {
 // checkAnswers looks at the cases where the agents disagree with the past
 // answer. Being wrong is never enough: a past answer is only questioned when a
 // separate check, which is not told who gave which answer, finds that the
-// evidence rules it out. The scores then count the answers now in use. reserve
-// is the money in USD that has to be left.
+// evidence rules it out. The practice scores then count the answers now in use.
+// Held-back answers and scores stay as they are, because the checker is the model
+// that made the design. reserve is the money in USD that has to be left.
 func (r *run) checkAnswers(ctx context.Context, reserve float64, groups ...graded) {
 	if r.asked == nil {
 		r.asked, r.compared, r.skipped = map[string]bool{}, map[string]bool{}, map[string]bool{}
@@ -110,6 +114,13 @@ func (r *run) checkAnswers(ctx context.Context, reserve float64, groups ...grade
 	}
 	for _, check := range found {
 		if check == nil {
+			continue
+		}
+		if slices.ContainsFunc(groups, func(group graded) bool {
+			return group.heldOut && slices.ContainsFunc(group.cases, func(item Case) bool { return item.ID == check.CaseID })
+		}) {
+			r.advise(check)
+			r.checks = append(r.checks, *check)
 			continue
 		}
 		for _, group := range groups {
@@ -243,7 +254,7 @@ func (r *run) judgeDoubt(ctx context.Context, d doubt) *model.AnswerCheck {
 		check.Status = model.AnswerWaiting
 	}
 	if check.Status == model.AnswerCorrected {
-		check.Answer, check.DecidedBy, check.DecidedAt = corrected, answerChecker, r.host.NowISO()
+		useSuggested(&check, r.host.NowISO())
 	}
 	return &check
 }
@@ -307,7 +318,36 @@ func (r *run) apply(check model.AnswerCheck) {
 		return
 	}
 	setAnswer(r.practice, check.CaseID, check.Answer)
-	setAnswer(r.heldOut, check.CaseID, check.Answer)
+}
+
+func useSuggested(check *model.AnswerCheck, now string) {
+	check.Status, check.Answer, check.DecidedBy, check.DecidedAt = model.AnswerCorrected, check.Suggested, answerChecker, now
+}
+
+// advise turns a check of a held-back answer into advice. The answer given
+// stays in use.
+func (r *run) advise(check *model.AnswerCheck) {
+	check.HeldOut, check.Answer, check.DecidedBy, check.DecidedAt = true, check.Recorded, "", ""
+	if check.Status == model.AnswerCorrected || check.Status == model.AnswerWaiting {
+		check.Status = model.AnswerWaiting
+		if r.in.Governance == model.GovernanceAutonomous {
+			check.Status = model.AnswerSuspected
+		}
+	}
+}
+
+// adviseOnHeldOut puts back the held-back answers that agents changed in builds
+// before such checks became advice. What a person settled stays.
+func (r *run) adviseOnHeldOut() {
+	r.checks = slices.Clone(r.checks)
+	for i := range r.checks {
+		check := &r.checks[i]
+		if check.Status == model.AnswerSettled || !slices.ContainsFunc(r.heldOut, func(item Case) bool { return item.ID == check.CaseID }) {
+			continue
+		}
+		r.advise(check)
+		setAnswer(r.heldOut, check.CaseID, check.Recorded)
+	}
 }
 
 // takeBack puts every past answer that this run questioned back in use. Checks
@@ -316,10 +356,13 @@ func (r *run) apply(check model.AnswerCheck) {
 // case stays out of the practice of this run, and all designs stay comparable.
 func (r *run) takeBack(groups []graded) {
 	shown, unseen := r.sides(r.trial, 0)
-	groups = append(slices.Clone(groups), graded{shown, []*model.SwarmScore{&r.bestScore.shown}}, graded{unseen, []*model.SwarmScore{&r.bestScore.unseen}})
+	groups = append(slices.Clone(groups), graded{cases: shown, scores: []*model.SwarmScore{&r.bestScore.shown}}, graded{cases: unseen, scores: []*model.SwarmScore{&r.bestScore.unseen}})
 	mine := r.checks[r.earlier:]
 	r.checks = slices.Clone(r.checks[:r.earlier])
 	for _, check := range mine {
+		if check.HeldOut {
+			continue
+		}
 		if check.LeftOut() {
 			r.skipped[check.CaseID] = true
 			continue
@@ -338,7 +381,6 @@ func (r *run) takeBack(groups []graded) {
 			}
 		}
 		setAnswer(r.practice, check.CaseID, check.Recorded)
-		setAnswer(r.heldOut, check.CaseID, check.Recorded)
 	}
 }
 
@@ -446,12 +488,11 @@ func (r *run) settleWaiting() {
 	r.checks = slices.Clone(r.checks)
 	for i := range r.checks {
 		check := &r.checks[i]
-		if check.Status != model.AnswerWaiting {
+		if check.Status != model.AnswerWaiting || check.HeldOut {
 			continue
 		}
-		check.Status, check.Answer, check.DecidedBy, check.DecidedAt = model.AnswerCorrected, check.Suggested, answerChecker, r.host.NowISO()
+		useSuggested(check, r.host.NowISO())
 		setAnswer(r.practice, check.CaseID, check.Answer)
-		setAnswer(r.heldOut, check.CaseID, check.Answer)
 	}
 }
 
@@ -478,9 +519,11 @@ func (r *run) keepSettled(domainID string) error {
 	return nil
 }
 
-// saveChecks keeps what was found about past answers when the design stays.
-func (r *run) saveChecks() error {
-	if len(r.checks) == 0 {
+// saveFindings keeps what was found about past answers when the design stays,
+// and which held-back cases the comparison used up.
+func (r *run) saveFindings() error {
+	used := r.usedHeldOut()
+	if len(r.checks) == 0 && len(used) == 0 {
 		return nil
 	}
 	_, err := r.host.ChangeDesign(r.build.DomainID, func(saved *Design) {
@@ -499,14 +542,30 @@ func (r *run) saveChecks() error {
 				setAnswer(saved.HeldOut, check.CaseID, check.Answer)
 			}
 		}
+		saved.retire(used, r.build.ID, r.host.NowISO())
 	})
 	return err
 }
 
+// usedHeldOut are the held-back cases an improvement was decided on. A new build
+// only reports on them, so its first improvement may still use them.
+func (r *run) usedHeldOut() []Case {
+	if r.build.Kind != "improve" || !r.heldOutCompared || r.build.Previous == nil {
+		return nil
+	}
+	return r.scoredHeldOut
+}
+
 // answersSummary says what became of the past answers that were questioned.
 func answersSummary(build model.SwarmBuild) string {
-	counts := map[string]int{}
+	counts, heldOut := map[string]int{}, 0
 	for _, check := range build.AnswerChecks {
+		if check.HeldOut {
+			heldOut++
+			if check.Status != model.AnswerWaiting {
+				continue
+			}
+		}
 		counts[check.Status]++
 	}
 	var parts []string
@@ -519,8 +578,8 @@ func answersSummary(build model.SwarmBuild) string {
 			parts = append(parts, fmt.Sprintf(line.text, counts[line.status]))
 		}
 	}
-	if build.AsGiven != nil {
-		parts = append(parts, "against the held-back answers as given it got "+build.AsGiven.Tally())
+	if heldOut > 0 {
+		parts = append(parts, fmt.Sprintf("held-back answers that look wrong and still count as given: %d", heldOut))
 	}
 	if build.AnswersNote != "" {
 		parts = append(parts, build.AnswersNote)
@@ -575,6 +634,7 @@ func (b *Builder) SettlePastAnswer(domainID, caseID, actorID, choice string, ans
 	default:
 		return model.AnswerCheck{}, b.host.Refuse("PastAnswers", "choose restore, accept or set")
 	}
+	check.HeldOut = false
 	check.Status, check.Answer, check.DecidedBy, check.DecidedAt = model.AnswerSettled, answer, first(actorID, "local"), b.host.NowISO()
 	setAnswer(design.Practice, caseID, answer)
 	setAnswer(design.HeldOut, caseID, answer)

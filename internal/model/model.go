@@ -666,14 +666,16 @@ type MemoryEmbedding struct {
 	CreatedAt       string    `json:"created_at"`
 }
 
-// TriggerSpec is a domain-declared schedule or signed webhook.
+// TriggerSpec is a domain-declared schedule or signed webhook. Domain files may
+// set Secret, but it is never written back out. See trigger_spec.go.
 type TriggerSpec struct {
 	ID              string         `json:"id" yaml:"id"`
 	Kind            string         `json:"kind" yaml:"kind"`
 	Enabled         *bool          `json:"enabled,omitempty" yaml:"enabled"`
 	Cron            string         `json:"cron,omitempty" yaml:"cron"`
 	IntervalSeconds int            `json:"interval_seconds,omitempty" yaml:"interval_seconds"`
-	Secret          string         `json:"secret,omitempty" yaml:"secret"`
+	Secret          string         `json:"-" yaml:"secret"`
+	HasSecret       bool           `json:"has_secret,omitempty" yaml:"-"`
 	ItemID          string         `json:"item_id,omitempty" yaml:"item_id"`
 	Input           map[string]any `json:"input,omitempty" yaml:"input"`
 	ReplayWindowSec int            `json:"replay_window_seconds,omitempty" yaml:"replay_window_seconds"`
@@ -827,6 +829,8 @@ type Case struct {
 	SuccessMeans        string              `json:"success_means,omitempty"`
 	SubmittedEvidence   []SubmittedEvidence `json:"submitted_evidence,omitempty"`
 	RetainedSnapshotID  string              `json:"retained_snapshot_id,omitempty"`
+	TraceID             string              `json:"trace_id,omitempty"`
+	Traceparent         string              `json:"traceparent,omitempty"`
 }
 
 // SubmittedEvidence is a durable copy of evidence sent with a case. Reopen and
@@ -859,6 +863,8 @@ type ChatMessage struct {
 	ToolCalls  []ChatToolCall `json:"tool_calls,omitempty"`
 	Source     string         `json:"source,omitempty"`
 	Authority  string         `json:"authority,omitempty"`
+	// Untrusted marks text from an outside tool. Prompts fence it as data.
+	Untrusted bool `json:"untrusted,omitempty"`
 }
 
 type ChatToolCall struct {
@@ -883,6 +889,8 @@ type ToolTrace struct {
 	ToolCallID string         `json:"tool_call_id,omitempty"`
 	// Usage is what the tool itself spent, such as the model call of a web search.
 	Usage *TokenUsage `json:"usage,omitempty"`
+	// Untrusted marks a result that holds text from an outside tool.
+	Untrusted bool `json:"untrusted,omitempty"`
 }
 
 type TurnRecord struct {
@@ -937,6 +945,8 @@ type Evidence struct {
 	Complete    bool           `json:"complete,omitempty"`
 	NextCursor  string         `json:"next_cursor,omitempty"`
 	Warning     string         `json:"warning,omitempty"`
+	// Untrusted marks a value from an outside tool. Prompts fence it as data.
+	Untrusted bool `json:"untrusted,omitempty"`
 }
 
 func (e Evidence) Validate() error {
@@ -1159,6 +1169,8 @@ type Action struct {
 	FindingID            string                `json:"finding_id,omitempty"`
 	FindingType          string                `json:"finding_type,omitempty"`
 	PreMetric            *float64              `json:"pre_metric,omitempty"`
+	PreControl           *float64              `json:"pre_control,omitempty"`
+	PreGuardrails        map[string]float64    `json:"pre_guardrails,omitempty"`
 	MetricField          string                `json:"metric_field,omitempty"`
 	HigherIsBetter       *bool                 `json:"higher_is_better,omitempty"`
 }
@@ -1545,6 +1557,12 @@ type WorkItem struct {
 	NextAttemptAt string `json:"next_attempt_at,omitempty"`
 	CreatedAt     string `json:"created_at"`
 	TenantID      string `json:"tenant_id,omitempty"`
+	// Trace is the W3C traceparent of the step that queued the work, and
+	// AttemptTrace that of the last attempt at it.
+	Trace        string `json:"trace,omitempty"`
+	AttemptTrace string `json:"attempt_trace,omitempty"`
+	// TakenOver is true when the last lease ran out before its worker finished.
+	TakenOver bool `json:"taken_over,omitempty"`
 }
 
 type Event struct {
@@ -2112,6 +2130,8 @@ type InvestigationRun struct {
 	CreatedAt         string           `json:"created_at"`
 	UpdatedAt         string           `json:"updated_at"`
 	FinishedAt        string           `json:"finished_at,omitempty"`
+	// TraceID is the OpenTelemetry trace of the latest run.
+	TraceID string `json:"trace_id,omitempty"`
 }
 
 // DatasetSnapshot is a versioned frozen dataset used by an investigation.
@@ -2173,34 +2193,43 @@ type LivePrediction struct {
 
 // LiveOutcome is a realized actual linked to a prior prediction.
 type LiveOutcome struct {
-	ID              string         `json:"id"`
-	DomainID        string         `json:"domain_id"`
-	CaseID          string         `json:"case_id,omitempty"`
-	PredictionID    string         `json:"prediction_id,omitempty"`
-	TargetField     string         `json:"target_field,omitempty"`
-	Actual          any            `json:"actual"`
-	Censored        bool           `json:"censored,omitempty"`
-	CensorReason    string         `json:"censor_reason,omitempty"`
-	ObservedAt      string         `json:"observed_at"`
-	AvailableAt     string         `json:"available_at,omitempty"`
-	IdempotencyKey  string         `json:"idempotency_key,omitempty"`
-	Revision        int            `json:"revision"`
-	PreviousID      string         `json:"previous_id,omitempty"`
-	ActorID         string         `json:"actor_id,omitempty"`
-	Score           *float64       `json:"score,omitempty"`
-	Metrics         map[string]any `json:"metrics,omitempty"`
-	Late            bool           `json:"late,omitempty"`
-	Unmatched       bool           `json:"unmatched,omitempty"`
-	CreatedAt       string         `json:"created_at"`
-	FindingID       string         `json:"finding_id,omitempty"`
-	FindingType     string         `json:"finding_type,omitempty"`
-	FindingClaim    string         `json:"finding_claim,omitempty"`
-	ActionID        string         `json:"action_id,omitempty"`
-	PreMetric       *float64       `json:"pre_metric,omitempty"`
-	PostMetric      *float64       `json:"post_metric,omitempty"`
-	HigherIsBetter  *bool          `json:"higher_is_better,omitempty"`
-	ModelName       string         `json:"model_name,omitempty"`
-	VerificationIDs []string       `json:"verification_ids,omitempty"`
+	ID             string         `json:"id"`
+	DomainID       string         `json:"domain_id"`
+	CaseID         string         `json:"case_id,omitempty"`
+	PredictionID   string         `json:"prediction_id,omitempty"`
+	TargetField    string         `json:"target_field,omitempty"`
+	Actual         any            `json:"actual"`
+	Censored       bool           `json:"censored,omitempty"`
+	CensorReason   string         `json:"censor_reason,omitempty"`
+	ObservedAt     string         `json:"observed_at"`
+	AvailableAt    string         `json:"available_at,omitempty"`
+	IdempotencyKey string         `json:"idempotency_key,omitempty"`
+	Revision       int            `json:"revision"`
+	PreviousID     string         `json:"previous_id,omitempty"`
+	ActorID        string         `json:"actor_id,omitempty"`
+	Score          *float64       `json:"score,omitempty"`
+	Metrics        map[string]any `json:"metrics,omitempty"`
+	Late           bool           `json:"late,omitempty"`
+	Unmatched      bool           `json:"unmatched,omitempty"`
+	CreatedAt      string         `json:"created_at"`
+	FindingID      string         `json:"finding_id,omitempty"`
+	FindingType    string         `json:"finding_type,omitempty"`
+	FindingClaim   string         `json:"finding_claim,omitempty"`
+	ActionID       string         `json:"action_id,omitempty"`
+	PreMetric      *float64       `json:"pre_metric,omitempty"`
+	PostMetric     *float64       `json:"post_metric,omitempty"`
+	HigherIsBetter *bool          `json:"higher_is_better,omitempty"`
+	// ControlPre and ControlPost are the metric of a group the action did not touch.
+	// Counterfactual is what the metric would have been without the action.
+	ControlPre      *float64           `json:"control_pre,omitempty"`
+	ControlPost     *float64           `json:"control_post,omitempty"`
+	Counterfactual  *float64           `json:"counterfactual,omitempty"`
+	Guardrails      []GuardrailReading `json:"guardrails,omitempty"`
+	ModelName       string             `json:"model_name,omitempty"`
+	VerificationIDs []string           `json:"verification_ids,omitempty"`
+	// LoopErrors are steps of the closed loop that failed after the outcome was
+	// stored, such as a rollback that will be retried.
+	LoopErrors []string `json:"loop_errors,omitempty"`
 }
 
 // OutcomeRevision is an auditable correction of a previously ingested actual.
@@ -2362,7 +2391,9 @@ type PatternMonitorRecord struct {
 	BaselineSupport int                    `json:"baseline_support"`
 	History         []PatternMonitorSample `json:"history,omitempty"`
 	LastAlertKey    string                 `json:"last_alert_key,omitempty"`
-	UpdatedAt       string                 `json:"updated_at"`
+	// StartedAt is when monitoring began. Cases from before it helped find the pattern.
+	StartedAt string `json:"started_at,omitempty"`
+	UpdatedAt string `json:"updated_at"`
 }
 
 // PatternAlert is a deduplicated owner alert that a pattern stopped holding.
@@ -2590,6 +2621,8 @@ type LearningCurveRun struct {
 	Summary          map[string]any   `json:"summary,omitempty"`
 	WorkDir          string           `json:"work_dir,omitempty"`
 	FutureMutationOK bool             `json:"future_mutation_ok"`
-	CreatedAt        string           `json:"created_at"`
-	UpdatedAt        string           `json:"updated_at"`
+	// MutatedFuture is set when the run replayed changed release-test days.
+	MutatedFuture bool   `json:"mutated_future,omitempty"`
+	CreatedAt     string `json:"created_at"`
+	UpdatedAt     string `json:"updated_at"`
 }

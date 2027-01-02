@@ -112,8 +112,21 @@ func (f *Factory) handleWikiTool(c model.Case, d model.Domain, name string, args
 	if (name == toolWikiIngest || name == toolWikiPut) && f.readTheWeb(c) {
 		return nil, true, errWebNotRemembered
 	}
-	if strings.TrimSpace(fmt.Sprint(args["domain_id"])) == "" || fmt.Sprint(args["domain_id"]) == "<nil>" {
-		args["domain_id"] = d.ID
+	if asked := wikiArg(args, "domain_id"); asked != "" && asked != d.ID {
+		return nil, true, f.refuse("wiki", "a case can use only its own domain's wiki")
+	}
+	args["domain_id"] = d.ID
+	if id := wikiArg(args, "id"); id != "" {
+		var err error
+		switch name {
+		case toolWikiGetSrc, "modify_wiki_source":
+			err = f.requireWikiSourceDomain(id, d.ID)
+		case toolWikiGet, toolWikiLint:
+			err = f.requireWikiPageDomain(id, d.ID)
+		}
+		if err != nil {
+			return nil, true, err
+		}
 	}
 	result, err := f.callWikiMCP(c.ID, name, args)
 	return result, true, err

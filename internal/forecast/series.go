@@ -97,60 +97,49 @@ func ParseSeries(raw any) ([]float64, []string, error) {
 	}
 }
 
-// ApplyCutoff drops observations after as_of / cutoff_index. Future points are
-// never used for fitting. If refuseFuture is true, any future point is an error.
+// ApplyCutoff drops observations after as_of and cutoff_index, whichever is
+// earlier. Future points are never used for fitting. If refuseFuture is true,
+// any future point is an error. With as_of every value needs a time that can be
+// read, because nothing else shows that it is not from the future.
 func ApplyCutoff(values []float64, stamps []string, asOf string, cutoffIndex int, refuseFuture bool) (CutoffResult, error) {
 	out := CutoffResult{Cutoff: asOf, Values: append([]float64{}, values...), Stamps: append([]string{}, stamps...)}
-	if cutoffIndex > 0 && cutoffIndex < len(values) {
-		dropped := len(values) - cutoffIndex
-		out.DroppedFuture = dropped
-		if refuseFuture && dropped > 0 {
-			out.LeakageEvents = dropped
-			return out, fmt.Errorf("point-in-time cutoff refused %d future observations", dropped)
-		}
-		out.Values = append([]float64{}, values[:cutoffIndex]...)
-		if len(stamps) == len(values) {
-			out.Stamps = append([]string{}, stamps[:cutoffIndex]...)
-		}
-		out.Used = len(out.Values)
-		return out, nil
+	keep := make([]bool, len(values))
+	for i := range keep {
+		keep[i] = cutoffIndex <= 0 || i < cutoffIndex
 	}
-	if strings.TrimSpace(asOf) == "" || len(stamps) != len(values) {
-		out.Used = len(out.Values)
-		return out, nil
-	}
-	cut, err := parseTime(asOf)
-	if err != nil {
-		return out, fmt.Errorf("invalid as_of cutoff: %w", err)
+	if strings.TrimSpace(asOf) != "" {
+		cut, err := parseTime(asOf)
+		if err != nil {
+			return out, fmt.Errorf("invalid as_of cutoff: %w", err)
+		}
+		if len(stamps) != len(values) {
+			return out, fmt.Errorf("as_of needs a timestamp for every value; pass timestamps with one entry per value, or use cutoff_index")
+		}
+		for i, ts := range stamps {
+			t, err := parseTime(ts)
+			if err != nil {
+				return out, fmt.Errorf("as_of cannot be checked: value %d has the timestamp %q, which is missing or cannot be read", i+1, ts)
+			}
+			keep[i] = keep[i] && !t.After(cut)
+		}
 	}
 	vals := make([]float64, 0, len(values))
-	kept := make([]string, 0, len(values))
-	for i, ts := range stamps {
-		if ts == "" {
-			vals = append(vals, values[i])
-			kept = append(kept, ts)
-			continue
-		}
-		t, err := parseTime(ts)
-		if err != nil {
-			vals = append(vals, values[i])
-			kept = append(kept, ts)
-			continue
-		}
-		if t.After(cut) {
+	kept := make([]string, 0, len(stamps))
+	for i, v := range values {
+		if !keep[i] {
 			out.DroppedFuture++
 			continue
 		}
-		vals = append(vals, values[i])
-		kept = append(kept, ts)
+		vals = append(vals, v)
+		if len(stamps) == len(values) {
+			kept = append(kept, stamps[i])
+		}
 	}
 	if refuseFuture && out.DroppedFuture > 0 {
 		out.LeakageEvents = out.DroppedFuture
 		return out, fmt.Errorf("point-in-time cutoff refused %d future observations", out.DroppedFuture)
 	}
-	out.Values = vals
-	out.Stamps = kept
-	out.Used = len(vals)
+	out.Values, out.Stamps, out.Used = vals, kept, len(vals)
 	return out, nil
 }
 

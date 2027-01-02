@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from forecast_mcp.backends import (  # noqa: E402
     MissingBackend,
+    _planned_rows,
     _choose_statsforecast_model,
     choose_auto_model,
     forecast_series,
@@ -31,6 +32,13 @@ class SidecarTests(unittest.TestCase):
         names = {tool["name"] for tool in listed["result"]["tools"]}
         self.assertIn("forecast_series", names)
         self.assertIn("forecast_tsfm", names)
+
+    def test_planned_rows_hold_no_outcomes(self) -> None:
+        got = _planned_rows([{"t": 11, "promo": 1}, {"series_id": "a", "t": 11, "price": 2.5, "promo": None}], 10)
+        self.assertEqual(got, {("", 11): {"promo": 1.0}, ("a", 11): {"price": 2.5}})
+        for bad in ({"t": 11, "promo": 1, "y": 4}, {"t": 10, "promo": 1}):
+            with self.assertRaises(ValueError):
+                _planned_rows([bad], 10)
 
     def test_fallback_is_labeled(self) -> None:
         got = forecast_series({"values": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], "horizon": 3, "backend": "python-stdlib"})

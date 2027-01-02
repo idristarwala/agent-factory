@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/redact"
@@ -154,9 +155,24 @@ func clone(in map[string]any) map[string]any {
 
 func (f *Factory) StorePersonal(id, payload string) error { return f.Store.StorePersonal(id, payload) }
 
+// DeletePersonal removes one personal payload or evidence value of this tenant.
+// Only an owner or policy person may do it, because it cannot be undone.
 func (f *Factory) DeletePersonal(id, actorID string) (map[string]any, error) {
-	if _, err := f.person(actorID); err != nil {
-		return nil, f.refuse("delete", "deletion requires an authorized person")
+	if err := f.gov().RequireOwnerOrPolicy(actorID, "delete"); err != nil {
+		return nil, err
+	}
+	held, err := f.Store.HasPersonal(id)
+	if err != nil {
+		return nil, err
+	}
+	if !held {
+		ev, err := f.Store.Get("evidence", id)
+		if err != nil {
+			return nil, err
+		}
+		if ev == nil {
+			return nil, f.refuse("delete", "no personal data with this id belongs to this tenant")
+		}
 	}
 	if err := f.Store.DeletePersonal(id); err != nil {
 		return nil, err
@@ -203,8 +219,13 @@ func indexOf(s, needle string) int {
 	return -1
 }
 
-func (f *Factory) ExportRecord(clearance model.Sensitivity) []map[string]any {
+// ExportRecord returns evidence up to and including the clearance. Secret values
+// are never exported.
+func (f *Factory) ExportRecord(clearance model.Sensitivity) ([]map[string]any, error) {
 	order := []model.Sensitivity{model.SensitivityPublic, model.SensitivityInternal, model.SensitivityPrivate, model.SensitivitySecret}
+	if !slices.Contains(order, clearance) {
+		return nil, f.refuse("export", "unknown clearance "+string(clearance))
+	}
 	allowed := map[model.Sensitivity]bool{}
 	for _, s := range order {
 		allowed[s] = true
@@ -213,14 +234,17 @@ func (f *Factory) ExportRecord(clearance model.Sensitivity) []map[string]any {
 		}
 	}
 	var out []map[string]any
-	all, _ := f.listKind("evidence")
+	all, err := f.listKind("evidence")
+	if err != nil {
+		return nil, err
+	}
 	for _, raw := range all {
 		sens := model.Sensitivity(fmt.Sprint(raw["sensitivity"]))
 		if allowed[sens] && sens != model.SensitivitySecret {
 			out = append(out, asMap(redact.Value(raw)))
 		}
 	}
-	return out
+	return out, nil
 }
 
 func (f *Factory) TokenUsage() map[string]int {
