@@ -6,7 +6,7 @@ func generatedRouteDescriptors() []RouteDescriptor {
 	return []RouteDescriptor{
 		{Method: "GET", Path: "/healthz", ReadScope: "", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: true, Webhook: false},
 		{Method: "GET", Path: "/readyz", ReadScope: "", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: true, Webhook: false},
-		{Method: "GET", Path: "/metrics", ReadScope: "owner", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
+		{Method: "GET", Path: "/metrics", ReadScope: "owner", WriteScope: "", MinAuthority: "owner_or_policy", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "GET", Path: "/api/openapi.json", ReadScope: "", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: true, Webhook: false},
 		{Method: "GET", Path: "/api/v1/openapi.json", ReadScope: "", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: true, Webhook: false},
 		{Method: "POST", Path: "/api/auth/login", ReadScope: "", WriteScope: "", MinAuthority: "", RateLimitBucket: "login", ConfinedPathFields: nil, Public: true, Webhook: false},
@@ -249,7 +249,7 @@ func generatedRouteDescriptors() []RouteDescriptor {
 		{Method: "GET", Path: "/api/investigations/{id}/partitions", ReadScope: "decide", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "GET", Path: "/api/investigations/{id}/traces", ReadScope: "decide", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "GET", Path: "/api/domains/{id}/discovery-memory", ReadScope: "decide", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
-		{Method: "POST", Path: "/api/domains/{id}/discovery-memory", ReadScope: "", WriteScope: "policy", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
+		{Method: "POST", Path: "/api/domains/{id}/discovery-memory", ReadScope: "", WriteScope: "policy", MinAuthority: "owner_or_policy", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "GET", Path: "/api/hypotheses", ReadScope: "decide", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "GET", Path: "/api/proveit/catalog", ReadScope: "decide", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "GET", Path: "/api/proveit/baselines", ReadScope: "decide", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},

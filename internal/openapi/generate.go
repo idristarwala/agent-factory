@@ -204,10 +204,8 @@ func requestSchema(route Route) schemaDoc {
 		return ref("SwarmBuildRequest")
 	case route.Path == "/api/actors":
 		return ref("Person")
-	case route.Path == "/api/investigations" && route.Method == "POST":
-		return ref("InvestigationRequest")
 	case route.Path == "/api/investigations":
-		return ref("Investigation")
+		return ref("InvestigationRequest")
 	case route.Path == "/api/backtests" || route.Path == "/api/backtests/rolling":
 		return ref("Backtest")
 	case strings.Contains(route.Path, "backtest"):
