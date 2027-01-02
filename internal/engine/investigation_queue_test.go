@@ -428,3 +428,35 @@ func TestCancellingARunningOpenInvestigationSticks(t *testing.T) {
 		t.Fatalf("the cancelled run is %s, %v", got.Status, err)
 	}
 }
+
+func TestAResumedInvestigationKeepsItsWholeRequest(t *testing.T) {
+	path := t.TempDir() + "/whole.db"
+	worker := &openModel{wait: true, waiting: make(chan struct{})}
+	f := openQueue(t, path, worker)
+	d := defineWave1(t, f)
+	check := func(f *Factory, run model.InvestigationRun, question string) {
+		t.Helper()
+		got := f.investigationRequest(run)
+		if !got.OpenEnded || got.ModelSeed != 7 || strings.Join(got.HiddenColumns, ",") != "site" || len(got.Records) != 24 || got.Question != question {
+			t.Fatalf("resumed with %+v", got)
+		}
+	}
+	req := openRequest(d.ID)
+	req.ModelSeed, req.HiddenColumns = 7, []string{"site"}
+	interrupted := startRun(t, f, req)
+	<-worker.waiting
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	second := openQueue(t, path, &openModel{calls: 1})
+	check(second, interrupted, req.Question)
+
+	intake := true
+	req.Intake = &intake
+	paused := startRun(t, second, req)
+	if paused.Status != "waiting_for_intake" {
+		t.Fatalf("the run is %s", paused.Status)
+	}
+	paused.Question = "the confirmed goal"
+	check(second, paused, "the confirmed goal")
+}

@@ -152,7 +152,8 @@ func (f *Factory) admitInvestigation(run model.InvestigationRun, req Investigati
 			return err
 		}
 		if !enqueue {
-			return nil
+			// It waits for its intake, and starts from the full request after that.
+			return f.Store.PutTx(tx, investigationRequestKind, run.ID, req)
 		}
 		return f.enqueueInvestigation(tx, run, req, trace)
 	})

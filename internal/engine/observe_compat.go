@@ -76,9 +76,7 @@ func (h factoryObserveHost) BeginHumanReview(c model.Case) model.Case {
 	return h.f.beginHumanReview(c)
 }
 func (h factoryObserveHost) ResumeInvestigation(run model.InvestigationRun) {
-	req := requestFromRun(run)
-	req.Records = append([]map[string]any{}, run.IntakeRecords...)
-	if err := h.f.resumeInvestigation(run, req); err != nil {
+	if err := h.f.resumeInvestigation(run, h.f.investigationRequest(run)); err != nil {
 		slog.Error("queue investigation after intake failed", "investigation_id", run.ID, "err", err)
 	}
 }
